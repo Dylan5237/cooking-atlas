@@ -169,6 +169,7 @@
 - 原子更新用 `db.command.inc`、`push`、`pull`、`set`、`remove`。**[文档]**
 - `add()` 不会自动建集合。**[文档]**
 - 让客户端完全无法直连：集合权限设 `ADMINONLY`，或自定义规则 `{"read":false,"write":false}`。新建集合的默认权限没有明确文档，必须逐个显式设置。**[文档]** / **[未找到]**
+- 云函数在 `ADMINONLY` 集合上能否照常读写，取决于云函数的数据库身份，而这一点官方说法相反（见第 2 节）。**[待实测]**
 - pgdoc 是「文档型请求由 PostgreSQL 承载」的环境级插件，只用于存量文档库应用不改代码迁移。它只支持基础权限、不支持自定义安全规则。新业务不用。**[文档]**（`postgresql-development-cloudbase/references/pgdoc.md`）
 
 ### 4.3 对本项目 8 张关系表的判断
@@ -197,8 +198,8 @@ PostgreSQL 更合适：外键、复合唯一、级联删除、JSON 快照列、�
   ```
 
   **[文档]**（`storage/security-rules`）；路径变量不支持是 **[推断]**
-- 控制台和云函数始终绕过存储规则，规则只约束客户端。规则改动后 1–3 分钟生效。**[文档]**
-- 云函数端：`cloud.downloadFile({ fileID })` 返回 `fileContent`（Buffer）；`cloud.uploadFile({ cloudPath, fileContent })`；`cloud.deleteFile({ fileList })`（一次最多 50 个）。`wx-server-sdk` 没有复制和移动接口，要移动只能下载 → 重传 → 删除。**[文档]**（微信云函数端 API）；`@cloudbase/node-sdk` 另有 `copyFile`，但不能改名。**[文档]**（`storage/sdk`）
+- 微信存储安全规则页写明：云后台和服务端始终有所有文件的读写权限，规则只约束客户端发起的请求；规则改动后 1–3 分钟生效。**[文档]** 但另有一处 recipe 称云函数的执行身份继承调用方 openid（见第 2 节），两种说法并存。首次部署时用一个私有文件实测云函数能否读写。**[待实测]**
+- 云函数端：`cloud.downloadFile({ fileID })` 返回 `fileContent`（Buffer）；`cloud.uploadFile({ cloudPath, fileContent })`；`cloud.deleteFile({ fileList })`（一次最多 50 个）。`wx-server-sdk` 的云存储接口只有上传、下载、删除、取临时链接四个，没有复制和移动；要移动只能下载 → 重传 → 删除。**[文档]**（微信云函数端 API 列表）；`@cloudbase/node-sdk` 另有 `copyFile`，但不能改名。**[文档]**（`storage/sdk`）
 - 录音格式只支持 mp3、aac、wav、PCM，不支持 m4a；最长 600000 毫秒。**[文档]**（微信 `RecorderManager.start`）
 
 ### 5.2 PostgreSQL 模式环境
@@ -213,7 +214,7 @@ PostgreSQL 更合适：外键、复合唯一、级联删除、JSON 快照列、�
 
 ### 5.3 展示图片与域名
 
-- `<image>` 组件直接显示网络图片不受 downloadFile 合法域名限制；官方明确支持 `src` 直接写 `cloud://` 的 fileID。**[文档]**（CloudBase 文档、微信 `image` 组件）
+- `<image>` 组件直接显示网络图片不受 downloadFile 合法域名限制。**[文档]**（CloudBase 文档）；微信 `image` 组件文档写明 `src` 支持云文件 ID。**[文档]** 私有读的文件仍受权限约束，没有读权限时直链返回 403。**[文档]**（CloudBase 数据权限页）
 - `wx.downloadFile` 和 `wx.getImageInfo` 对网络图必须配置合法域名。**[文档]**
 - Canvas 2D 的 `canvas.createImage()` 加载远程图片是否受域名限制，微信文档没有写。**[待实测]**
 - 不依赖域名的稳妥路径：`wx.cloud.downloadFile({ fileID })` 得到本地临时路径再画。代价是客户端必须对该文件有读权限。**[文档]**（API）/ **[推断]**（作为方案）
@@ -229,12 +230,12 @@ PostgreSQL 更合适：外键、复合唯一、级联删除、JSON 快照列、�
 
 ### 6.1 Taro 4 与 wx.cloud
 
-- 初始化放 App 入口。Taro React 里用 `useLaunch` 钩子；`componentDidLaunch` 在 `@tarojs/taro` 和 `@tarojs/react` 的类型定义里查不到。当前 `apps/miniprogram/src/app.ts` 是只带 `render` 的 class 组件，需要补一个启动钩子。**[文档]**（Taro 类型 `taro.hooks.d.ts`）
+- 初始化放 App 入口。Taro React 的类型里有 `useLaunch` 钩子；`componentDidLaunch` 在类型定义里没有找到。当前 `apps/miniprogram/src/app.ts` 是只带 `render` 的 class 组件，需要补一个启动钩子。**[文档]**（Taro 类型 `taro.hooks.d.ts` 有 `useLaunch`）/ **[未找到]**（`componentDidLaunch`）
 - 环境 ID 用构建期常量注入：`defineConstants`，或 `.env` 里以 `TARO_APP_` 开头的键（Taro CLI 用 dotenv 读取后经 DefinePlugin 注入 `process.env.*`）。**[文档]**（Taro 源码 `@tarojs/helper/dist/dotenv.js`、`webpack5-runner/MiniWebpackPlugin.js`）
 - **H5 下 `Taro.cloud` 是空壳**：taro-h5 把所有 `cloud.*` 方法换成 `temporarilyNotSupport`，生产环境只 `console.warn` 并返回成功。必须按 `TARO_ENV === 'weapp'` 分支，不能按 `Taro.cloud` 是否存在判断。小程序端 `taro.cloud = wx.cloud`。**[文档]**（`@tarojs/taro-h5/dist/index.cjs.js`、`@tarojs/plugin-platform-weapp/dist/runtime.js`）
 - 本仓库已核实：`@tarojs/taro` 的类型声明含 `Taro.cloud.init`、`callFunction`（结果在 `res.result`）、`uploadFile`（返回 `fileID`）、`getTempFileURL`（返回 `tempFileURL`、`maxAge`）、`downloadFile`、`database`、`callContainer`。**[文档]**（`node_modules/@tarojs/taro/types/api/cloud/index.d.ts`）
 - 版本漂移：`apps/miniprogram/package.json` 写 `@tarojs/taro 4.1.5`，因为 `@tarojs/plugin-platform-h5 ^4.3.3` 被提升，实际安装的是 4.3.3。改入口前先对齐版本。**[文档]**（本机 `node_modules` 实测）
-- 云函数目录：`project.config.json` 的 `miniprogramRoot` 和 `cloudfunctionRoot` 都是相对项目根的一级字段。`miniprogramRoot: "dist/"` 加 `cloudfunctionRoot: "cloudfunctions/"`（与 `dist` 同级）即可让开发者工具识别。不进小程序包是推断，要用上传时的文件大小实测。**[文档]**（微信 `projectconfig.html`）/ **[推断]**
+- 云函数目录：`miniprogramRoot` 和 `cloudfunctionRoot` 都是 `project.config.json` 的一级字段，官方只写「需为相对路径」，没有明说相对谁。按项目根理解：`miniprogramRoot: "dist/"` 加 `cloudfunctionRoot: "cloudfunctions/"`（与 `dist` 同级）。开发者工具能否稳定识别、会不会计入小程序包体积，都要实测。**[文档]**（字段定义，微信 `projectconfig.html`）/ **[推断]**（相对基准）
 
 ### 6.2 上线前的平台事项
 
@@ -245,7 +246,7 @@ PostgreSQL 更合适：外键、复合唯一、级联删除、JSON 快照列、�
 | 小程序备案 | 发布正式版的前置。平台初审 1–2 个工作日，工信部短信须 24 小时内核验，通管局 1–20 个工作日。体验版是否需要，文档未明说 | 微信备案指引 **[文档]** / **[未找到]** |
 | 用户隐私保护指引 | 必须声明「收集你选中的照片或视频信息」（`chooseMedia`）和「访问你的麦克风」（`RecorderManager.start`）；保存菜谱卡到相册还要声明相册写入。提审版本与实际调用不一致会被拦截 | 微信隐私映射页 **[文档]** |
 | `requiredPrivateInfos`、`permission` | 只覆盖地理位置接口，相册和录音不用配 | 微信 `app.json` 文档 **[文档]** |
-| 服务器域名 | 约束的是 `wx.request`、`uploadFile`、`downloadFile`、`connectSocket`。`wx.cloud.callFunction` 不在此机制内，体验版和正式版没有差别 | 微信网络文档、CloudBase recipe **[文档]** |
+| 服务器域名 | 微信的「服务器域名」约束 `wx.request`、`uploadFile`、`downloadFile`、`connectSocket`。CloudBase 文档明确写小程序调用云函数「不需要 HTTPS 域名」。微信侧没有单独的肯定句，依据是它的约束清单里没有 `callFunction` | CloudBase recipe **[文档]**；微信网络文档 **[推断]** |
 | 基础库 | `wx.cloud` 2.2.3 以上；`wx.cloud.extend.AI` 3.7.1 以上；用 `cloudbase` 分组 3.15.1 以上 | `ai/sdk-reference/wxExtendAi` **[文档]** |
 | 体积 | 所有分包合计不超过 30M，单个分包或主包不超过 2M。当前小程序产物 620K | 微信分包文档 **[文档]** |
 
@@ -301,7 +302,7 @@ PostgreSQL 更合适：外键、复合唯一、级联删除、JSON 快照列、�
 以上 **[文档]**（`cloudbase-platform/SKILL.md`）。各站点可售套餐不同，以 `manageEnv(action="listPackages")` 和购买页为准。
 
 - 统一按资源点计量：数据库调用 200 点/万次，云函数调用 13 点/万次，CDN 流量 210 点/GB。超出后 1000 点 = 1 元；扣费顺序是套餐资源点 → 资源包 → 按量付费。**[文档]**（`quick-start/resource-point`）
-- AI：开通免费，调用按 token 计费。用 `cloudbase` 分组时，免费额度用尽后从套餐资源点抵扣。语音等 Agent 高级能力需要标准版及以上。**[文档]**（`ai/FAQ`、`cloudbase-platform/SKILL.md`）
+- AI：开通免费，调用按 token 计费。用 `cloudbase` 分组时，免费额度用尽后从套餐资源点抵扣。语音等 Agent 高级能力需要更高档的套餐，文档里分别写作「标准版及以上」和「团队版及以上」。**[文档]**（`ai/FAQ`、`ai/agent/voice`、`cloudbase-platform/SKILL.md`）
 - 云函数报 `InsufficientBalance` 时，耗尽的是环境的资源点，不是账号余额。四种成因（体验点用尽、套餐点用尽、套餐过期、账号欠费）要用 `manageEnv(action="usage")` 区分。**[文档]**（`cloud-functions/SKILL.md`）
 - 体验环境的默认有效期没有统一文档，在控制台「套餐用量」看实际到期时间。**[未找到]**
 - 各模型的具体单价没有文档，用 `DescribeManagedAIModelList` 查。**[未找到]**
