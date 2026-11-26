@@ -167,9 +167,11 @@ export async function loadCoverImage(canvas:any,url:string):Promise<unknown>{
  })
 }
 
-/** 导出高清卡牌 PNG：destWidth/Height = 逻辑尺寸 × dpr（官方 canvas 实例参数） */
+/** 导出高清卡牌 PNG：destWidth/Height = 逻辑尺寸 × dpr（官方 canvas 实例参数）。
+ *  显式 x/y=0 + 完整 width/height：canvas 物理尺寸大于节点 CSS 尺寸时，
+ *  缺省截取区域按节点尺寸算会截掉下半张卡。 */
 export async function exportCardImage(canvas:any,width:number,height:number,dpr:number):Promise<string>{
- const res=await Taro.canvasToTempFilePath({canvas,width,height,destWidth:Math.round(width*dpr),destHeight:Math.round(height*dpr),fileType:'png'} as any)
+ const res=await Taro.canvasToTempFilePath({canvas,x:0,y:0,width,height,destWidth:Math.round(width*dpr),destHeight:Math.round(height*dpr),fileType:'png'} as any)
  return res.tempFilePath
 }
 

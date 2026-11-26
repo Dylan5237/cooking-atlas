@@ -1,9 +1,12 @@
-import { View } from '@tarojs/components'
+import { Image } from '@tarojs/components'
 
 /**
  * 统一圆润图标集（v2 修订）：底部导航四枚沿用 prototype/warm-cards/assets/icons 原稿，
- * 操作小图标按同一气质补齐。全部 data-URI SVG，H5 与小程序编译均可用。
- * 不与系统 Emoji 混用；搜索/关闭/加减等常规符号仍用文本。
+ * 操作小图标按同一气质补齐。
+ *
+ * 小程序适配：WXSS 的 background-image 不支持 SVG data URI（真机不渲染），
+ * 改为 <Image src="data:image/svg+xml,...">——image 组件基础库支持 SVG data URI，
+ * H5 与小程序同一实现，视觉不变。不与系统 Emoji 混用。
  */
 const BODIES: Record<string, string> = {
   // 导航四枚：菜谱册 / 餐碗 / 采购袋 / 围裙（原型原稿）
@@ -23,9 +26,9 @@ const BODIES: Record<string, string> = {
 
 export type IconName = keyof typeof BODIES
 
-function svgUri(body: string) {
+function svgDataUri(body: string) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#254b42" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 
 const cache: Record<string, string> = {}
@@ -34,9 +37,10 @@ export default function Icon({ name, size = 24, className = '' }: {
   size?: number
   className?: string
 }) {
-  if (!cache[name]) cache[name] = svgUri(BODIES[name] || '')
-  return <View
+  if (!cache[name]) cache[name] = svgDataUri(BODIES[name] || '')
+  return <Image
     className={`icon ${className}`}
-    style={{ width: `${size}px`, height: `${size}px`, backgroundImage: cache[name], backgroundSize: '100% 100%', backgroundRepeat: 'no-repeat' }}
+    src={cache[name]}
+    style={{ width: `${size}px`, height: `${size}px` }}
   />
 }

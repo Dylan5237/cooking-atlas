@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { View, Text, Input, Textarea, Button, Image, Canvas } from '@tarojs/components'
-import Taro, { useShareAppMessage } from '@tarojs/taro'
+import Taro, { useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import { repository, isDemoMode } from '../../services/repository'
 import { ensureSession, joinSpaceByCode, uploadImage, resolveImageUrl, getActiveSpaceId, apiRequest, loginWithTrialCode, choosePhotoH5, uploadImageH5 } from '../../services/api'
 import { startRecording, stopRecording, transcribeRecording, isRecording } from '../../services/recorder'
@@ -251,8 +251,11 @@ export default function Index() {
         Taro.hideLoading(); Taro.showToast({ title: '照片已上传', icon: 'success' })
         return
       }
-      const res = await Taro.chooseImage({ count: 1, sizeType: ['compressed'], sourceType: ['album', 'camera'] })
-      const local = res.tempFilePaths[0]
+      // 微信适配：chooseImage 自 2.21.0 起官方不再维护，统一用 chooseMedia（图片）
+      const res = await Taro.chooseMedia({ count: 1, mediaType: ['image'], sourceType: ['album', 'camera'], sizeType: ['compressed'] })
+      const local = res.tempFiles[0].tempFilePath
+      const size = res.tempFiles[0].size || 0
+      if (size > 5 * 1024 * 1024) { Taro.showToast({ title: '请选择 5 MB 内的图片', icon: 'none' }); return }
       if (isDemoMode()) { setAiPreview(local); setAiImageKey(''); setCoverAction('replace'); return }
       Taro.showLoading({ title: '上传中' })
       const up = await uploadImage(local, getActiveSpaceId())
@@ -447,8 +450,19 @@ export default function Index() {
       }
       return
     }
-    try { startRecording(); setRecording(true); Taro.showToast({ title: '录音中，再点结束', icon: 'none' }) }
-    catch (e) { Taro.showToast({ title: '无法启动录音：' + errText(e), icon: 'none' }) }
+    try {
+      // 真机录音授权：拒绝后引导设置页重新开启（scope.record），不静默失败
+      const setting = await Taro.getSetting()
+      if (setting.authSetting['scope.record'] === false) {
+        const modal = await Taro.showModal({ title: '需要麦克风权限', content: '语音描述需要录音权限，请在设置中开启。', confirmText: '去设置' })
+        if (modal.confirm) {
+          const opened = await Taro.openSetting()
+          if (!opened.authSetting?.['scope.record']) { Taro.showToast({ title: '未获得录音权限，请用文字描述', icon: 'none' }); return }
+        } else return
+      }
+      startRecording(); setRecording(true); Taro.showToast({ title: '录音中，再点结束', icon: 'none' })
+    }
+    catch (e) { setRecording(false); Taro.showToast({ title: '无法启动录音：' + errText(e), icon: 'none' }) }
   }
 
   const exportCard = async (r: Recipe) => {
@@ -463,15 +477,19 @@ export default function Index() {
         Taro.hideLoading(); Taro.showToast({ title: 'PNG 已生成，请在浏览器下载中查看', icon: 'none' })
         return
       }
-      const dpr = Math.min(Taro.getSystemInfoSync().pixelRatio || 2, 3)
+      // getSystemInfoSync 自 2.20.1 起官方拆分，像素密度用 getWindowInfo（旧基础库回退）
+      const winInfo = Taro.getWindowInfo ? Taro.getWindowInfo() : Taro.getSystemInfoSync()
+      const dpr = Math.min(winInfo.pixelRatio || 2, 3)
       const { canvas, ctx } = await getCardCanvas()
       const realMeasure = (text: string, font: string) => { ctx.font = font; return ctx.measureText(text).width }
       const coverUrl = r.coverKey ? (covers[r.coverKey] || await resolveImageUrl(r.coverKey).catch(() => '')) : ''
-      const layout = layoutCard(r, !!coverUrl, realMeasure)
+      // 完整菜谱卡：食材/步骤/心得不截断，内容多则画布自动增高（与 H5 导出同一契约）
+      const layout = layoutCard(r, !!coverUrl, realMeasure, { ingredients: 200, steps: 500, desc: 60 })
       canvas.width = Math.round(CARD_W * dpr); canvas.height = Math.round(layout.height * dpr)
       const cover = coverUrl ? await loadCoverImage(canvas, coverUrl).catch(() => undefined) : undefined
       drawCard(ctx, r, layout, dpr, cover)
       const filePath = await exportCardImage(canvas, CARD_W, layout.height, dpr)
+      // 直接保存到相册（验收契约：点导出 → 相册出现高清图；拒授权走 openSetting 引导）
       await saveCardToAlbum(filePath)
       Taro.hideLoading(); Taro.showToast({ title: '菜谱卡已保存到相册', icon: 'success' })
     } catch (e) {
@@ -544,6 +562,13 @@ export default function Index() {
   useShareAppMessage(() => ({
     title: detailRecipe ? `「${detailRecipe.title}」· 我的料理图鉴` : '我的料理图鉴',
     path: '/pages/index/index',
+    // 分享卡封面：详情菜有已解析封面（签名 URL/本地示例）时带上，缺图不伪造
+    imageUrl: detailRecipe?.coverKey ? (covers[detailRecipe.coverKey] || undefined) : (detailRecipe?.coverUrl || undefined),
+  }))
+  // 朋友圈分享（单页模式）：与好友卡片同文案，页面自身可只读浏览
+  useShareTimeline(() => ({
+    title: detailRecipe ? `「${detailRecipe.title}」· 我的料理图鉴` : '我的料理图鉴',
+    query: '',
   }))
 
   /* ================= 渲染 ================= */

@@ -1,7 +1,8 @@
 @import '../../styles/tokens.scss';
 
 /* ===== 页面骨架 ===== */
-.page{padding:24rpx $space-page 200rpx}
+/* 底部留白叠加安全区：全面屏手势条不遮挡内容（tabbar 自身另加安全区） */
+.page{padding:24rpx $space-page;padding-bottom:calc(200rpx + env(safe-area-inset-bottom))}
 .appbar{height:88rpx;display:flex;align-items:center;justify-content:space-between;padding:0 8rpx}
 .brand{display:flex;align-items:center;gap:10rpx;font-size:26rpx;font-weight:600;color:$ink}
 .appbar-right{display:flex;align-items:center;gap:14rpx}
@@ -143,8 +144,9 @@
 .actionbar .above{display:flex;justify-content:space-between;font-size:20rpx;color:$muted;margin-bottom:12rpx}
 .actionbar .cta{margin:0;box-shadow:0 12rpx 30rpx -12rpx rgba(221,118,93,.55)}
 
-/* 卡牌导出画布（保留既有能力） */
-.cardCanvas{position:fixed;left:-9999px;top:0;width:750px;height:1200px}
+/* 卡牌导出画布：保持屏内渲染（部分安卓真机对屏外 canvas 不绘制），
+   用零透明度 + 禁交互藏起；逻辑宽度 750 与卡牌坐标系一致，物理像素由 JS 按 dpr 设置 */
+.cardCanvas{position:fixed;left:0;top:0;width:750px;height:1200px;opacity:.01;pointer-events:none;z-index:-1}
 
 /* 录入弹层内 */
 .upload{position:relative;border:1rpx dashed #b9cbb0;border-radius:20rpx;background:$surface;color:$muted;font-size:24rpx;display:flex;align-items:center;justify-content:center;gap:12rpx;padding:30rpx 0;margin-top:20rpx}

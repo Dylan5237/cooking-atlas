@@ -76,9 +76,10 @@ button::after { border: 0; }
 .field.area{min-height:160rpx}
 .form-pair{display:grid;grid-template-columns:1fr 1fr;gap:20rpx}
 
-/* 底部弹层 */
+/* 底部弹层：遮罩锁滚动层 + ScrollView 内容层（小程序真机长表单可滚动） */
 .mask{position:fixed;inset:0;background:rgba(23,57,44,.36);z-index:30;display:flex;align-items:flex-end}
-.sheet{width:100%;max-height:88vh;overflow-y:auto;background:$page;padding:24rpx 30rpx 48rpx;border-radius:52rpx 52rpx 0 0;box-sizing:border-box;box-shadow:0 -20rpx 70rpx rgba(37,75,66,.12)}
+.mask-lock{position:absolute;inset:0}
+.sheet{position:relative;z-index:1;width:100%;max-height:88vh;background:$page;padding:24rpx 30rpx;padding-bottom:calc(48rpx + env(safe-area-inset-bottom));border-radius:52rpx 52rpx 0 0;box-sizing:border-box;box-shadow:0 -20rpx 70rpx rgba(37,75,66,.12)}
 .grab{height:8rpx;width:68rpx;border-radius:6rpx;background:#c7d4c0;margin:0 auto 24rpx}
 .close-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:18rpx;gap:20rpx;font-size:24rpx;color:$muted}
 
