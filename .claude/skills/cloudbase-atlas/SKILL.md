@@ -17,7 +17,7 @@ description: 我的料理图鉴（cooking-atlas）在 CloudBase（微信云开�
 ## 动手前先做三件事
 
 1. **读需求与设计**：`specs/cloudbase-native/requirements.md` 和 `design.md`。验收标准在需求文档里按 R1–R14 编号，改动要能对应回去。
-2. **查环境，再定方案**：`auth(action="status")` 确认已登录，`queryEnv(action="info", envId=…)` 看三个字段——`RuntimeMode`、`RuntimeBackends`、`PostgreSQL[].TenantType`。PostgreSQL 模式和传统模式在数据库、存储、权限上完全不同，见知识库第 0 节。
+2. **查环境，再定方案**：`auth(action="status")` 确认已登录，`queryEnv(action="info", envId=…)` 看三个字段——`RuntimeMode`、`RuntimeBackends`、`PostgreSQL[].TenantType`。PostgreSQL 模式和传统模式在数据库、存储、权限上完全不同，见知识库第 0 节。开发环境的实测值在第 15 节：它是传统文档型模式，里面已经有另一套应用的函数和集合。
 3. **查事实，不凭记忆**：不确定的 API、限制、行为先查 `references/cloudbase-knowledge.md`。标注 **[待实测]** 的条目不能当事实用，先在环境里验证。
 
 ## 本项目的硬约定

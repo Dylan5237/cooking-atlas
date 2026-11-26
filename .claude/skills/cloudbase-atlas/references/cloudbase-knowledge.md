@@ -26,6 +26,7 @@
 
 - 新建环境的默认资源是存储、云函数、PostgreSQL，不再创建文档数据库；MySQL 自 2026-10-20 起不能新启用。**[文档]**（`changelog/updates/mysql-disable`、`mcp-tools` manageEnv）
 - 小程序侧的身份只有 openid；CloudBase 的网页登录体系（`auth.uid()`）是另一条线。本项目没有网页端，不需要它。**[文档]**（`storage/security-rules`）
+- **本项目的开发环境实测是传统文档型模式，没有 PostgreSQL**（第 15 节）。下文关于 PostgreSQL 模式和 pgstore 的内容目前用不上，留着备查。
 
 ## 1. 把小程序接到腾讯云环境
 
@@ -389,3 +390,42 @@ PostgreSQL 更合适：外键、复合唯一、级联删除、JSON 快照列、�
 - `PG-CR002` 开了 RLS 就必须配策略。
 - `PG-CR005` PG 模式下存储上传必须配 `storage.objects` 的 RLS。
 - `SEC001` 不得回显 `x-cloudbase-context`、完整 headers、`process.env`。
+
+## 15. 环境实测（2026-11-26，只读检查）
+
+环境 `cloud1-0g9uiz6ffb5297a8`（别名 `cloud1`，上海）。以下都是接口返回的原值，不是文档推断。
+
+| 项 | 实测值 |
+|---|---|
+| 来源 | `Source: miniapp`、`EnvChannel: ide`，2025-09-04 从微信开发者工具创建 |
+| 绑定的小程序 | `wx164a10c483dac36b` |
+| 模式 | `RuntimeMode: nosql`；`RuntimeBackends` 是 postgresql false、nosql true、mysql false。传统文档型环境，没有 PostgreSQL |
+| 套餐 | 个人版 `baas_personal`，预付费，自动续费，有效期到 2027-05-26；本周期 40000 资源点，已用 0；`QpsQuota` 500 |
+| 数据库 | 文档型实例 `tnt-hl5d9go3a`；现有 10 个集合，属于另一套应用 |
+| 云存储 | 桶 `636c-cloud1-0g9uiz6ffb5297a8-1377318811`，CDN 域名 `….tcb.qcloud.la`，0 个文件，权限 `PRIVATE`，没有自定义规则 |
+| 云函数 | 6 个：`auth`、`user`、`agent`、`reminders`、`push`、`checkPush`，都是 Event 函数，`Nodejs16.13`，没有触发器 |
+| 函数默认配置 | `Timeout: 3`、`MemorySize: 256`、`InstallDependency: TRUE`、`CpuSize: 0.2`，公网出网开启 |
+| 静态托管 | 已开通，`cloud1-0g9uiz6ffb5297a8-1377318811.tcloudbaseapp.com` |
+| 云托管、CloudBase 应用 | 都没有 |
+| 日志服务 | `LogServices` 为空，没有开通 CLS |
+| 安全域名 | 只有系统域名和本环境的静态域名 |
+| AI 额度 | `Meta.ai_la_inspire_plan` 为 enable。成长计划资源包：10 亿 token（`pkg_hunyuan_token_la_inspire_1b`）和 10 万张生图（`pkg_hunyuan_ai_image_la_inspire_100k`），2026-11-26 14:23 生效，2027-05-25 到期 |
+| AI 模型 | `cloudbase` 分组的 `Models` 为空；`hunyuan-v3` 有 `hy3-preview`；`hunyuan-image` 有 4 个模型 |
+| 现有数据 | `users` 1 条、`sys_user` 2 条、`reminders` 1 条 |
+
+由实测确定的事：
+
+- 第 11 节矛盾 1（默认超时）：这个环境里是 3 秒。
+- 部署时自动装依赖：经开发者工具部署的函数 `InstallDependency` 是 `TRUE`。
+- 这个环境可以选 `Nodejs16.13` 运行时。新函数能用哪些运行时，要在创建时确认。
+- 文档型数据库的写法有现成参照：现有函数用 `db.collection().where().get()`、`.add()`、`.doc().update()`、`db.serverDate()`；一个函数内按 `event.action` 分发，返回 `{ code, message, data }`。
+- 存储桶已是 `PRIVATE`（仅创建者和管理员可读写），客户端读不了别人的文件。本项目需要的隔离方向和它一致，暂时不用改桶级权限。
+- **这个环境里已经有一套别的应用**（提醒、推送、部门关系）。函数名 `auth`、`user` 和集合名 `users` 会和本项目的默认命名冲突，复用时必须加前缀。
+
+还没有验证的（需要探针函数和一次上传回环）：
+
+- 云函数在 `ADMINONLY` 集合和私有文件上的读写身份。
+- 私有临时链接的有效期，以及没有读权限的客户端能否使用云函数签发的临时链接。
+- `canvas.createImage()` 加载临时链接是否受域名限制。
+- 平台限频是否覆盖 `wx.cloud.callFunction`。
+- `wx.cloud.uploadFile` 的单文件大小上限和并发上限。
