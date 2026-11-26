@@ -104,7 +104,31 @@ export async function transcribeAudio(audioKey:string,spaceId=getActiveSpaceId()
 
 export async function resolveImageUrl(key:string,spaceId=getActiveSpaceId()){
  const result=await apiRequest<{url:string}>('/api/uploads/read-url?spaceId='+encodeURIComponent(spaceId)+'&key='+encodeURIComponent(key))
+ // 小程序端签名 URL 指向内网对象存储（minio:9000）时客户端不可达：
+ // 改走 API 同源内容代理（需带鉴权 header，先 downloadFile 到本地临时路径再渲染）。
+ // H5 <img> 无法带 Authorization，维持原签名 URL（同域部署时可达）。
+ if(process.env.TARO_ENV!=='h5'&&!isSameOriginUrl(result.url)){
+  return await downloadObjectViaApi(key,spaceId)
+ }
  return result.url
+}
+
+/** 签名 URL 是否指向 API 同源主机（试用 nip.io / 生产域名同域部署时为 true）。
+ *  对象存储只绑服务器回环时签名 URL 主机是内网名（如 minio:9000），客户端不可达。 */
+export function isSameOriginUrl(url:string){
+ try{return new URL(url).host===new URL(BASE).host}catch{return false}
+}
+
+/** 经 API 同源代理读取对象（/api/uploads/content）：返回带鉴权的本地临时文件路径。
+ *  用于签名 URL 不可达的环境；同域签名 URL 仍直接用原 URL（省一跳）。 */
+export async function downloadObjectViaApi(key:string,spaceId=getActiveSpaceId()):Promise<string>{
+ const token=getAccessToken()
+ const res=await Taro.downloadFile({
+  url:BASE+'/api/uploads/content?spaceId='+encodeURIComponent(spaceId)+'&key='+encodeURIComponent(key),
+  header:token?{Authorization:'Bearer '+token}:{}
+ })
+ if(res.statusCode!==200)throw new Error('CONTENT_DOWNLOAD_FAILED_'+res.statusCode)
+ return res.tempFilePath
 }
 
 export type SpaceMembership={id:string;role:'owner'|'member';status:string;space:{id:string;name:string;ownerId:string}}

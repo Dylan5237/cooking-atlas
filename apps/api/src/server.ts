@@ -95,6 +95,21 @@ app.get('/api/uploads/read-url',{preHandler:auth},async(req:any,reply)=>{
  if(!q.key.startsWith('spaces/'+q.spaceId+'/'))return reply.code(403).send({error:'IMAGE_FORBIDDEN'})
  return {url:await signedReadUrl(q.key),expiresIn:300}
 })
+// 同源内容代理：对象存储只绑服务器回环（试用 nip.io / 生产仅反代 /api）时，
+// 签名 URL 的主机是内网名，客户端不可达。此端点按同一套成员+空间隔离校验后回源读取，
+// 让小程序 <Image>/downloadFile 走已可达的 API 域名。鉴权用 header Bearer（downloadFile 支持）。
+app.get('/api/uploads/content',{preHandler:auth},async(req:any,reply)=>{
+ const u=user(req),q=z.object({spaceId:idSchema,key:z.string().min(1)}).parse(req.query)
+ await member(q.spaceId,u.id)
+ if(!q.key.startsWith('spaces/'+q.spaceId+'/'))return reply.code(403).send({error:'IMAGE_FORBIDDEN'})
+ let buffer:Buffer
+ try{buffer=await getObjectBuffer(q.key)}catch{return reply.code(404).send({error:'OBJECT_NOT_FOUND'})}
+ const ext=(q.key.split('.').pop()||'').toLowerCase()
+ const mime=ext==='png'?'image/png':ext==='webp'?'image/webp':ext==='jpg'||ext==='jpeg'?'image/jpeg':ext==='mp3'?'audio/mpeg':ext==='wav'?'audio/wav':ext==='m4a'?'audio/mp4':ext==='aac'?'audio/aac':'application/octet-stream'
+ reply.header('content-type',mime)
+ reply.header('cache-control','private, max-age=300')
+ return reply.send(buffer)
+})
 app.register(async api=>{
  api.addHook('preHandler',auth)
  api.get('/api/me',async(req:any)=>{const u=user(req);return prisma.user.findUnique({where:{id:u.id},select:{id:true,displayName:true,avatarUrl:true,createdAt:true}})})
