@@ -1,4 +1,4 @@
-import type {DbApi, DbCollection, DbDocRef, DbQuery, Doc, DocData} from '../src/runtime/types'
+import type {DbApi, DbCollection, DbDocRef, DbQuery, DbTransaction, Doc, DocData} from '../src/runtime/types'
 
 // 内存版文档数据库：只实现云函数里实际用到的子集。
 // 语义对齐真实 SDK 的这几点：文档不存在时 doc().get() 抛错；update 不存在的文档返回 updated: 0；
@@ -179,6 +179,10 @@ export function createFakeDb(options: {unique?: Record<string, string[]>} = {}):
       in: (values: unknown[]): Op => ({__op: 'in', values})
     },
     serverDate: () => new Date(),
+    // 测试里不做隔离与回滚：事务体按顺序直接落到同一个内存库。
+    // 生产语义由真实数据库保证；这里只用来跑通「多步写」的代码路径。
+    runTransaction: async <T>(work: (transaction: DbTransaction) => Promise<T>): Promise<T> =>
+      work({collection: (name: string) => ({doc: (id: string) => new Collection(name).doc(id)})}),
     dump: (name: string) => [...collectionState(name).docs.values()].map(clone),
     seed: (name: string, docs: DocData[]) =>
       docs.map(input => {

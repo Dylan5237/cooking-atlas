@@ -47,13 +47,18 @@ export function makeAi(responder?: (input: {model: string; messages: Array<Recor
   }
 }
 
-export function makeCtx(openid = 'openid-owner'): CtxHandle {
+export function makeCtx(
+  openid = 'openid-owner',
+  options: {db?: FakeDb; storage?: TestStorage} = {}
+): CtxHandle {
   let currentOpenid = openid
   let currentNow = new Date('2026-11-26T08:00:00.000Z')
-  const db = createFakeDb({
-    unique: {'atlas_users': ['openid'], 'atlas_spaces': ['inviteCode']}
-  })
-  const storage = makeStorage()
+  const db =
+    options.db ??
+    createFakeDb({
+      unique: {'atlas_users': ['openid'], 'atlas_spaces': ['inviteCode']}
+    })
+  const storage = options.storage ?? makeStorage()
 
   const ctx = {
     get openid() {

@@ -24,6 +24,10 @@ export interface DbCollection extends DbQuery {
   add(options: {data: DocData}): Promise<{_id: string}>
 }
 
+export interface DbTransaction {
+  collection(name: string): {doc(id: string): DbDocRef}
+}
+
 export interface DbApi {
   collection(name: string): DbCollection
   command: {
@@ -31,6 +35,8 @@ export interface DbApi {
     in(values: unknown[]): unknown
   }
   serverDate(): Date
+  /** 事务里只支持 doc() 操作；add / where 不可用。 */
+  runTransaction<T>(work: (transaction: DbTransaction) => Promise<T>): Promise<T>
 }
 
 export interface StorageApi {
