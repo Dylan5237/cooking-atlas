@@ -1,0 +1,25 @@
+{
+  "name": "@cooking-atlas/cloudfunctions",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node build.mjs",
+    "build:probe": "node build.mjs --with-probe"
+  },
+  "dependencies": {
+    "@cooking-atlas/meal-engine": "0.1.0",
+    "@cooking-atlas/recipe-engine": "0.1.0",
+    "@cooking-atlas/shared": "0.1.0",
+    "@cooking-atlas/shopping-engine": "0.1.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "esbuild": "^0.21.5",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.8"
+  }
+}
