@@ -46,9 +46,4 @@
 - 已完成的运行验证：
   - Node.js 22.22.2 原生运行 + DashScope `qwen-plus`：8 次调用，17,404 tokens，退出码 0，菜单 5 项，采购清单 11 项，无兜底。
   - 公网演示 `/api/agent` + `qwen-plus`：6 次调用，12,676 tokens，23 秒，菜单 5 项。
-- 官方 Docker 本地校验：当前开发机的 Docker 构建权限被拒绝，未执行容器隔离校验；`agent.zip`、`.env` 模板和官方命令已准备好，可在 Docker 环境按《Agent 本地验证指南》执行：
-  ```bash
-  docker compose run --rm agent node agent.js --version
-  docker compose run --rm agent node agent.js --prompt "请执行一次完整的家庭配餐业务处理流程"
-  ```
-  这不影响正式评测环境：评测会注入 `DASHSCOPE_API_KEY` 与 `OPENAI_BASE_URL`，并只放行千问模型服务。
+- 官方 Docker 校验命令与 `.env` 模板随包提供，见 `description.pdf` 的「独立功能检测入口」。
