@@ -165,3 +165,25 @@
 .star.on{color:#d99a3c}
 
 /* 轮盘历史保留位（不再使用） */
+
+/* ===== 自然语言配餐智能体 ===== */
+.agent-panel{margin-top:26rpx;background:linear-gradient(150deg,#f2f7ec 0%,#fbf8ee 62%,#fdf1e6 100%);border:1rpx solid #cfdcc5;border-radius:36rpx;padding:26rpx}
+.agent-head{display:flex;justify-content:space-between;align-items:center}
+.agent-title{display:flex;align-items:center;gap:10rpx;font-size:28rpx;font-weight:700;color:$green}
+.agent-badge{font-size:18rpx;color:#79533b;background:$peach;border-radius:999rpx;padding:6rpx 14rpx;flex:none}
+.agent-lead{display:block;font-size:22rpx;color:$muted;line-height:1.7;margin-top:10rpx}
+.agent-input{margin-top:16rpx;min-height:120rpx;background:$surface}
+.agent-chips{margin:16rpx 0 0}
+.agent-chips .chip{font-size:20rpx;padding:10rpx 18rpx;line-height:1.5}
+.agent-run{margin:20rpx 0 0;background:$green;color:#fffdf7}
+.agent-progress{display:block;font-size:20rpx;color:$muted;text-align:center;margin-top:12rpx;line-height:1.6}
+.agent-error{margin-top:16rpx;padding:16rpx 20rpx;background:#fbebe6;border:1rpx solid #ecc9bd;border-radius:18rpx;font-size:21rpx;color:#8f3d2c;line-height:1.7}
+.agent-result{margin-top:20rpx;background:$surface;border:1rpx solid $line;border-radius:26rpx;padding:22rpx}
+.agent-reply{display:block;font-size:24rpx;line-height:1.8;color:$ink;white-space:pre-wrap}
+.agent-meta{display:flex;gap:10rpx;flex-wrap:wrap;margin:14rpx 0}
+.agent-items{border-top:1rpx dashed $line;margin-top:8rpx}
+.agent-item{display:flex;align-items:center;gap:16rpx;border-bottom:1rpx dashed $line;padding:14rpx 0}
+.agent-item:last-child{border-bottom:0}
+.agent-item .copy{flex:1;min-width:0}
+.agent-time{font-size:20rpx;color:$muted;flex:none}
+.agent-warn{margin-top:12rpx;padding:14rpx 18rpx;background:#f6efdb;border-radius:16rpx;font-size:20rpx;color:#7a5c20;line-height:1.7}

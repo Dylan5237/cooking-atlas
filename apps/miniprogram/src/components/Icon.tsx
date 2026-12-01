@@ -22,6 +22,7 @@ const BODIES: Record<string, string> = {
   camera: '<rect x="3" y="6" width="18" height="14" rx="4"/><path d="m8 6 2-3h4l2 3"/><circle cx="12" cy="13" r="4"/>',
   home: '<path fill="#fffdf7" d="m5 11 7-6.5 7 6.5V20h-5v-5h-4v5H5Z"/><path d="m5 11 7-6.5 7 6.5V20h-5v-5h-4v5H5Z"/>',
   next: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  spark: '<path fill="#f3d3bc" stroke="#b36850" d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path stroke="#b36850" d="M18.5 15.5v3m-1.5-1.5h3"/>',
 }
 
 export type IconName = keyof typeof BODIES

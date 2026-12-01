@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "compileType": "mini",
+  "miniprogramRoot": "./",
+  "component2": true,
+  "enableAppxNg": true,
+  "axmlStrictCheck": true,
+  "enableHMR": false,
+  "compileOptions": {
+    "component2": true,
+    "enableNodeModuleBabelTransform": true
+  }
+}

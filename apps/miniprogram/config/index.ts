@@ -10,7 +10,13 @@ export default defineConfig({
   designWidth: 750,
   deviceRatio: { 640: 2.34 / 2, 750: 1, 828: 1.81 / 2 },
   sourceRoot: 'src',
-  outputRoot: 'dist',
+  // 支付宝构建输出到独立目录，避免覆盖微信产物；未显式指定时保持原行为（dist）。
+  outputRoot: process.env.TARO_OUTPUT_ROOT || 'dist',
+  // Taro 的 .env 机制不读取 shell 里的 TARO_APP_*；这里显式注入智能体服务地址，
+  // 避免支付宝产物残留未替换的 process.env（H5/小程序构建各自传值）。
+  defineConstants: {
+    'process.env.TARO_APP_AGENT_API_URL': JSON.stringify(process.env.TARO_APP_AGENT_API_URL || ''),
+  },
   framework: 'react',
   compiler: { type: 'webpack5', prebundle: { enable: false } },
   // 静默 sass @import 弃用提示（Dart Sass 2.x 写法迁移前不阻塞构建）

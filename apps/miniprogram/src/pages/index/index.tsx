@@ -3,6 +3,8 @@ import { View, Text, Input, Textarea, Button, Image, Canvas } from '@tarojs/comp
 import Taro, { useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import { repository, isDemoMode } from '../../services/repository'
 import { ensureSession, joinSpaceByCode, uploadImage, resolveImageUrl, getActiveSpaceId, apiRequest, loginWithTrialCode, choosePhotoH5, uploadImageH5 } from '../../services/api'
+import { runFamilyAgentRequest, demoProfile, spaceProfile, agentErrorMessage, isAgentConfigured } from '../../services/agent'
+import type { AgentRunResult } from '../../services/agent'
 import { startRecording, stopRecording, transcribeRecording, isRecording } from '../../services/recorder'
 import { CARD_W, layoutCard, drawCard, getCardCanvas, loadCoverImage, exportCardImage, saveCardToAlbum, exportCardH5 } from '../../services/card'
 import { mapDraftToForm, parseIngredients, resolveServingsInput } from '../../services/draft'
@@ -23,6 +25,12 @@ type CoverAction = 'keep' | 'replace' | 'clear'
 
 const CATS = ['全部', '荤菜', '素菜', '汤羹', '主食', '家常菜', '甜品']
 const SHOP_GROUPS = ['主食与肉蛋', '蔬菜与配料', '调味与其他']
+const AGENT_EXAMPLES = [
+  '今晚 4 个人，清淡一点，孩子不能吃辣也不能碰花生',
+  '工作日想快点，半小时左右能做好，冰箱里有番茄和鸡蛋',
+  '奶奶想吃软一点的，来点汤和主食',
+]
+const ROLE_LABEL: Record<string, string> = { main: '荤菜', veg: '素菜', soup: '汤羹', staple: '主食' }
 const DEMO_ROLE_KEY = 'cooking-atlas-demo-role'
 const errText = (e: unknown) => String((e as Error)?.message || e)
 const amount = (q: number | null | undefined, u: string) =>
@@ -106,6 +114,11 @@ export default function Index() {
   // 试用码
   const [trialRequired, setTrialRequired] = useState(false)
   const [trialCode, setTrialCode] = useState('')
+  // 自然语言配餐智能体
+  const [agentText, setAgentText] = useState('')
+  const [agentBusy, setAgentBusy] = useState(false)
+  const [agentRun, setAgentRun] = useState<AgentRunResult | null>(null)
+  const [agentError, setAgentError] = useState('')
   // 加入空间
   const [joinCode, setJoinCode] = useState('')
 
@@ -217,6 +230,53 @@ export default function Index() {
     setManualPicks(p => p.filter(x => x !== id))
     setStapleId(s => (s === id ? null : s))
     setExcludedIds(v => [...new Set([...v, id])])
+  }
+
+  /* ---------------- 自然语言配餐 ---------------- */
+  const runAgent = async () => {
+    if (agentBusy) return
+    const text = agentText.trim()
+    if (!text) { Taro.showToast({ title: '先说说想怎么吃', icon: 'none' }); return }
+    if (!recipes.length) { Taro.showToast({ title: '图鉴还没有菜谱', icon: 'none' }); return }
+    if (!isAgentConfigured()) {
+      setAgentError('智能体服务未配置：构建时设置 TARO_APP_AGENT_API_URL 后重试')
+      return
+    }
+    setAgentBusy(true); setAgentError(''); setAgentRun(null)
+    try {
+      const run = await runFamilyAgentRequest({
+        request: text,
+        recipes,
+        profile: isDemoMode() ? demoProfile() : spaceProfile(session?.space.name || '我的家庭', people),
+        favoriteRecipeIds: store.favoriteIds,
+        recentRecipeIds: store.cookingLogs.slice(0, 5).map(l => l.recipeId),
+        pendingRequests: wishIds.length ? [{ memberName: '家人', recipeIds: wishIds }] : [],
+      })
+      setAgentRun(run)
+      const proposal = run.proposal
+      if (run.status === 'failed' || run.model.calls === 0) {
+        setAgentError('模型调用失败，未生成菜单。' + (run.model.errors[0] ? ' ' + run.model.errors[0].slice(0, 80) : ''))
+        return
+      }
+      if (!proposal) { setAgentError('模型没有返回可用菜单，请换个说法再试'); return }
+      const ids = proposal.items.map(i => i.recipeId).filter(id => recipes.some(r => r.id === id))
+      if (!ids.length) { setAgentError('模型返回的菜谱不在当前图鉴中，已忽略'); return }
+      // 把候选菜单交给现有确认流程：用户可增删、换组，掌勺者确认后才生成采购清单。
+      setMeal(proposal.mealType)
+      setPeople(proposal.servings)
+      setChosen(ids)
+      setPortions(Object.fromEntries(ids.map(id => [id, proposal.servings])))
+      setManualPicks(proposal.items.filter(i => i.reason === '响应家人点菜').map(i => i.recipeId))
+      setExcludedIds([])
+      setStapleId(proposal.stapleRecipeId || null)
+      setStapleOff(proposal.staplePolicy === 'none')
+      setStapleHint(proposal.warnings.find(w => w.includes('主食')) || '')
+      Taro.showToast({ title: `智能体配好 ${ids.length} 项，请核对`, icon: 'none' })
+    } catch (e) {
+      setAgentError(agentErrorMessage(e))
+    } finally {
+      setAgentBusy(false)
+    }
   }
 
   /* ---------------- 录入 ---------------- */
@@ -584,6 +644,7 @@ export default function Index() {
   const planComposition = plan ? compositionText(
     plan.items.map(i => ({ id: i.recipeId, title: i.recipeTitle })),
     id => recipes.find(r => r.id === id)?.category) : ''
+  const agentProposal = agentRun?.proposal || null
 
   return <View className='page'>
     {/* ===== 顶部品牌 ===== */}
@@ -647,6 +708,54 @@ export default function Index() {
     {tab === 'menu' && <View>
       <Text className='h2 menu-title'>{isOwner ? (meal === 'dinner' ? '今晚吃什么' : '午餐吃什么') : '我来点菜'}</Text>
       <Text className='subtitle'>{isOwner ? '按人数搭配，也可以自己选' : '选好后提交，交给掌勺者安排'}</Text>
+      <View className='agent-panel'>
+        <View className='agent-head'>
+          <View className='agent-title'><Icon name='spark' size={19} /><Text>一句话配餐</Text></View>
+          <Text className='agent-badge'>千问驱动</Text>
+        </View>
+        <Text className='agent-lead'>说出人数、口味、忌口或冰箱里的食材，智能体检索图鉴、按家庭规则配一桌。</Text>
+        <Textarea
+          className='field area agent-input'
+          placeholder='例如：今晚 4 个人，清淡一点，孩子不能吃辣也不能碰花生，有番茄和鸡蛋…'
+          value={agentText}
+          maxlength={200}
+          onInput={e => setAgentText(e.detail.value)}
+        />
+        <View className='chips agent-chips'>
+          {AGENT_EXAMPLES.map(example => (
+            <Text key={example} className='chip' onClick={() => setAgentText(example)}>{example}</Text>
+          ))}
+        </View>
+        <Button className='cta agent-run' loading={agentBusy} onClick={runAgent}>
+          {agentBusy ? '智能体配餐中…' : '让智能体配一桌 →'}
+        </Button>
+        {agentBusy && <Text className='agent-progress'>正在理解需求 · 检索图鉴 · 按家庭规则配餐…</Text>}
+        {agentError && <View className='agent-error'><Text>{agentError}</Text></View>}
+        {agentRun && agentProposal && <View className='agent-result'>
+          <Text className='agent-reply'>{agentRun.reply}</Text>
+          <View className='agent-meta'>
+            <Text className='pill'>{agentProposal.servings} 人</Text>
+            <Text className='pill'>{agentProposal.mealType === 'dinner' ? '晚餐' : '午餐'}</Text>
+            <Text className='pill'>{agentRun.model.name} · {agentRun.model.calls} 次调用</Text>
+            {agentRun.usedFallback && <Text className='pill warm'>本地引擎兜底</Text>}
+          </View>
+          <View className='agent-items'>
+            {agentProposal.items.map(item => (
+              <View className='agent-item' key={item.recipeId}>
+                <View className='copy'>
+                  <Text className='row-title'>{item.title}</Text>
+                  <Text className='row-sub'>{ROLE_LABEL[item.role] || '菜品'} · {item.reason}</Text>
+                </View>
+                <Text className='agent-time'>{item.cookingMinutes ? `${item.cookingMinutes} 分` : '—'}</Text>
+              </View>
+            ))}
+          </View>
+          {agentProposal.warnings.length > 0 && <View className='agent-warn'>
+            {agentProposal.warnings.map((warning, index) => <Text key={index}>· {warning}</Text>)}
+          </View>}
+          <Text className='helper'>候选菜单已带入下方待确认清单，可增删或换组；{isOwner ? '确认后' : '掌勺者确认后'}才生成采购清单。</Text>
+        </View>}
+      </View>
       <View className='config'>
         <View className='segment'>
           <Text className={`seg-btn ${meal === 'lunch' ? 'on' : ''}`} onClick={() => setMeal('lunch')}>午餐</Text>
