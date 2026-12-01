@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1600px; height: 900px; overflow: hidden; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    color: #254b42;
+    background:
+      radial-gradient(60% 80% at 8% 0%, #eef6e7 0%, rgba(238,246,231,0) 60%),
+      radial-gradient(50% 70% at 100% 100%, #fbe3d2 0%, rgba(251,227,210,0) 62%),
+      #fbf8ee;
+    position: relative;
+  }
+  .grain { position: absolute; inset: 0; opacity: .35; background-image: radial-gradient(#cfdcc5 1px, transparent 1px); background-size: 26px 26px; }
+  .wrap { position: relative; height: 100%; padding: 74px 90px 60px; display: flex; flex-direction: column; justify-content: space-between; }
+  .top { display: flex; justify-content: space-between; align-items: center; }
+  .brand { display: flex; align-items: center; gap: 14px; font-size: 22px; font-weight: 700; letter-spacing: 1px; }
+  .mark { width: 52px; height: 52px; border-radius: 15px; background: #2d604e; color: #fffdf7; display: flex; align-items: center; justify-content: center; font-size: 27px; box-shadow: 0 14px 26px -14px rgba(45,96,78,.7); }
+  .event { text-align: right; font-size: 15px; color: #7f9386; line-height: 1.7; }
+  .event b { color: #2d604e; display: block; font-size: 16px; }
+  .main { display: grid; grid-template-columns: 780px 1fr; gap: 40px; align-items: center; }
+  .kicker { font-size: 17px; letter-spacing: 7px; color: #b36850; }
+  h1 { font-family: "Songti SC", "Noto Serif SC", "SimSun", serif; font-size: 92px; line-height: 1.08; margin: 22px 0 22px; font-weight: 700; letter-spacing: 2px; }
+  h1 em { font-style: normal; color: #dd765d; }
+  .sub { font-size: 26px; line-height: 1.8; color: #48634f; max-width: 720px; }
+  .badges { display: flex; gap: 14px; margin-top: 34px; flex-wrap: wrap; }
+  .badge { font-size: 17px; border: 1px solid #cfdcc5; background: rgba(255,253,247,.78); border-radius: 999px; padding: 12px 24px; color: #2d604e; }
+  .badge.hot { background: #f3d3bc; border-color: #e7bda5; color: #79533b; }
+  .bottom { display: flex; justify-content: space-between; align-items: flex-end; }
+  .stats { display: flex; gap: 44px; }
+  .stat b { display: block; font-family: "Songti SC", serif; font-size: 38px; line-height: 1.1; color: #2d604e; }
+  .stat span { font-size: 14px; color: #7f9386; }
+  .note { font-size: 13px; color: #9aa898; }
+  .phones { position: relative; height: 700px; }
+  .phone { position: absolute; border-radius: 40px; border: 12px solid #254b42; overflow: hidden; background: #fffdf7; box-shadow: 0 40px 70px -30px rgba(37,75,66,.55); }
+  .phone img { display: block; width: 100%; }
+  .p-back { width: 300px; left: 44px; top: 74px; transform: rotate(-7deg); opacity: .96; }
+  .p-front { width: 330px; left: 290px; top: 10px; transform: rotate(4deg); z-index: 2; }
+  .chip { position: absolute; z-index: 3; background: #fffdf7; border: 1px solid #d8c9a8; border-radius: 16px; padding: 12px 18px; font-size: 15px; color: #79533b; box-shadow: 0 16px 30px -20px rgba(37,75,66,.5); }
+  .chip.a { left: 0; top: 30px; transform: rotate(-4deg); }
+  .chip.b { right: 12px; bottom: 120px; transform: rotate(3deg); }
+  .spark { display: inline-block; width: 14px; height: 14px; background: #dd765d; border-radius: 50%; margin-right: 8px; box-shadow: 0 0 0 6px rgba(221,118,93,.16); }
+</style>
+</head>
+<body>
+  <div class="grain"></div>
+  <div class="wrap">
+    <div class="top">
+      <div class="brand"><div class="mark">料</div> 料理图鉴 · Cooking Atlas</div>
+      <div class="event"><b>千问 AI Arena</b>支付宝｜智能体涌现奖 · 第一赛季</div>
+    </div>
+    <div class="main">
+      <div>
+        <div class="kicker">家庭料理智能体</div>
+        <h1>一句话，<br>配好一桌<em>家常饭</em></h1>
+        <div class="sub">理解口味与忌口，检索自家料理图鉴，按家庭规则配餐；用户确认后，再生成能直接去买菜的采购清单。</div>
+        <div class="badges">
+          <span class="badge hot">支付宝小程序</span>
+          <span class="badge">千问工具调用</span>
+          <span class="badge">家庭料理图鉴</span>
+          <span class="badge">确认后生成采购清单</span>
+        </div>
+      </div>
+      <div class="phones">
+        <div class="phone p-back"><img src="assets/h5-atlas-final.png" alt="料理图鉴"></div>
+        <div class="phone p-front"><img src="assets/agent-result.png" alt="一句话配餐"></div>
+        <div class="chip a"><span class="spark"></span>今晚 4 个人，清淡一点</div>
+        <div class="chip b"><span class="spark"></span>孩子不能吃辣，也不能碰花生</div>
+      </div>
+    </div>
+    <div class="bottom">
+      <div class="stats">
+        <div class="stat"><b>14</b><span>道样例菜谱</span></div>
+        <div class="stat"><b>6</b><span>个业务工具</span></div>
+        <div class="stat"><b>1</b><span>条完整闭环</span></div>
+      </div>
+      <div class="note">样例数据 · 不含真实家庭信息</div>
+    </div>
+  </div>
+</body>
+</html>
