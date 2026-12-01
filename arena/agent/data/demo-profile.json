@@ -1,0 +1,24 @@
+{
+  "spaceId": "family-demo",
+  "spaceName": "样例家庭「暖阳小馆」",
+  "members": [
+    {"id": "m1", "name": "爸爸", "role": "掌勺者", "ageGroup": "成人"},
+    {"id": "m2", "name": "妈妈", "role": "家庭成员", "ageGroup": "成人"},
+    {"id": "m3", "name": "小满", "role": "家庭成员", "ageGroup": "小学生"},
+    {"id": "m4", "name": "奶奶", "role": "家庭成员", "ageGroup": "长辈"}
+  ],
+  "tastes": [
+    "口味清淡，少油少盐",
+    "喜欢鱼和时令蔬菜",
+    "工作日希望半小时左右能做好",
+    "周末愿意尝试慢炖菜"
+  ],
+  "restrictions": [
+    {"memberName": "小满", "ingredient": "花生", "type": "allergy", "severity": "strict"},
+    {"memberName": "奶奶", "ingredient": "辣椒", "type": "avoid", "severity": "strict"}
+  ],
+  "pantry": ["番茄", "鸡蛋", "青菜", "大米", "生姜"],
+  "budget": 60,
+  "defaultServings": 4,
+  "notes": "参赛用样例数据，非真实家庭；菜谱不含价格，预算仅作约束提示。"
+}

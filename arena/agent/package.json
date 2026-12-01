@@ -1,0 +1,8 @@
+{
+  "name": "cooking-atlas-family-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "料理图鉴 · 家庭料理智能体独立功能检测入口（无外部运行依赖，Node.js 22）",
+  "main": "agent.js",
+  "dependencies": {}
+}
