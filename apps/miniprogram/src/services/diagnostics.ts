@@ -104,6 +104,8 @@ function report(kind: string, value: unknown) {
 }
 
 function upload(record: DiagnosticRecord) {
+  if (process.env.TARO_APP_DEMO_MODE === 'true') return
+  if (process.env.TARO_ENV !== 'h5' && !/^https:\/\//i.test(apiBaseUrl())) return
   if (reporting) return
   reporting = true
   try {
