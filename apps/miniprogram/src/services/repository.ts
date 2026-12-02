@@ -4,6 +4,7 @@ import{demoFamilyProfile,demoRecipes,demoSampleCoverIds}from'../state/demo'
 import{mealConstraintViolation,recommendMeal}from'@cooking-atlas/meal-engine'
 import type{MealConstraints}from'@cooking-atlas/meal-engine'
 import{buildShoppingList}from'@cooking-atlas/shopping-engine'
+import type{ShoppingBuildOptions}from'@cooking-atlas/shopping-engine'
 import{apiRequest,getActiveSpaceId,getAccessToken}from'./api'
 
 export type CookingLog={id:string;spaceId:string;recipeId:string;mealPlanId?:string|null;cookedAt:string;photos:string[];notes:string;rating?:number|null;createdById:string}
@@ -173,9 +174,13 @@ export const repository={
  },
 
  async deleteRecipe(id:string):Promise<void>{
-  if(isDemoMode())throw new Error('DEMO_MODE_READONLY')
+  if(isDemoMode()){
+   cache={...cache,recipes:cache.recipes.filter(x=>x.id!==id),favoriteIds:cache.favoriteIds.filter(x=>x!==id)}
+   writeDemo(cache)
+   return
+  }
   await apiRequest('/api/recipes/'+id+'?spaceId='+encodeURIComponent(spaceId()),'DELETE')
-  cache={...cache,recipes:cache.recipes.filter(x=>x.id!==id)}
+  cache={...cache,recipes:cache.recipes.filter(x=>x.id!==id),favoriteIds:cache.favoriteIds.filter(x=>x!==id)}
  },
 
  async toggleFavorite(recipeId:string):Promise<boolean>{
@@ -254,28 +259,43 @@ export const repository={
   return plan
  },
 
- async generateShopping(planId:string):Promise<ShoppingList>{
+ async generateShopping(planId:string,prestock?:ShoppingBuildOptions):Promise<ShoppingList>{
   if(isDemoMode()){
    const plan=cache.plan?.id===planId&&cache.plan.status==='confirmed'?cache.plan:null
    if(!plan)throw new Error('PLAN_NOT_FOUND')
    if(cache.shopping?.mealPlanId===plan.id)return cache.shopping
-   const list=buildShoppingList(plan)
+   const list=buildShoppingList(plan,prestock)
    cache=writeDemo({...cache,shopping:list});return list
   }
   const l=await apiRequest<any>('/api/meal-plans/'+planId+'/shopping-list','POST',{spaceId:spaceId()})
-  const list=mapList(l)
+  let list=mapList(l)
   cache={...cache,shopping:list}
+  if(prestock&&(prestock.fridgeItems?.length||prestock.pantryItems?.length)&&cache.plan?.id===planId){
+   const preview=buildShoppingList(cache.plan,prestock)
+   const keyOf=(x:{name:string;unit:string})=>x.name.trim().toLowerCase()+'|'+x.unit.trim().toLowerCase()
+   const preNote=new Map(preview.items.filter(x=>x.status==='have').map(x=>[keyOf(x),x.note]))
+   for(const it of list.items){
+    const note=preNote.get(keyOf(it))
+    if(it.status==='needed'&&note!==undefined){
+     try{list=await this.updateShoppingItem(it.id,{status:'have',note})}catch{}
+    }
+   }
+  }
   return list
  },
 
- async updateShoppingItem(itemId:string,patch:{status:'needed'|'have'|'purchased';quantity?:number|null}):Promise<ShoppingList>{
+ async updateShoppingItem(itemId:string,patch:{status:'needed'|'have'|'purchased';quantity?:number|null;note?:string}):Promise<ShoppingList>{
   if(isDemoMode()){
    if(!cache.shopping)throw new Error('NO_SHOPPING_LIST')
    const list:ShoppingList={...cache.shopping,items:cache.shopping.items.map(i=>i.id===itemId?{...i,...patch}:i),updatedAt:new Date().toISOString()}
    cache={...cache,shopping:list};writeDemo(cache);return list
   }
-  const l=await apiRequest<any>('/api/shopping-lists/'+cache.shopping!.id+'/items/'+itemId,'PATCH',{spaceId:spaceId(),...patch})
-  const list=mapList(l)
+  const{note,...apiPatch}=patch
+  const l=await apiRequest<any>('/api/shopping-lists/'+cache.shopping!.id+'/items/'+itemId,'PATCH',{spaceId:spaceId(),...apiPatch})
+  let list=mapList(l)
+  if('note'in patch){
+   list={...list,items:list.items.map(i=>i.id===itemId?{...i,note}:i)}
+  }
   cache={...cache,shopping:list}
   return list
  },

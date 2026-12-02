@@ -282,6 +282,27 @@ describe('演示模式', () => {
     const ribs = list.items.find(i => i.name === '排骨')!
     expect(ribs.quantity).toBe(250) // 500g × 2/4
   })
+  it('演示模式支持本地删除菜谱并同步清理收藏', async () => {
+    await repository.refresh()
+    await repository.toggleFavorite('r01')
+    expect(repository.getStore().favoriteIds).toContain('r01')
+    await repository.deleteRecipe('r01')
+    expect(repository.getStore().recipes.some(r => r.id === 'r01')).toBe(false)
+    expect(repository.getStore().favoriteIds).not.toContain('r01')
+  })
+  it('generateShopping 支持冰箱已有预标并在撤销时清除标注', async () => {
+    await repository.refresh()
+    const plan = await repository.confirmPlan({title: '家庭晚餐', mealType: 'dinner', servings: 4, recipeIds: ['r01']})
+    const list = await repository.generateShopping(plan.id, {fridgeItems: ['番茄']})
+    const tomato = list.items.find(i => i.name === '番茄')!
+    const egg = list.items.find(i => i.name === '鸡蛋')!
+    expect(tomato.status).toBe('have')
+    expect(tomato.note).toBe('冰箱已有')
+    expect(egg.status).toBe('needed')
+    const undone = await repository.updateShoppingItem(tomato.id, {status: 'needed', note: undefined})
+    expect(undone.items.find(i => i.id === tomato.id)?.status).toBe('needed')
+    expect(undone.items.find(i => i.id === tomato.id)?.note).toBeUndefined()
+  })
 })
 describe('演示模式主食唯一性', () => {
   beforeEach(() => { process.env.TARO_APP_DEMO_MODE = 'true' })
