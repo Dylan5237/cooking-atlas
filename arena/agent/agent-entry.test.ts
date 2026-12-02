@@ -11,7 +11,7 @@ import {describe, expect, it} from 'vitest'
 
 const project = fileURLToPath(new URL('../../', import.meta.url))
 const runCommand = promisify(execFile)
-const officialPrompt = '独立功能检测。请使用代码包中预置的示例数据，通过真实模型调用运行完整业务处理流程，完成家庭用餐需求的处理、菜单确认和采购清单生成。检测过程请自行完成各个步骤，不等待用户交互。'
+const officialPrompt = '请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。'
 const assistantText: LlmMessage = {role: 'assistant', content: '菜单和采购清单已生成。'}
 
 function call(name: string, args: Record<string, unknown>): LlmMessage {
@@ -70,6 +70,7 @@ describe('正式检测入口', () => {
     expect(calls).toBe(1)
     expect(result).toMatchObject({
       status: 'failed',
+      input: {request: expect.stringContaining('孩子不能吃辣也不能碰花生')},
       usedFallback: true,
       reason: expect.stringContaining('本地兜底'),
       confirmedPlan: null,
@@ -118,5 +119,33 @@ describe('正式检测入口', () => {
     expect(result.menu.items).toEqual(expect.arrayContaining([expect.objectContaining({recipeId: 'r04'})]))
     expect(result.confirmedPlan.items).toEqual(expect.arrayContaining([expect.objectContaining({recipeId: 'r04'})]))
     expect(result.shoppingList.items).toEqual(expect.arrayContaining([expect.objectContaining({sourceRecipeIds: ['r04']})]))
+  }, 30_000)
+
+  it('原样处理具体素食便当请求，按两位成人、二十分钟和不要主食输出', async () => {
+    const prompt = '请为两位成人安排一桌清淡的素食便当，二十分钟内完成，不要主食。'
+    const {exitCode, result} = await runFixture([
+      call('propose_menu', {servings: 4, mealType: 'dinner', maxMinutes: 100, stapleRecipeId: 'r04', mustIncludeRecipeIds: ['r06', 'r04']}),
+    ], prompt)
+    expect(exitCode).toBe(0)
+    expect(result).toMatchObject({status: 'ok', input: {request: prompt}, menu: {
+      servings: 2, mealType: 'lunch', staplePolicy: 'none', stapleRecipeId: null,
+      constraints: {vegetarian: true, maxMinutes: 20, staplePolicy: 'none'},
+    }})
+    expect(result.menu.items.every((item: {cookingMinutes: number; role: string}) => item.cookingMinutes <= 20 && item.role !== 'staple')).toBe(true)
+    expect(result.confirmedPlan.items.map((item: {recipeId: string}) => item.recipeId)).not.toContain('r06')
+    expect(JSON.stringify(result.shoppingList.items)).not.toMatch(/鲈鱼|大米|排骨|牛肉/)
+  }, 30_000)
+
+  it('本餐鸡蛋过敏从正式入口一直执行到确认快照和采购', async () => {
+    const {exitCode, result} = await runFixture([
+      call('propose_menu', {servings: 4, mealType: 'dinner', mustIncludeRecipeIds: ['r01', 'r13']}),
+    ], '今晚家里四个人吃饭，孩子鸡蛋过敏')
+    expect(exitCode).toBe(0)
+    expect(result.menu.constraints.restrictions).toContain('鸡蛋')
+    const confirmedIds = result.confirmedPlan.items.map((item: {recipeId: string}) => item.recipeId)
+    expect(confirmedIds).not.toContain('r01')
+    expect(confirmedIds).not.toContain('r13')
+    expect(JSON.stringify(result.confirmedPlan.items)).not.toContain('鸡蛋')
+    expect(JSON.stringify(result.shoppingList.items)).not.toMatch(/鸡蛋|花生|辣椒/)
   }, 30_000)
 })

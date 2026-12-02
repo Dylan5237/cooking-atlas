@@ -121,6 +121,93 @@ describe('runFamilyAgent', () => {
     expect(run.usedFallback).toBe(false)
   })
 
+  it('原提案确认失败后更正选择，保留失败记录并按更正后的快照生成采购', async () => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}),
+      toolMessage('confirm_menu', {recipeIds: ['a', 'b']}, 'bad_confirm'),
+      toolMessage('confirm_menu', {recipeIds: ['b'], portions: {b: 2}}, 'corrected_confirm'),
+      textMessage('采购已经完成。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '今晚晚饭，孩子鸡蛋过敏', mode: 'auto'})
+    expect(run.status).toBe('ok')
+    expect(run.plan?.items).toEqual([expect.objectContaining({recipeId: 'b', plannedServings: 2})])
+    expect(run.shoppingList?.items).toEqual([expect.objectContaining({name: '西兰花', quantity: 1, sourceRecipeIds: ['b']})])
+    expect(run.trace).toContainEqual(expect.objectContaining({name: 'confirm_menu', detail: expect.stringContaining('番茄炒蛋与家庭过敏或忌口限制冲突')}))
+  })
+
+  it('合并本餐过敏原和档案限制，已点或模型要求保留的冲突菜也无法进入快照', async () => {
+    const custom = {...data, recipes: [
+      ...recipes,
+      {...recipes[1], id: 'g', title: '芙蓉青菜', ingredients: [{name: '蛋液', quantity: 1, unit: '份'}]},
+    ], pendingRequests: [{memberName: '小满', recipeIds: ['e']}]}
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', mustIncludeRecipeIds: ['a', 'g', 'f']}),
+      textMessage('菜单好了。'),
+    ])
+    const run = await runFamilyAgent({llm, data: custom, request: '今晚四个人，孩子对鸡蛋过敏', mode: 'auto'})
+    expect(run.status).toBe('ok')
+    expect(run.proposal?.constraints.restrictions).toEqual(['花生', '辣椒', '鸡蛋'])
+    expect(run.proposal?.warnings.join('')).toContain('麻婆豆腐与家庭过敏或忌口限制冲突')
+    expect(run.plan?.items.length).toBeGreaterThan(0)
+    expect(run.plan?.items.flatMap(item => item.snapshotIngredients.map(ingredient => ingredient.name)).join('')).not.toMatch(/鸡蛋|蛋液|花生|辣椒/)
+    expect(run.shoppingList?.items.map(item => item.name).join('')).not.toMatch(/鸡蛋|蛋液|花生|辣椒/)
+  })
+
+  it('本餐过敏没有明确食材时请求澄清', async () => {
+    const llm = scripted([toolMessage('propose_menu', {servings: 4, mealType: 'dinner'})])
+    const chat = vi.spyOn(llm, 'chat')
+    const run = await runFamilyAgent({llm, data, request: '孩子对鸡蛋和某种调料过敏，请安排晚饭', mode: 'interactive'})
+    expect(run).toMatchObject({status: 'partial', reasonCode: 'clarification_required', proposal: null, plan: null, shoppingList: null})
+    expect(run.reply).toContain('具体食材')
+    expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('保留人数与纯素要求，明确不要主食时忽略模型强行选择米饭', async () => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', maxMinutes: 60, stapleRecipeId: 'd', mustIncludeRecipeIds: ['a', 'c', 'd']}),
+      textMessage('为四人配了排骨和米饭。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '请为两位成人安排纯素便当，二十分钟内完成，不要主食。', mode: 'auto'})
+    expect(run).toMatchObject({status: 'ok', proposal: {
+      servings: 2, mealType: 'lunch', staplePolicy: 'none', stapleRecipeId: null,
+      constraints: {maxMinutes: 20, vegetarian: true, vegan: true, staplePolicy: 'none'},
+    }})
+    expect(run.plan?.items.map(item => item.recipeId)).toEqual(['b'])
+    expect(run.shoppingList?.items.map(item => item.name)).toEqual(['西兰花'])
+    expect(run.reply).toContain('本餐未安排主食')
+  })
+
+  it.each([
+    '今晚七点二十分开饭，冰箱有两个鸡蛋、三份番茄',
+    '提前二十分钟提醒我，晚饭四个人',
+  ])('日程、时刻和食材数量不改变配餐人数和耗时限制：%s', async request => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', maxMinutes: 20, mustIncludeRecipeIds: ['c']}),
+      textMessage('配好了。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request, mode: 'auto'})
+    expect(run.proposal?.servings).toBe(4)
+    expect(run.proposal?.constraints.maxMinutes).toBeUndefined()
+    expect(run.plan?.items.map(item => item.recipeId)).toContain('c')
+  })
+
+  it('模型自行完成确认和采购时，金额、人数及主食说明仍以实际结果为准', async () => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', title: '只需二十元晚餐'}),
+      toolMessage('confirm_menu', {recipeIds: ['b'], title: '二十元成交'}),
+      {...toolMessage('build_shopping_list', {}), content: '八人和两道主食共计20元，在预算内。'},
+    ])
+    const run = await runFamilyAgent({llm, data, request: '晚饭两个人，预算多少钱？', mode: 'auto'})
+    expect(run.status).toBe('ok')
+    expect(run.proposal?.title).toBe('家庭晚餐')
+    expect(run.plan?.title).toBe('家庭晚餐')
+    expect(run.reply).toContain('为 2 人')
+    expect(run.reply).toContain('本餐未安排主食')
+    expect(run.reply).toContain('共 1 项')
+    expect(run.reply).toContain('金额需按实际采购价核对')
+    expect(run.reply).not.toMatch(/20元|八人|预算内/)
+  })
+
   it('用户提出半小时限制时，模型传入更长的时间也无法放宽上限', async () => {
     const llm = scripted([
       toolMessage('get_family_profile', {}),
@@ -165,7 +252,7 @@ describe('runFamilyAgent', () => {
     {recipeIds: ['f'], error: '与家庭过敏或忌口限制冲突'},
     {recipeIds: ['e'], error: '与家庭过敏或忌口限制冲突'},
     {recipeIds: ['c'], error: '不符合每道菜 30 分钟的上限'},
-    {recipeIds: ['b'], error: '不在本次菜单候选中'},
+    {recipeIds: ['b'], error: '已在本餐排除'},
     {recipeIds: [], error: '请选择至少一道有效的候选菜谱'},
   ])('拒绝确认违规菜品、候选外菜品和空选择 $recipeIds', async ({recipeIds, error}) => {
     const llm = scripted([
@@ -207,7 +294,7 @@ describe('runFamilyAgent', () => {
 
   it('已确认菜单没有食材时记录采购失败', async () => {
     const llm = scripted([toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}), textMessage('菜单已给出。')])
-    const noIngredients = {...data, recipes: [{...recipes[0], ingredients: []}]}
+    const noIngredients = {...data, profile: {...data.profile, restrictions: []}, recipes: [{...recipes[0], ingredients: []}]}
     const run = await runFamilyAgent({llm, data: noIngredients, request: '今晚吃饭', mode: 'auto'})
     expect(run.plan?.status).toBe('confirmed')
     expect(run).toMatchObject({status: 'failed', shoppingList: null})

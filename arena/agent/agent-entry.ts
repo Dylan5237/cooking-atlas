@@ -13,8 +13,10 @@ import type {FamilyAgentData, FamilyProfile} from '@cooking-atlas/family-agent'
 import type {Recipe} from '@cooking-atlas/shared'
 
 const VERSION_FALLBACK = '1.0.0'
-const OFFICIAL_PROMPT_HINTS = /独立功能检测|业务处理流程|代码包中预置|示例数据|不等待用户|真实模型调用|完整业务处理逻辑/
-const DINING_HINTS = /(今晚|午饭|午餐|晚饭|晚餐|想吃|吃什么|口味|忌口|过敏|冰箱|人吃饭|人吃)/
+const GENERIC_PROMPTS = [
+  '请执行一次完整的家庭配餐业务处理流程',
+  '请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。',
+]
 
 type AgentManifest = {runtime: string; version: string}
 
@@ -71,10 +73,8 @@ function makeLogger(file: string) {
 /** 官方检测 prompt 是通用指令；若传入的是具体用餐需求，则以它为准。 */
 function pickRequest(prompt: string, fallback: string): string {
   const text = prompt.trim()
-  if (!text) return fallback
-  if (OFFICIAL_PROMPT_HINTS.test(text) && text.length > 80) return fallback
-  if (DINING_HINTS.test(text) && text.length <= 400) return text
-  return fallback
+  const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').replace(/[。.!]+$/, '')
+  return !text || GENERIC_PROMPTS.some(instruction => normalize(instruction) === normalize(text)) ? fallback : text
 }
 
 function modelEndpoint(): string {
@@ -239,6 +239,7 @@ async function main() {
       },
       status,
       reason,
+      reasonCode: run.reasonCode,
       reply: reason ?? run.reply,
       menu: run.proposal ? {
         title: run.proposal.title,
@@ -246,6 +247,9 @@ async function main() {
         servings: run.proposal.servings,
         items: run.proposal.items,
         warnings: run.proposal.warnings,
+        constraints: run.proposal.constraints,
+        staplePolicy: run.proposal.staplePolicy,
+        stapleRecipeId: run.proposal.stapleRecipeId,
       } : null,
       confirmedPlan: planView(run.plan),
       shoppingList: shoppingView(run.shoppingList),
