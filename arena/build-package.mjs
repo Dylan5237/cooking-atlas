@@ -3,13 +3,14 @@
  *   .arena-out/agent/        -> agent.zip 内容
  *   .arena-out/product/      -> product.zip 内容（agent.zip + 4 项材料）
  *
- * 用法：node arena/build-package.mjs [--skip-materials]
+ * 用法：node arena/build-package.mjs [--skip-materials | --prepare-source]
  */
 import {cp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises'
 import {existsSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {dirname, join, relative, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {isDeepStrictEqual} from 'node:util'
 import AdmZip from 'adm-zip'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -18,8 +19,12 @@ const agentDir = join(outRoot, 'agent')
 const productDir = join(outRoot, 'product')
 const mpDir = join(agentDir, 'miniprogram')
 const skipMaterials = process.argv.includes('--skip-materials')
+const sourceLock = join(root, 'arena', 'miniprogram-source', 'package-lock.json')
 
-const REQUIRED_AGENT_FILES = ['agent.json', 'agent.js', 'package.json', 'data/demo-recipes.json', 'data/demo-profile.json', 'data/demo-request.json', 'miniprogram/mini.project.json', 'miniprogram/app.json', 'miniprogram/source/package.json']
+const REQUIRED_AGENT_FILES = [
+  'agent.json', 'agent.js', 'package.json', 'data/demo-recipes.json', 'data/demo-profile.json', 'data/demo-request.json',
+  'miniprogram/mini.project.json', 'miniprogram/app.json', 'miniprogram/source/package.json', 'miniprogram/source/package-lock.json',
+]
 const FORBIDDEN_PATTERNS = [/sk-[A-Za-z0-9]{16,}/, /DASHSCOPE_API_KEY\s*=\s*[^\s#]+/, /BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY/]
 
 async function walk(dir) {
@@ -37,24 +42,7 @@ async function copyDir(from, to, filter = () => true) {
   await cp(from, to, {recursive: true, filter: src => filter(src)})
 }
 
-function patchText(text, pairs) {
-  let out = text
-  for (const [from, to] of pairs) {
-    if (!out.includes(from)) throw new Error(`patch 目标不存在：${from}`)
-    out = out.split(from).join(to)
-  }
-  return out
-}
-
-async function prepareMiniprogram() {
-  await rm(mpDir, {recursive: true, force: true})
-  await mkdir(mpDir, {recursive: true})
-  const dist = join(root, 'apps', 'miniprogram', 'dist-alipay')
-  if (!existsSync(join(dist, 'app.json'))) throw new Error('缺少支付宝构建产物：先运行 npm run build:alipay:arena')
-  // 根目录 = 可直接用支付宝开发者工具打开的完整小程序工程（已构建）
-  await copyDir(dist, mpDir)
-
-  const source = join(mpDir, 'source')
+async function prepareMiniprogramSource(source, requireLock) {
   await mkdir(source, {recursive: true})
   const app = join(root, 'apps', 'miniprogram')
   for (const name of ['src', 'config', 'babel.config.js', 'tsconfig.json', 'project.config.json', 'project.alipay.json']) {
@@ -62,55 +50,74 @@ async function prepareMiniprogram() {
   }
   await mkdir(join(source, 'vendor'), {recursive: true})
   for (const pkg of ['shared', 'meal-engine', 'shopping-engine']) {
-    await copyDir(join(root, 'packages', pkg, 'src'), join(source, 'vendor', pkg, 'src'))
-    await cp(join(root, 'packages', pkg, 'package.json'), join(source, 'vendor', pkg, 'package.json'))
+    const workspace = join(root, 'packages', pkg)
+    const vendor = join(source, 'vendor', pkg)
+    await copyDir(join(workspace, 'src'), join(vendor, 'src'))
+    const manifest = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8'))
+    if (manifest.dependencies?.['@cooking-atlas/shared']) {
+      manifest.dependencies['@cooking-atlas/shared'] = 'file:../shared'
+    }
+    delete manifest.scripts
+    delete manifest.devDependencies
+    await writeFile(join(vendor, 'package.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
   }
 
-  // Taro 源码包：workspace 依赖改为随包 vendor，编译 include 指向 vendor。
-  const pkgPath = join(source, 'package.json')
+  // npm 按随包 vendor 安装业务引擎，Taro 的编译配置会读取其源码。
   const pkg = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'))
+  // 随包工程用于构建，仓库测试与测试依赖留在原工作区。
+  delete pkg.scripts.test
+  delete pkg.devDependencies.vitest
   for (const key of Object.keys(pkg.dependencies || {})) {
     if (key.startsWith('@cooking-atlas/')) pkg.dependencies[key] = 'file:vendor/' + key.split('/')[1]
   }
-  await writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8')
-  for (const engine of ['meal-engine', 'shopping-engine']) {
-    const vendorPkgPath = join(source, 'vendor', engine, 'package.json')
-    const vendorPkg = JSON.parse(await readFile(vendorPkgPath, 'utf8'))
-    if (vendorPkg.dependencies?.['@cooking-atlas/shared']) vendorPkg.dependencies['@cooking-atlas/shared'] = 'file:../shared'
-    await writeFile(vendorPkgPath, JSON.stringify(vendorPkg, null, 2) + '\n', 'utf8')
+  await writeFile(join(source, 'package.json'), JSON.stringify(pkg, null, 2) + '\n', 'utf8')
+  if (requireLock) {
+    if (!existsSync(sourceLock)) {
+      throw new Error('缺少 arena/miniprogram-source/package-lock.json，请先生成独立源码锁文件')
+    }
+    const lock = JSON.parse(await readFile(sourceLock, 'utf8'))
+    const lockedPackage = lock.packages?.['']
+    for (const group of ['dependencies', 'devDependencies']) {
+      if (!isDeepStrictEqual(lockedPackage?.[group], pkg[group])) {
+        throw new Error('独立小程序源码的锁文件与依赖声明不一致，请更新 arena/miniprogram-source/package-lock.json')
+      }
+    }
   }
-  const configPath = join(source, 'config', 'index.ts')
-  const config = await readFile(configPath, 'utf8')
-  await writeFile(configPath, patchText(config, [
-    ["path.resolve(__dirname, '../../../packages')", "path.resolve(__dirname, '../vendor')"],
-    ["path.resolve(__dirname, '../../../node_modules/@cooking-atlas')", "path.resolve(__dirname, '../vendor')"],
-  ]), 'utf8')
+  if (existsSync(sourceLock)) await cp(sourceLock, join(source, 'package-lock.json'))
 
   await writeFile(join(source, '.env.example'), [
-    '# 支付宝小程序构建变量',
-    'TARO_APP_DEMO_MODE=true',
+    '# 替换为已在支付宝小程序后台配置的 HTTPS 请求域名',
     'TARO_APP_AGENT_API_URL=https://your-demo-host.example.com',
     '',
   ].join('\n'), 'utf8')
   await writeFile(join(source, 'README.md'), [
     '# 料理图鉴 · 支付宝小程序源码（Taro + React + TypeScript）',
     '',
-    '本目录是独立的 Taro 工程，业务引擎已放在 `vendor/`，不依赖原 monorepo。',
+    '本目录包含独立的 npm 锁文件与 `vendor/` 业务引擎源码。使用 Node.js 22 或 24。',
     '',
-    '```bash',
-    'npm install',
-    'npm run build:alipay   # 输出 dist-alipay/',
+    '如需使用「一句话配餐」，先复制 `.env.example` 为 `.env`，将 `TARO_APP_AGENT_API_URL`',
+    '改为已在支付宝小程序后台配置的 HTTPS 请求域名。也可在运行构建命令前设置同名环境变量。',
+    '留空时仍可浏览样例菜谱、手动配餐和生成采购清单。构建总是使用随包的样例家庭数据。',
+    '',
+    '```text',
+    'npm ci',
+    'npm run build:alipay',
     '```',
     '',
-    '构建前在 `.env` 中设置：',
-    '- `TARO_APP_DEMO_MODE=true`：使用随包样例家庭数据，不连接真实家庭数据库。',
-    '- `TARO_APP_AGENT_API_URL=https://你的演示服务域名`：一句话配餐的智能体后端。',
-    '',
-    '支付宝开发者工具打开 `dist-alipay/`（或本包根目录的同名构建产物），',
-    '在 `mini.project.json` / 项目设置中填入你自己的支付宝小程序 AppID，',
-    '并把演示服务域名加入「小程序 → 开发设置 → 服务器域名」白名单。',
+    '在支付宝开发者工具中导入新生成的 `dist-alipay/`，关联自己的支付宝小程序 AppID。',
+    '修改请求域名后，请再次构建，再导入新的产物。',
     '',
   ].join('\n'), 'utf8')
+}
+
+async function prepareMiniprogram() {
+  const dist = join(root, 'apps', 'miniprogram', 'dist-alipay')
+  if (!existsSync(join(dist, 'app.json'))) {
+    throw new Error('缺少支付宝构建产物：先运行 npm --workspace @cooking-atlas/miniprogram run build:alipay')
+  }
+  await rm(mpDir, {recursive: true, force: true})
+  await copyDir(dist, mpDir)
+  await prepareMiniprogramSource(join(mpDir, 'source'), true)
 
   // 小程序必要的后端源码 + 可直接运行的演示服务（不包含任何密钥）
   const server = join(mpDir, 'server')
@@ -142,14 +149,14 @@ async function prepareMiniprogram() {
     '# 料理图鉴 · 支付宝小程序工程',
     '',
     '- 根目录：已构建的支付宝小程序（`mini.project.json`、`app.json`、`app.acss`、`pages/`），可直接用支付宝开发者工具打开。',
-    '- `source/`：完整 Taro + React + TypeScript 源码与构建配置，`vendor/` 内含使用的业务引擎。',
+    '- `source/`：完整 Taro + React + TypeScript 源码、npm 锁文件及随包业务引擎。',
     '- `server/`：一句话配餐所需的演示后端（可独立 Docker 运行，密钥只从环境变量读取）。',
     '',
     '## 体验与发布状态',
     '',
-    '当前提交为「待发布体验版」：代码与构建产物齐全，尚未使用参赛者支付宝账号上传/提审。',
-    '发布步骤：填入自己的 AppID → 支付宝开发者工具导入根目录 → 上传 → 生成体验版二维码 → 提审。',
-    '可公网访问的 H5 体验入口见 product.zip 根目录 `link.md`。',
+    '尚未关联参赛者的支付宝小程序 AppID、配置支付宝请求域名或生成体验码。',
+    '按 `source/README.md` 配置域名并重新构建，关联 AppID 后可在支付宝开发者工具中上传体验版。',
+    '浏览器备用演示入口见 product.zip 根目录 `link.md`。',
     '',
     '## 智能体调用链',
     '',
@@ -208,6 +215,12 @@ async function sha256(file) {
 }
 
 async function main() {
+  if (process.argv.includes('--prepare-source')) {
+    const source = join(outRoot, 'miniprogram-source')
+    await prepareMiniprogramSource(source, false)
+    console.log('独立小程序源码已生成：' + source)
+    return
+  }
   if (!existsSync(join(agentDir, 'agent.js'))) throw new Error('缺少 agent.js：先运行 node arena/build-agent.mjs')
   await prepareMiniprogram()
   await writeAgentReadme()

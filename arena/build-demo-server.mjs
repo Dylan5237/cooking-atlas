@@ -9,9 +9,12 @@ import {fileURLToPath} from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const out = join(root, '.arena-out', 'demo-server')
-const workRoot = out
 
 async function main() {
+  const h5 = join(root, 'apps', 'miniprogram', 'dist-h5')
+  if (!existsSync(join(h5, 'index.html'))) {
+    throw new Error('缺少 H5 构建产物：先运行 npm --workspace @cooking-atlas/miniprogram run build:h5:arena')
+  }
   await rm(out, {recursive: true, force: true})
   await mkdir(out, {recursive: true})
   await build({
@@ -27,8 +30,6 @@ async function main() {
     logLevel: 'info',
   })
   await cp(join(root, 'arena', 'agent', 'data'), join(out, 'data'), {recursive: true})
-  const h5 = join(root, 'apps', 'miniprogram', 'dist-h5')
-  if (!existsSync(h5)) throw new Error('H5 未构建：请先执行 npm run build:h5:arena')
   await cp(h5, join(out, 'h5'), {recursive: true})
   await cp(join(root, 'arena', 'demo-server', 'Dockerfile'), join(out, 'Dockerfile'))
   console.log('演示服务已生成：' + out)

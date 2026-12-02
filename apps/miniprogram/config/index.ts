@@ -1,9 +1,18 @@
 import * as path from 'path'
 import { defineConfig } from '@tarojs/cli'
 
-// workspace 内的 shared / 业务引擎以 TS 源码形式被引用（package.json main -> src/index.ts）。
-// 它们经 npm workspace symlink 落在 node_modules 下，默认不会经过 Taro 的 babel-loader，
-// 因此必须通过 mini.compile.include 显式纳入编译范围。
+// 工作区和独立源码包里的业务引擎直接提供 TypeScript 源码。
+const sharedSources = [
+  path.resolve(__dirname, '../../../packages'),
+  path.resolve(__dirname, '../vendor'),
+]
+const agentApiUrl = process.env.TARO_APP_AGENT_API_URL?.trim() || ''
+
+if (process.env.TARO_ENV === 'alipay' && agentApiUrl &&
+    (!URL.canParse(agentApiUrl) || new URL(agentApiUrl).protocol !== 'https:')) {
+  throw new Error('支付宝小程序的 TARO_APP_AGENT_API_URL 必须是完整的 HTTPS 地址')
+}
+
 export default defineConfig({
   projectName: 'cooking-atlas',
   date: '2026-11-16',
@@ -12,10 +21,11 @@ export default defineConfig({
   sourceRoot: 'src',
   // 支付宝构建输出到独立目录，避免覆盖微信产物；未显式指定时保持原行为（dist）。
   outputRoot: process.env.TARO_OUTPUT_ROOT || 'dist',
-  // Taro 的 .env 机制不读取 shell 里的 TARO_APP_*；这里显式注入智能体服务地址，
-  // 避免支付宝产物残留未替换的 process.env（H5/小程序构建各自传值）。
+  // Taro 先读 .env，再加载此配置。即使没有 .env，也替换浏览器和小程序中的环境变量引用。
   defineConstants: {
-    'process.env.TARO_APP_AGENT_API_URL': JSON.stringify(process.env.TARO_APP_AGENT_API_URL || ''),
+    'process.env.TARO_APP_DEMO_MODE': JSON.stringify(process.env.TARO_APP_DEMO_MODE || 'false'),
+    'process.env.TARO_APP_AGENT_API_URL': JSON.stringify(agentApiUrl),
+    'process.env.TARO_APP_API_BASE_URL': JSON.stringify(process.env.TARO_APP_API_BASE_URL?.trim() || ''),
   },
   framework: 'react',
   compiler: { type: 'webpack5', prebundle: { enable: false } },
@@ -27,20 +37,10 @@ export default defineConfig({
     router: { mode: 'hash' },
     esnextModules: ['@cooking-atlas'],
     devServer: { port: 10086, client: { overlay: { errors: true, warnings: false } } },
-    compile: {
-      include: [
-        path.resolve(__dirname, '../../../packages'),
-        path.resolve(__dirname, '../../../node_modules/@cooking-atlas')
-      ]
-    },
+    compile: { include: sharedSources },
   },
   mini: {
     postcss: { pxtransform: { enable: true } },
-    compile: {
-      include: [
-        path.resolve(__dirname, '../../../packages'),
-        path.resolve(__dirname, '../../../node_modules/@cooking-atlas')
-      ]
-    }
+    compile: { include: sharedSources },
   }
 })

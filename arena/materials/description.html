@@ -7,13 +7,16 @@
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; color: #254b42; background: #fbf8ee; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .page { width: 210mm; min-height: 297mm; padding: 18mm 17mm; page-break-after: always; position: relative; overflow: hidden; background: #fbf8ee; }
-  .page:last-child { page-break-after: auto; }
+  .page { width: 210mm; height: 297mm; padding: 18mm 17mm; position: relative; background: #fbf8ee; }
+  @media print {
+    .page { height: 296.8mm; break-after: page; break-inside: avoid; }
+    .page:last-child { break-after: auto; }
+  }
   .kicker { font-size: 10px; letter-spacing: 3px; color: #7f9386; }
   h1 { font-family: "Songti SC", "Noto Serif SC", "SimSun", serif; font-size: 46px; line-height: 1.18; margin: 16px 0 12px; font-weight: 700; }
   h2 { font-family: "Songti SC", "Noto Serif SC", "SimSun", serif; font-size: 26px; margin: 0 0 12px; }
   h3 { font-size: 15px; margin: 18px 0 8px; color: #2d604e; }
-  p, li { font-size: 12.5px; line-height: 1.85; color: #3c5a50; }
+  p, li { font-size: 14px; line-height: 1.8; color: #3c5a50; }
   .lead { font-size: 15px; line-height: 1.9; color: #48634f; }
   .muted { color: #7f9386; }
   .accent { color: #c05f46; }
@@ -23,7 +26,7 @@
   .brand { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; }
   .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: #2d604e; color: #fffdf7; display: flex; align-items: center; justify-content: center; font-size: 18px; }
   .cover-main { display: grid; grid-template-columns: 1.08fr .92fr; gap: 26px; align-items: center; margin-top: 18px; }
-  .cover h1 { font-size: 54px; margin-top: 8px; }
+  .cover h1 { font-size: 44px; margin-top: 8px; }
   .cover .sub { font-size: 19px; line-height: 1.8; color: #48634f; margin: 10px 0 22px; }
   .badges { display: flex; flex-wrap: wrap; gap: 8px; }
   .badge { font-size: 10.5px; border: 1px solid #cfdcc5; background: rgba(255,253,247,.7); border-radius: 999px; padding: 6px 12px; color: #2d604e; }
@@ -40,8 +43,7 @@
   .card.soft { background: #eef4e9; border-color: #cfdcc5; }
   .card.warm { background: #fdf1e6; border-color: #ecd1bf; }
   .card h4 { margin: 0 0 6px; font-size: 13px; }
-  .card p { margin: 0; font-size: 11.5px; line-height: 1.75; }
-  .num { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: #2d604e; color: #fffdf7; align-items: center; justify-content: center; font-size: 10px; margin-right: 6px; }
+  .card p { margin: 0; font-size: 12.5px; line-height: 1.75; }
   .flow { display: flex; align-items: stretch; gap: 6px; margin: 12px 0; }
   .flow .step { flex: 1; background: #fffdf7; border: 1px solid #dae3d6; border-radius: 12px; padding: 10px 9px; text-align: center; }
   .flow .step b { display: block; font-size: 11.5px; margin-bottom: 3px; }
@@ -50,16 +52,19 @@
   .tool { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; border-bottom: 1px dashed #dae3d6; }
   .tool:last-child { border-bottom: 0; }
   .tool code { font-size: 10.5px; background: #eef4e9; color: #2d604e; border-radius: 6px; padding: 3px 7px; white-space: nowrap; }
-  .tool p { margin: 0; font-size: 11px; line-height: 1.65; }
-  pre { background: #254b42; color: #f7f3e8; border-radius: 12px; padding: 12px 14px; font-size: 9.5px; line-height: 1.65; overflow: hidden; font-family: Consolas, "Courier New", monospace; }
+  .tool p { margin: 0; font-size: 12px; line-height: 1.65; }
+  pre { background: #254b42; color: #f7f3e8; border-radius: 12px; padding: 12px 14px; font-size: 11px; line-height: 1.65; overflow: hidden; font-family: Consolas, "Courier New", monospace; }
   .shot { border: 1px solid #dae3d6; border-radius: 14px; overflow: hidden; background: #fffdf7; }
   .shot img { width: 100%; display: block; }
-  .shot .cap { font-size: 9.5px; color: #7f9386; padding: 6px 9px; background: #fffdf7; }
-  .note { border-left: 3px solid #dd765d; background: #fdf1e6; border-radius: 0 10px 10px 0; padding: 10px 14px; font-size: 11.5px; line-height: 1.75; color: #6f4a36; }
+  .shot .cap { font-size: 11px; color: #5d7465; padding: 6px 9px; background: #fffdf7; }
+  .shot-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); justify-content: center; align-items: start; gap: 16px; margin: 16px 0; }
+  .technical { grid-template-columns: 1.18fr 1fr; gap: 16px; }
+  .technical .shot-pair { gap: 8px; margin: 14px 0 0; }
+  .note { border-left: 3px solid #dd765d; background: #fdf1e6; border-radius: 0 10px 10px 0; padding: 10px 14px; font-size: 12.5px; line-height: 1.75; color: #6f4a36; }
   .footer { position: absolute; left: 17mm; right: 17mm; bottom: 9mm; display: flex; justify-content: space-between; font-size: 9px; color: #9aa898; border-top: 1px solid #e3e9df; padding-top: 5px; }
   .check { color: #2d604e; font-weight: 700; }
   table { width: 100%; border-collapse: collapse; margin: 8px 0; }
-  th, td { border-bottom: 1px solid #e3e9df; padding: 7px 8px; text-align: left; font-size: 10.5px; line-height: 1.6; vertical-align: top; }
+  th, td { border-bottom: 1px solid #e3e9df; padding: 7px 8px; text-align: left; font-size: 12px; line-height: 1.6; vertical-align: top; }
   th { color: #7f9386; font-weight: 600; background: #f4f7ef; }
 </style>
 </head>
@@ -83,7 +88,7 @@
         <span class="badge">采购清单</span>
       </div>
     </div>
-    <div class="phone"><img src="../../.arena-out/shots/agent-panel.png" alt="一句话配餐"></div>
+    <div class="phone"><img src="assets/agent-result.png" alt="浏览器样例演示的一句话配餐结果"></div>
   </div>
   <div class="cover-bottom">
     <div class="stat"><b>14 道</b><span>参赛样例菜谱，覆盖荤素汤主食</span></div>
@@ -95,7 +100,7 @@
 
 <section class="page">
   <div class="kicker">01 / 作品概述</div>
-  <h2>不是菜谱搜索，是替家里把一餐安排明白</h2>
+  <h2>帮家里把一餐安排明白</h2>
   <p class="lead">家庭做饭的难点很少是「找不到菜谱」，而是要在人数、口味、忌口、现有食材、时间和预算之间做取舍，再把结果变成一份能直接去买菜的清单。料理图鉴把这些判断交给一个会调用业务工具的智能体。</p>
   <div class="two" style="margin-top:16px">
     <div class="card soft">
@@ -112,31 +117,35 @@
     <tr><th style="width:22%">环节</th><th>没有智能体</th><th>料理图鉴智能体</th></tr>
     <tr><td>理解需求</td><td>自己在脑子里拆人数、口味、忌口</td><td>一句话输入，模型提取人数、餐次、口味、过敏原、现有食材与单道菜时长要求</td></tr>
     <tr><td>选菜</td><td>翻图鉴、凭感觉凑一桌</td><td>模型调用 <code>search_recipes</code> 检索图鉴，再用本地配餐引擎保证荤素汤主食结构</td></tr>
-    <tr><td>风险控制</td><td>容易漏掉家人的过敏/忌口</td><td>家庭档案中的花生过敏、忌辣在引擎层硬排除，不靠模型自觉</td></tr>
+    <tr><td>风险控制</td><td>容易漏掉家人的过敏和忌口</td><td>本地引擎按图鉴标注的食材和常见别名筛选，遇到无法识别的过敏要求时请用户澄清</td></tr>
     <tr><td>落地</td><td>菜单确认后手工列清单</td><td>确认后按菜谱快照和计划份数生成采购清单，未知用量不伪造</td></tr>
   </table>
-  <div class="note">AI 只负责理解与组织；菜谱是否存在、忌口是否冲突、份数如何换算，由可测试的本地业务引擎负责。模型不能凭空发明一道菜，也不能绕过家庭规则。</div>
+  <div class="note">AI 理解需求并组织工具调用。本地业务引擎核对图鉴菜谱、食材约束和份数，确认后按菜单快照生成采购清单。</div>
   <div class="footer"><span>料理图鉴 · 家庭料理智能体</span><span>02</span></div>
 </section>
 
 <section class="page">
   <div class="kicker">02 / 核心体验</div>
-  <h2>保留原有产品，长出一层自然语言入口</h2>
-  <div class="two">
-    <div>
-      <h3><span class="num">1</span>料理卡牌图鉴</h3>
-      <p>每道菜是一张可翻阅的卡牌：封面、食材、步骤、制作记录。支持 AI 整理菜谱草稿和手动录入，缺图时诚实显示「未上传照片」。</p>
-      <h3><span class="num">2</span>一句话配餐</h3>
-      <p>在点菜页输入「今晚 4 个人，清淡一点，孩子不能吃辣也不能碰花生，有番茄和鸡蛋」。智能体返回候选菜单、搭配理由和风险提醒，并带入下方待确认清单。</p>
-      <h3><span class="num">3</span>家庭点菜与掌勺确认</h3>
-      <p>家人点菜进入待确认菜单；掌勺者可增删、换组、逐项调整计划份数，确认后才生成采购清单。</p>
+  <h2>从浏览图鉴到确认菜单</h2>
+  <div class="three">
+    <div class="card soft">
+      <h4>料理卡牌图鉴</h4>
+      <p>每道菜都有封面、食材、步骤和制作记录。支持 AI 整理草稿及手动录入，缺图时显示「未上传照片」。</p>
     </div>
-    <div>
-      <div class="shot" style="margin-bottom:12px"><img src="assets/h5-atlas-final.png" alt="图鉴"><div class="cap">料理卡牌图鉴</div></div>
-      <div class="shot"><img src="assets/agent-result.png" alt="点菜"><div class="cap">一句话配餐：菜单、理由与提醒</div></div>
+    <div class="card soft">
+      <h4>一句话配餐</h4>
+      <p>在点菜页输入用餐人数、口味、忌口和家中现有食材。智能体给出候选菜单、搭配理由与提醒。</p>
+    </div>
+    <div class="card soft">
+      <h4>家庭点菜与掌勺确认</h4>
+      <p>家人点菜进入待确认菜单。掌勺者可增删、换组和调整份数，确认后生成采购清单。</p>
     </div>
   </div>
-  <div class="three" style="margin-top:14px">
+  <div class="shot-pair">
+    <div class="shot"><img src="assets/h5-atlas-final.png" alt="样例料理卡牌图鉴"><div class="cap">浏览器样例 · 料理卡牌图鉴</div></div>
+    <div class="shot"><img src="assets/agent-result.png" alt="样例一句话配餐结果"><div class="cap">浏览器样例 · 一句话配餐结果</div></div>
+  </div>
+  <div class="three">
     <div class="card"><h4>主食搭配</h4><p>区分配餐主食（米饭）与一餐式主食（汤面），支持自动搭配、明确指定、本餐不安排三态。</p></div>
     <div class="card"><h4>采购清单</h4><p>按已确认菜单快照生成，同名同单位合并；点状态格切换待购/家中已有/已购买。</p></div>
     <div class="card"><h4>制作记录</h4><p>做完一餐勾选实际做过的菜，可评分、写心得，形成家庭自己的经验库。</p></div>
@@ -162,7 +171,7 @@
     <div class="tool"><code>confirm_menu</code><p>用户明确确认或独立检测要求自动完成时，生成菜单快照。</p></div>
     <div class="tool"><code>build_shopping_list</code><p>按已确认菜单的食材快照与计划份数生成采购清单。</p></div>
   </div>
-  <h3>为什么不是「让模型直接编菜单」</h3>
+  <h3>模型与本地引擎的职责</h3>
   <div class="two">
     <div class="card warm"><h4>模型负责</h4><p>理解一句话里的约束；决定检索词与工具顺序；解释搭配理由；在信息不足时追问或说明限制。</p></div>
     <div class="card soft"><h4>引擎负责</h4><p>菜谱是否存在；荤素汤主食结构；过敏/忌口硬排除；本餐排除项不复活；份数换算与清单合并。</p></div>
@@ -191,12 +200,8 @@ node agent.js --prompt "请执行一次完整的家庭配餐业务处理流程"
     <tr><td>输出</td><td><code>result.json</code>（需求、菜单、确认后的计划、采购清单、模型用量、工具轨迹）；<code>agent.log</code> 写入 <code>AGENT_LOG_DIR</code></td></tr>
     <tr><td>失败约定</td><td>缺少密钥、模型不可用或流程不完整时记录原因并以非 0 退出，不伪造成功</td></tr>
   </table>
-  <h3>运行验证记录（2026-12-01）</h3>
-  <div class="two">
-    <div class="card soft"><h4>Node.js 22 原生运行</h4><p>Debian 主机 Node 22.22.2 执行 <code>agent.js --prompt</code>：<code>qwen-plus</code>，8 次模型/工具调用，18,337 tokens，退出码 0；菜单 5 项，确认后采购清单 11 项，无本地兜底。</p></div>
-    <div class="card soft"><h4>公网演示真实调用</h4><p><code>/api/agent</code> 使用 <code>qwen-plus</code>：6 次调用，10,789 tokens，12.9 秒；返回菜单 5 项、搭配理由与忌口/菜谱时长提醒，无兜底。</p></div>
-  </div>
-  <div class="note">千问累计约 19.3 万 tokens（含早期验证、失败复跑与多轮真实调用）；平台账单最后一次查看为 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地预算未触及。官方 Docker（node:22-bookworm-slim + Squid）已于 2026-12-02 执行通过：10 次调用、25,011 tokens、退出码 0、菜单 4 项、采购 11 项，无兜底。</div>
+  <h3>历史运行记录</h3>
+  <div class="note">2026-12-02，<a href="https://github.com/Dylan5237/cooking-atlas/pull/9">PR #9</a> 当时的 <code>bd9ca35</code> 版本在 Node.js 22 与 Squid 的本地适配环境中完成业务流程。<code>qwen-plus</code> 调用 10 次，25,011 tokens，退出码 0，确认菜单 4 项并生成采购清单 11 项。该记录对应当时的代码包。</div>
   <h3>小程序工程</h3>
   <p><code>miniprogram/</code> 根目录是可直接用支付宝开发者工具打开的完整工程；<code>source/</code> 是 Taro + React + TypeScript 源码与构建配置，<code>server/</code> 是一句话配餐的演示后端源码。小程序端不持有模型密钥。</p>
   <div class="footer"><span>料理图鉴 · 家庭料理智能体</span><span>05</span></div>
@@ -205,7 +210,7 @@ node agent.js --prompt "请执行一次完整的家庭配餐业务处理流程"
 <section class="page">
   <div class="kicker">05 / 工程与合规</div>
   <h2>复用既有产品，按赛事约束收口</h2>
-  <div class="two">
+  <div class="two technical">
     <div>
       <h3>复用与改造</h3>
       <ul>
@@ -222,14 +227,14 @@ node agent.js --prompt "请执行一次完整的家庭配餐业务处理流程"
         <li>采购清单只依据已确认菜单快照；未知用量保持「待核对」，不猜数值。</li>
       </ul>
     </div>
-    <div>
-      <div class="shot" style="margin-bottom:12px"><img src="assets/agent-error.png" alt="失败提示"><div class="cap">未配置模型时明确报错，不伪造智能体结果</div></div>
-      <div class="shot"><img src="../../shots/h5/shopping-fresh-390.jpg" alt="采购清单"><div class="cap">确认菜单后生成的采购清单</div></div>
+    <div class="shot-pair">
+      <div class="shot"><img src="assets/agent-error.png" alt="失败提示"><div class="cap">模型服务失败提示</div></div>
+      <div class="shot"><img src="assets/h5-shopping.png" alt="采购清单"><div class="cap">确认菜单后生成的采购清单</div></div>
     </div>
   </div>
-  <h3>已知边界</h3>
+  <h3>体验状态</h3>
   <div class="card warm">
-    <p>当前提交为「待发布体验版」：支付宝小程序源码与构建产物齐全，但尚未使用参赛者支付宝账号上传、提审和发布，因此没有体验版二维码；公网体验提供 HTTPS Quick Tunnel 与 HTTP nip.io 两个样例入口（正式小程序需 HTTPS + 已备案域名）。演示服务只含样例数据，模型密钥只存在于服务端环境变量。采购金额以实际价格为准。</p>
+    <p>支付宝小程序已提供源码和编译产物，尚未关联参赛 AppID、配置支付宝请求域名或生成体验码。浏览器样例入口见 <code>link.md</code>。拿到参赛 AppID 与已配置的 HTTPS 域名后，可以按随包源码说明重新构建、上传并生成体验码。</p>
   </div>
   <div class="footer"><span>料理图鉴 · 家庭料理智能体</span><span>06</span></div>
 </section>
