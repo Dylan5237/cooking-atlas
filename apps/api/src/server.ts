@@ -4,11 +4,13 @@ import jwt from '@fastify/jwt'
 import multipart from '@fastify/multipart'
 import rateLimit from '@fastify/rate-limit'
 import {PrismaClient} from '@prisma/client'
+import type {Recipe as RecipeRow} from '@prisma/client'
 import {z} from 'zod'
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto'
 import {env} from './env.js'
 import {objectKey,putObject,getObjectBuffer,signedReadUrl} from './storage.js'
-import {recommendMeal} from '@cooking-atlas/meal-engine'
+import {mealConstraintViolation,recommendMeal} from '@cooking-atlas/meal-engine'
+import type {Recipe} from '@cooking-atlas/shared'
 import {buildShoppingList} from '@cooking-atlas/shopping-engine'
 
 const prisma=new PrismaClient()
@@ -24,6 +26,17 @@ const idSchema=z.string().min(1)
 const ingredientSchema=z.object({name:z.string().min(1).max(40),quantity:z.number().nonnegative().nullable(),unit:z.string().max(20),note:z.string().max(120).optional()})
 const stepSchema=z.object({content:z.string().min(1).max(2000)})
 const recipeContentSchema={title:z.string().min(1).max(60),category:z.string().max(20).default('家常菜'),servings:z.number().int().positive().max(50).default(2),cookingMinutes:z.number().int().nonnegative().max(2880).default(0),difficulty:z.string().max(20).default('待补充'),description:z.string().max(5000).default(''),ingredients:z.array(ingredientSchema).min(1).max(100),steps:z.array(stepSchema).max(60)}
+const mealConstraintsSchema=z.object({
+ restrictions:z.array(z.string().trim().min(1)),maxMinutes:z.number().finite().nonnegative().optional(),
+ vegetarian:z.boolean().optional(),vegan:z.boolean().optional(),staplePolicy:z.enum(['auto','none']).optional(),
+ excludedRecipeIds:z.array(idSchema).optional(),
+}).optional()
+
+function mealRecipe(row:RecipeRow):Recipe{
+ return {...row,coverKey:row.coverKey??undefined,coverUrl:row.coverKey||'',
+  ingredients:row.ingredients as Recipe['ingredients'],steps:row.steps as Recipe['steps'],createdBy:row.createdById,
+  createdAt:row.createdAt.toISOString(),updatedAt:row.updatedAt.toISOString(),source:'manual'}
+}
 async function auth(req:any,reply:any){try{await req.jwtVerify()}catch{return reply.code(401).send({error:'UNAUTHORIZED'})}}
 function user(req:any){if(!req.user?.id)throw Object.assign(new Error('UNAUTHORIZED'),{statusCode:401});return req.user as {id:string;openid:string}}
 async function member(spaceId:string,userId:string){const m=await prisma.familyMembership.findUnique({where:{spaceId_userId:{spaceId,userId}}});if(!m||m.status!=='active')throw Object.assign(new Error('SPACE_FORBIDDEN'),{statusCode:403});return m}
@@ -127,8 +140,38 @@ app.register(async api=>{
  api.get('/api/favorites',async(req:any)=>{const u=user(req),q=z.object({spaceId:idSchema}).parse(req.query);await member(q.spaceId,u.id);return prisma.recipeFavorite.findMany({where:{spaceId:q.spaceId,userId:u.id},include:{recipe:true}})})
  api.post('/api/meal-requests',async(req:any)=>{const u=user(req),b=z.object({spaceId:idSchema,mealDate:z.coerce.date().optional(),mealType:z.enum(['lunch','dinner']),servings:z.number().int().positive(),recipeIds:z.array(z.string()),note:z.string().max(500).default('')}).parse(req.body);await member(b.spaceId,u.id);return prisma.mealRequest.create({data:{...b,userId:u.id,mealDate:b.mealDate||new Date()}})})
  api.get('/api/meal-requests',async(req:any)=>{const u=user(req),q=z.object({spaceId:idSchema}).parse(req.query);await owner(q.spaceId,u.id);return prisma.mealRequest.findMany({where:{spaceId:q.spaceId,status:'submitted'},include:{user:{select:{id:true,displayName:true}}},orderBy:{createdAt:'desc'}})})
- api.post('/api/meal-recommendations',async(req:any)=>{const u=user(req),b=z.object({spaceId:idSchema,servings:z.number().int().positive(),mealType:z.enum(['lunch','dinner']),requestedRecipeIds:z.array(z.string()).default([]),favoriteRecipeIds:z.array(z.string()).default([]),recentRecipeIds:z.array(z.string()).default([]),restrictions:z.array(z.string()).default([]),staplePolicy:z.enum(['auto','none']).optional(),stapleRecipeId:z.string().nullable().optional(),excludedRecipeIds:z.array(z.string()).default([])}).parse(req.body);await member(b.spaceId,u.id);const rows=await prisma.recipe.findMany({where:{spaceId:b.spaceId,status:'active'}});const recipes=rows.map(r=>({...r,coverKey:r.coverKey??undefined,coverUrl:r.coverKey||'',ingredients:r.ingredients as any,steps:r.steps as any,createdBy:r.createdById,createdAt:r.createdAt.toISOString(),updatedAt:r.updatedAt.toISOString(),source:'manual' as const}));const rec=recommendMeal({recipes,servings:b.servings,mealType:b.mealType,requestedRecipeIds:b.requestedRecipeIds,favoriteRecipeIds:b.favoriteRecipeIds,recentRecipeIds:b.recentRecipeIds,restrictions:b.restrictions,allowNewSuggestions:true,staplePolicy:b.staplePolicy,stapleRecipeId:b.stapleRecipeId??null,excludedRecipeIds:b.excludedRecipeIds});return{items:rec.items.map(x=>({recipeId:x.recipe.id,title:x.recipe.title,source:x.source,servings:b.servings,snapshotIngredients:x.recipe.ingredients,recipeVersion:x.recipe.version,reason:x.reason})),warnings:rec.warnings,newDishSuggestions:rec.newDishSuggestions,servings:b.servings,mealType:b.mealType}})
- api.post('/api/meal-plans',async(req:any)=>{const u=user(req),b=z.object({spaceId:idSchema,title:z.string().min(1),mealType:z.enum(['lunch','dinner']),servings:z.number().int().positive(),recipeIds:z.array(z.string()).min(1),portions:z.array(z.object({recipeId:z.string(),servings:z.number().int().positive()})).optional()}).parse(req.body);await owner(b.spaceId,u.id);const rows=await prisma.recipe.findMany({where:{id:{in:b.recipeIds},spaceId:b.spaceId,status:'active'}});if(rows.length!==new Set(b.recipeIds).size)throw Object.assign(new Error('RECIPE_NOT_FOUND'),{statusCode:400});const pm=new Map((b.portions||[]).map(x=>[x.recipeId,x.servings]));const items=rows.map(r=>({recipeId:r.id,recipeTitle:r.title,servings:r.servings,plannedServings:pm.get(r.id)??b.servings,source:'library',recipeVersion:r.version,snapshotIngredients:r.ingredients}));return prisma.mealPlan.create({data:{spaceId:b.spaceId,title:b.title,mealType:b.mealType,servings:b.servings,status:'confirmed',items,createdById:u.id,confirmedById:u.id,confirmedAt:new Date()}})})
+ api.post('/api/meal-recommendations',async(req:any)=>{
+  const u=user(req),b=z.object({
+   spaceId:idSchema,servings:z.number().int().positive(),mealType:z.enum(['lunch','dinner']),
+   requestedRecipeIds:z.array(z.string()).default([]),favoriteRecipeIds:z.array(z.string()).default([]),
+   recentRecipeIds:z.array(z.string()).default([]),restrictions:z.array(z.string()).default([]),
+   staplePolicy:z.enum(['auto','none']).optional(),stapleRecipeId:z.string().nullable().optional(),
+   excludedRecipeIds:z.array(z.string()).default([]),constraints:mealConstraintsSchema,
+  }).parse(req.body)
+  await member(b.spaceId,u.id)
+  const rows=await prisma.recipe.findMany({where:{spaceId:b.spaceId,status:'active'}})
+  const rec=recommendMeal({...b,recipes:rows.map(mealRecipe),allowNewSuggestions:true})
+  return{items:rec.items.map(x=>({recipeId:x.recipe.id,title:x.recipe.title,source:x.source,servings:b.servings,snapshotIngredients:x.recipe.ingredients,recipeVersion:x.recipe.version,reason:x.reason})),warnings:rec.warnings,newDishSuggestions:rec.newDishSuggestions,servings:b.servings,mealType:b.mealType}
+ })
+ api.post('/api/meal-plans',async(req:any,reply)=>{
+  const u=user(req),b=z.object({
+   spaceId:idSchema,title:z.string().min(1),mealType:z.enum(['lunch','dinner']),servings:z.number().int().positive(),
+   recipeIds:z.array(z.string()).min(1),portions:z.array(z.object({recipeId:z.string(),servings:z.number().int().positive()})).optional(),
+   constraints:mealConstraintsSchema,
+  }).parse(req.body)
+  await owner(b.spaceId,u.id)
+  const rows=await prisma.recipe.findMany({where:{id:{in:b.recipeIds},spaceId:b.spaceId,status:'active'}})
+  if(rows.length!==new Set(b.recipeIds).size)throw Object.assign(new Error('RECIPE_NOT_FOUND'),{statusCode:400})
+  if(b.constraints){
+   for(const row of rows){
+    const violation=mealConstraintViolation(mealRecipe(row),b.constraints)
+    if(violation)return reply.code(422).send({error:'MEAL_CONSTRAINT_CONFLICT',detail:violation})
+   }
+  }
+  const pm=new Map((b.portions||[]).map(x=>[x.recipeId,x.servings]))
+  const items=rows.map(r=>({recipeId:r.id,recipeTitle:r.title,servings:r.servings,plannedServings:pm.get(r.id)??b.servings,source:'library',recipeVersion:r.version,snapshotIngredients:r.ingredients}))
+  return prisma.mealPlan.create({data:{spaceId:b.spaceId,title:b.title,mealType:b.mealType,servings:b.servings,status:'confirmed',items,createdById:u.id,confirmedById:u.id,confirmedAt:new Date()}})
+ })
  api.get('/api/meal-plans',async(req:any)=>{const u=user(req),q=z.object({spaceId:idSchema}).parse(req.query);await member(q.spaceId,u.id);return prisma.mealPlan.findMany({where:{spaceId:q.spaceId},orderBy:{createdAt:'desc'}})})
  // 菜单编辑（仅 owner）：服务端重建快照与版本；已确认菜单变更后自动差异同步采购清单
  api.put('/api/meal-plans/:id',async(req:any)=>{const u=user(req),p=z.object({id:idSchema}).parse(req.params),b=z.object({spaceId:idSchema,title:z.string().min(1),servings:z.number().int().positive(),recipeIds:z.array(z.string()).min(1),portions:z.array(z.object({recipeId:z.string(),servings:z.number().int().positive()})).optional()}).parse(req.body);await owner(b.spaceId,u.id);const old=await prisma.mealPlan.findFirstOrThrow({where:{id:p.id,spaceId:b.spaceId}});const rows=await prisma.recipe.findMany({where:{id:{in:b.recipeIds},spaceId:b.spaceId,status:'active'}});if(rows.length!==new Set(b.recipeIds).size)throw Object.assign(new Error('RECIPE_NOT_FOUND'),{statusCode:400});const oldItems=new Map(((old.items as any[])||[]).map((x:any)=>[x.recipeId,x.plannedServings]));const pm=new Map((b.portions||[]).map(x=>[x.recipeId,x.servings]));const items=rows.map(r=>({recipeId:r.id,recipeTitle:r.title,servings:r.servings,plannedServings:b.portions?(pm.get(r.id)??b.servings):(oldItems.get(r.id)??b.servings),source:'library',recipeVersion:r.version,snapshotIngredients:r.ingredients}));const plan=await prisma.mealPlan.update({where:{id:old.id},data:{title:b.title,servings:b.servings,items}});if(old.status==='confirmed'){const existing=await prisma.shoppingList.findFirst({where:{mealPlanId:plan.id,spaceId:b.spaceId,status:'active'},orderBy:{createdAt:'desc'}});if(existing){const merged=mergeShoppingItems(existing.items as any[],buildShoppingList({...plan,items:plan.items as any} as any).items);await prisma.shoppingList.update({where:{id:existing.id},data:{items:merged as any}})}}return plan})

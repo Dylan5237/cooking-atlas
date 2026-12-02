@@ -1,5 +1,6 @@
 import Taro from '@tarojs/taro'
 import type {Recipe} from '@cooking-atlas/shared'
+import type {MealConstraints} from '@cooking-atlas/meal-engine'
 import {demoFamilyProfile} from '../state/demo'
 
 /**
@@ -42,6 +43,7 @@ export type AgentProposal = {
   servings: number
   items: AgentProposalItem[]
   warnings: string[]
+  constraints: MealConstraints
   staplePolicy: 'auto' | 'none'
   stapleRecipeId?: string | null
 }
@@ -49,6 +51,7 @@ export type AgentTraceItem = {index: number; type: string; name?: string; detail
 export type AgentRunResult = {
   status: 'ok' | 'partial' | 'failed'
   reply: string
+  reason?: string
   proposal: AgentProposal | null
   model: {name: string; calls: number; totalTokens: number; errors: string[]}
   trace: AgentTraceItem[]
@@ -129,7 +132,12 @@ export async function runFamilyAgentRequest(input: {
     const code = String(body?.error || 'AGENT_FAILED')
     throw Object.assign(new Error(code), {code, statusCode: res.statusCode, detail: body?.detail})
   }
-  if (!body || !body.proposal) throw Object.assign(new Error('AGENT_EMPTY_RESPONSE'), {code: 'AGENT_EMPTY_RESPONSE'})
+  if (!body?.proposal) {
+    throw Object.assign(new Error('AGENT_EMPTY_RESPONSE'), {code: 'AGENT_EMPTY_RESPONSE', detail: body?.reason || body?.reply})
+  }
+  if (!Array.isArray(body.proposal.constraints?.restrictions)) {
+    throw Object.assign(new Error('AGENT_CONSTRAINTS_MISSING'), {code: 'AGENT_CONSTRAINTS_MISSING'})
+  }
   return body as AgentRunResult
 }
 
@@ -141,7 +149,9 @@ export function agentErrorMessage(error: unknown): string {
   if (code === 'DEMO_BUSY') return '另一个配餐正在进行，请稍后再试'
   if (code === 'DEMO_BUDGET_EXHAUSTED') return '今日演示额度已用尽或不足，请明天再试'
   if (code === 'MODEL_NOT_CONFIGURED') return '演示服务未配置模型密钥，暂时无法调用千问'
+  if (code === 'AGENT_NEEDS_CLARIFICATION') return detail || '请补充需要避开的食材，再重新配餐。'
+  if (code === 'AGENT_CONSTRAINTS_MISSING') return '智能体未返回本餐约束，请更新服务后重试。'
   if (code === 'AGENT_FAILED') return '模型处理失败：' + (detail || '请稍后再试')
-  if (code === 'AGENT_EMPTY_RESPONSE') return '模型没有返回可用菜单，请换个说法再试'
+  if (code === 'AGENT_EMPTY_RESPONSE') return detail || '没有可用菜单，请换个说法再试'
   return '智能体调用失败：' + (detail || code)
 }

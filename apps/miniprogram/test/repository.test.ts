@@ -19,7 +19,10 @@ vi.mock('@tarojs/taro', () => ({
 
 import Taro from '@tarojs/taro'
 import {repository, isDemoMode} from '../src/services/repository'
+import type {Store} from '../src/services/repository'
 import {setActiveSpaceId, ensureSession, joinSpaceByCode} from '../src/services/api'
+import {demoRecipes} from '../src/state/demo'
+import type {MealConstraints} from '@cooking-atlas/meal-engine'
 
 const SPACE = 'space-test-1'
 const TOKEN = 'test-token'
@@ -252,12 +255,14 @@ describe('菜单编辑与烹饪记录', () => {
 
 describe('演示模式', () => {
   beforeEach(() => { process.env.TARO_APP_DEMO_MODE = 'true' })
-  it('refresh 读本地演示数据且不发网络请求', async () => {
+  it('全新存储仅载入当前样例且不发网络请求', async () => {
     const s = await repository.refresh()
-    expect(s.recipes.length).toBeGreaterThan(0)
+    expect(s.recipes).toEqual(demoRecipes)
+    expect(s.sampleCoverIds).toEqual(['r04', 'r05'])
     expect(Taro.request).not.toHaveBeenCalled()
   })
   it('本地可写并持久化：createRecipe 不调 API，写入 localStorage', async () => {
+    await repository.refresh()
     const r = await repository.createRecipe({title: '演示新菜', ingredients: [], steps: []})
     expect(Taro.request).not.toHaveBeenCalled()
     expect(r.title).toBe('演示新菜')
@@ -269,7 +274,8 @@ describe('演示模式', () => {
     expect(s.recipes.some(x => x.title === '番茄炒蛋')).toBe(true)
   })
   it('confirmPlan 记录逐项计划份数，generateShopping 按计划份数换算', async () => {
-    const plan = await repository.confirmPlan({title: '家庭晚餐', mealType: 'dinner', servings: 3, recipeIds: ['r3'], portions: {r3: 2}})
+    await repository.refresh()
+    const plan = await repository.confirmPlan({title: '家庭晚餐', mealType: 'dinner', servings: 3, recipeIds: ['r03'], portions: {r03: 2}})
     expect(plan.items[0].servings).toBe(4)        // 原配方份数
     expect(plan.items[0].plannedServings).toBe(2) // 本项计划份数
     const list = await repository.generateShopping(plan.id)
@@ -281,10 +287,134 @@ describe('演示模式主食唯一性', () => {
   beforeEach(() => { process.env.TARO_APP_DEMO_MODE = 'true' })
   it('confirmPlan 对重复 recipeIds 去重：同一主食重复选取只建一项快照（大米 225g 而非 450g）', async () => {
     await repository.refresh()
-    const plan = await repository.confirmPlan({title: '家庭晚餐', mealType: 'dinner', servings: 3, recipeIds: ['r4', 'r4'], portions: {r4: 3}})
+    const plan = await repository.confirmPlan({title: '家庭晚餐', mealType: 'dinner', servings: 3, recipeIds: ['r04', 'r04'], portions: {r04: 3}})
     expect(plan.items).toHaveLength(1)
     expect(plan.items[0].plannedServings).toBe(3)
     const list = await repository.generateShopping(plan.id)
     expect(list.items.find(i => i.name === '大米')!.quantity).toBe(225) // 150g × 3/2
+  })
+})
+
+describe('演示样例迁移', () => {
+  const key = 'cooking-atlas-demo'
+  const oldSeeds = demoRecipes.slice(0, 5).map(recipe => ({...recipe, id: 'r' + Number(recipe.id.slice(1)), createdBy: 'owner-demo'}))
+
+  beforeEach(() => { process.env.TARO_APP_DEMO_MODE = 'true' })
+
+  it('混合旧版与新版样例仅保留一套，并迁移各处引用和示例照片标记', async () => {
+    const custom = {...oldSeeds[0], id: 'd-user-recipe', createdBy: 'demo'}
+    const historicalIngredient = {name: '番茄', quantity: 9, unit: '个', sourceRecipeIds: ['r1']}
+    const legacy: Store = {
+      recipes: [...oldSeeds, demoRecipes[0], custom],
+      requests: [{id: 'q1', spaceId: 'family-demo', memberId: '家人', mealDate: serverRecipe.createdAt,
+        mealType: 'dinner', servings: 3, recipeIds: ['r1', 'r01', 'r4', custom.id], note: '留着这些', status: 'submitted', createdAt: serverRecipe.createdAt}],
+      plan: {...serverPlan, mealType: 'dinner', status: 'confirmed', items: [{recipeId: 'r1', recipeTitle: oldSeeds[0].title,
+        servings: 2, plannedServings: 3, source: 'library', snapshotIngredients: [historicalIngredient]}]},
+      shopping: {...serverList, status: 'active', items: [{...serverList.items[0], sourceRecipeIds: ['r1', 'r01', custom.id], status: 'purchased'}]},
+      favoriteIds: ['r1', 'r01', 'r5', custom.id],
+      cookingLogs: [{id: 'c1', spaceId: 'family-demo', recipeId: 'r1', mealPlanId: serverPlan.id, cookedAt: serverRecipe.createdAt,
+        photos: ['保留照片'], notes: '保留记录', rating: 4, createdById: 'demo'}],
+      sampleCoverIds: ['r4', 'r5'],
+    }
+    storage.set(key, legacy)
+
+    const migrated = await repository.refresh()
+    expect(migrated.recipes.map(recipe => recipe.id).sort()).toEqual([...demoRecipes.map(recipe => recipe.id), custom.id].sort())
+    expect(migrated.recipes.find(recipe => recipe.id === custom.id)).toEqual(custom)
+    expect(migrated.favoriteIds).toEqual(['r01', 'r05', custom.id])
+    expect(migrated.requests[0]).toEqual({...legacy.requests[0], recipeIds: ['r01', 'r04', custom.id]})
+    expect(migrated.plan?.items[0]).toEqual({...legacy.plan!.items[0], recipeId: 'r01',
+      snapshotIngredients: [{...historicalIngredient, sourceRecipeIds: ['r01']}]})
+    expect(migrated.shopping?.items[0]).toEqual({...legacy.shopping!.items[0], sourceRecipeIds: ['r01', custom.id]})
+    expect(migrated.cookingLogs[0]).toEqual({...legacy.cookingLogs[0], recipeId: 'r01'})
+    expect(migrated.sampleCoverIds).toEqual(['r04', 'r05'])
+    expect(storage.get(key)).toBe(migrated)
+    expect(await repository.refresh()).toBe(migrated)
+    expect(legacy.favoriteIds).toContain('r1')
+  })
+
+  it('读取早期缺少收藏和制作记录的存储，保留改过的旧样例', async () => {
+    const edited = {...oldSeeds[3], title: '改配方的米饭', coverUrl: 'data:image/png;base64,custom', version: 2}
+    storage.set(key, {recipes: [edited], requests: [], plan: null, shopping: null})
+
+    const migrated = await repository.refresh()
+    expect(migrated.recipes).toHaveLength(demoRecipes.length)
+    expect(migrated.recipes.find(recipe => recipe.id === 'r04')).toEqual({...edited, id: 'r04'})
+    expect(migrated.sampleCoverIds).toEqual(['r05'])
+    expect(migrated.favoriteIds).toEqual([])
+    expect(migrated.cookingLogs).toEqual([])
+  })
+
+  it('同一道样例的两个版本都被编辑时保留各自的配方和引用', async () => {
+    const old = {...oldSeeds[0], title: '旧版自调番茄炒蛋', version: 2}
+    const current = {...demoRecipes[0], title: '新版自调番茄炒蛋', version: 2}
+    storage.set(key, {recipes: [old, current], requests: [], plan: null, shopping: null, favoriteIds: [old.id, current.id]})
+
+    const migrated = await repository.refresh()
+    expect(migrated.recipes.find(recipe => recipe.id === old.id)).toEqual(old)
+    expect(migrated.recipes.find(recipe => recipe.id === current.id)).toEqual(current)
+    expect(migrated.favoriteIds).toEqual([old.id, current.id])
+  })
+})
+
+describe('本餐约束', () => {
+  const constraints: MealConstraints = {restrictions: ['鸡蛋'], maxMinutes: 30, staplePolicy: 'none', excludedRecipeIds: ['r09']}
+  const validIds = ['r02', 'r06', 'r10', 'r11']
+
+  beforeEach(async () => {
+    process.env.TARO_APP_DEMO_MODE = 'true'
+    await repository.refresh()
+  })
+
+  it('推荐与换组同时执行本餐与家庭限制，冲突的点菜或锁定项不能进菜单', async () => {
+    const requestedRecipeIds = ['r01', 'r04', 'r07', 'r08', 'r09', 'r10', 'r14']
+    const input = {mealType: 'dinner' as const, servings: 3, stapleRecipeId: 'r04', constraints}
+    const first = await repository.recommend({...input, requestedRecipeIds})
+    const second = repository.reroll({...input, protect: requestedRecipeIds, current: first.items.map(item => item.recipeId)})
+    expect(first.items.map(item => item.recipeId).sort()).toEqual(validIds)
+    expect(second.items.map(item => item.recipeId).sort()).toEqual(validIds)
+    expect(second.keptProtected).toBe(1)
+    expect(Taro.request).not.toHaveBeenCalled()
+  })
+
+  it('手动加菜与最终确认都拒绝冲突项，并按已确认快照生成采购', async () => {
+    const forbidden = ['r01', 'r04', 'r07', 'r08', 'r09', 'r13', 'r14']
+    const input = {title: '无蛋晚餐', mealType: 'dinner' as const, servings: 3, constraints}
+    for (const id of forbidden) {
+      const violation = repository.recipeConstraintViolation(id, constraints)
+      expect(violation).toBeTruthy()
+      await expect(repository.confirmPlan({...input, recipeIds: ['r02', id]})).rejects.toThrow(violation)
+    }
+    expect(repository.getStore().plan).toBeNull()
+    expect(repository.getStore().shopping).toBeNull()
+
+    const plan = await repository.confirmPlan({...input, recipeIds: validIds})
+    const dish = repository.getStore().recipes.find(recipe => recipe.id === 'r02')!
+    await repository.updateRecipe(dish.id, {...dish, ingredients: [...dish.ingredients, {name: '蛋液', quantity: 1, unit: '个'}]})
+    await expect(repository.confirmPlan({...input, recipeIds: validIds})).rejects.toThrow(/忌口/)
+    const shopping = await repository.generateShopping(plan.id)
+    expect(repository.getStore().plan?.id).toBe(plan.id)
+    expect(shopping.mealPlanId).toBe(plan.id)
+    expect(plan.items.flatMap(item => item.snapshotIngredients.map(i => i.name))).not.toContain('蛋液')
+    expect(shopping.items.map(i => i.name).join('、')).not.toMatch(/鸡蛋|蛋液|辣|花生|大米/)
+    const item = shopping.items[0]
+    await repository.updateShoppingItem(item.id, {status: 'purchased'})
+    const regenerated = await repository.generateShopping(plan.id)
+    expect(regenerated.id).toBe(shopping.id)
+    expect(regenerated.items[0]).toMatchObject({id: item.id, status: 'purchased'})
+  })
+
+  it('同一毫秒确认另一餐时，采购清单不会沿用上一餐的食材', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1796181056515)
+    const input = {title: '家庭晚餐', mealType: 'dinner' as const, servings: 3}
+    try {
+      const previous = await repository.confirmPlan({...input, recipeIds: ['r01']})
+      expect((await repository.generateShopping(previous.id)).items.map(item => item.name)).toContain('鸡蛋')
+      const plan = await repository.confirmPlan({...input, recipeIds: ['r02'], constraints})
+      expect(plan.id).not.toBe(previous.id)
+      expect((await repository.generateShopping(plan.id)).items.map(item => item.name)).not.toContain('鸡蛋')
+    } finally {
+      clock.mockRestore()
+    }
   })
 })

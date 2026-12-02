@@ -1,7 +1,8 @@
 import Taro from '@tarojs/taro'
 import type{Recipe,MealRequest,MealPlan,ShoppingList,Ingredient}from'@cooking-atlas/shared'
-import{demoRecipes,demoSampleCoverIds}from'../state/demo'
-import{recommendMeal}from'@cooking-atlas/meal-engine'
+import{demoFamilyProfile,demoRecipes,demoSampleCoverIds}from'../state/demo'
+import{mealConstraintViolation,recommendMeal}from'@cooking-atlas/meal-engine'
+import type{MealConstraints}from'@cooking-atlas/meal-engine'
 import{buildShoppingList}from'@cooking-atlas/shopping-engine'
 import{apiRequest,getActiveSpaceId,getAccessToken}from'./api'
 
@@ -11,6 +12,7 @@ const KEY='cooking-atlas-demo'
 const empty:Store={recipes:[],requests:[],plan:null,shopping:null,favoriteIds:[],cookingLogs:[]}
 // 演示模式从空菜单开始：点菜→确认→采购的完整流程由本地引擎跑通并持久化
 const demoInitial:Store={...empty,recipes:demoRecipes,sampleCoverIds:demoSampleCoverIds}
+const legacySampleIds=new Map([['r1','r01'],['r2','r02'],['r3','r03'],['r4','r04'],['r5','r05']])
 
 export function isDemoMode(){return process.env.TARO_APP_DEMO_MODE==='true'}
 
@@ -33,21 +35,84 @@ function mapLog(l:any):CookingLog{
 
 // ---------- 内存缓存：同步读（UI 渲染），异步刷新（bootstrap/写后） ----------
 let cache:Store=isDemoMode()?readDemo():empty
+let nextDemoPlan=0
 function readDemo():Store{
- try{
-  const s=Taro.getStorageSync(KEY) as Store|null
-  if(!s||!Array.isArray(s.recipes))return demoInitial
-  // 种子演进：只补缺失的样例菜，不删用户已录入内容（不清 localStorage 升级）
-  const missing=demoRecipes.filter(r=>!s.recipes.some(x=>x.id===r.id))
-  const marked=new Set([...(s.sampleCoverIds||[]),...demoSampleCoverIds])
-  return missing.length||!s.sampleCoverIds?{...s,recipes:[...missing,...s.recipes],sampleCoverIds:[...marked]}:s
- }catch{return demoInitial}
+ let stored:Store|null
+ try{stored=Taro.getStorageSync(KEY) as Store|null}catch{return demoInitial}
+ if(!stored||!Array.isArray(stored.recipes))return demoInitial
+ const migrated=migrateDemo(stored)
+ if(migrated!==stored){
+  // 写入失败时仍可使用迁移后的内存数据，保留原存储供下次重试。
+  try{writeDemo(migrated)}catch{}
+ }
+ return migrated
+}
+
+function migrateDemo(store:Store):Store{
+ const aliases=new Map(legacySampleIds)
+ const replacements:Recipe[]=[]
+ let changed=false
+ for(const[legacyId,id] of legacySampleIds){
+  const previous=store.recipes.find(recipe=>recipe.id===legacyId)
+  if(!previous)continue
+  const current=store.recipes.find(recipe=>recipe.id===id)
+  if(previous.spaceId!=='family-demo'||previous.createdBy!=='owner-demo'||(previous.version>1&&(current?.version??1)>1)){
+   // 两个版本都已经由用户编辑时保留各自的菜谱与引用。
+   aliases.delete(legacyId)
+   continue
+  }
+  changed=true
+  if(previous.version>1)replacements.push({...previous,id})
+ }
+ const recipes=[...store.recipes.filter(recipe=>!aliases.has(recipe.id)&&!replacements.some(replacement=>replacement.id===recipe.id)),...replacements]
+ const missing=demoRecipes.filter(seed=>!recipes.some(recipe=>recipe.id===seed.id))
+ const mapId=(id:string)=>{
+  const next=aliases.get(id)
+  if(next)changed=true
+  return next??id
+ }
+ const mapIds=(ids:string[])=>[...new Set(ids.map(mapId))]
+ const mapIngredients=(ingredients:Ingredient[])=>ingredients.map(ingredient=>ingredient.sourceRecipeIds
+  ?{...ingredient,sourceRecipeIds:mapIds(ingredient.sourceRecipeIds)}:ingredient)
+ const sampleCoverIds:string[]=[]
+ const mappedRecipes=[...missing,...recipes].map(recipe=>{
+  const sampleId=legacySampleIds.get(recipe.id)??recipe.id
+  const cover=demoSampleCoverIds.includes(sampleId)?demoRecipes.find(seed=>seed.id===sampleId)?.coverUrl:undefined
+  const asset=sampleId==='r04'?'sample-rice':'sample-noodles'
+  if(cover&&(recipe.coverUrl===cover||recipe.coverUrl?.includes('/'+asset))){
+   sampleCoverIds.push(recipe.id)
+   if(recipe.coverUrl!==cover){recipe={...recipe,coverUrl:cover};changed=true}
+  }
+  return {...recipe,ingredients:mapIngredients(recipe.ingredients)}
+ })
+ const favoriteIds=mapIds(store.favoriteIds??[])
+ const requests=(store.requests??[]).map(request=>({...request,recipeIds:mapIds(request.recipeIds)}))
+ const cookingLogs=(store.cookingLogs??[]).map(log=>({...log,recipeId:mapId(log.recipeId)}))
+ // 仅迁移 ID 引用，已确认的食材用量、采购状态和制作记录保留原值。
+ const plan=store.plan&&{...store.plan,items:store.plan.items.map(item=>({
+  ...item,recipeId:item.recipeId===undefined?undefined:mapId(item.recipeId),snapshotIngredients:mapIngredients(item.snapshotIngredients),
+ }))}
+ const shopping=store.shopping&&{...store.shopping,items:store.shopping.items.map(item=>({...item,sourceRecipeIds:mapIds(item.sourceRecipeIds)}))}
+ const coversChanged=store.sampleCoverIds?.length!==sampleCoverIds.length||sampleCoverIds.some(id=>!store.sampleCoverIds?.includes(id))
+ return changed||missing.length||coversChanged||!store.favoriteIds||!store.cookingLogs||!store.requests
+  ?{...store,recipes:mappedRecipes,requests,plan:plan??null,shopping:shopping??null,favoriteIds,cookingLogs,sampleCoverIds}:store
 }
 function writeDemo(s:Store){Taro.setStorageSync(KEY,s);return s}
 function spaceId(){const id=getActiveSpaceId();if(!id)throw new Error('NO_ACTIVE_SPACE');return id}
 
+function withFamilyRestrictions(constraints?:MealConstraints,restrictions:string[]=[]):MealConstraints{
+ const family=isDemoMode()?demoFamilyProfile.restrictions.map(r=>r.ingredient):[]
+ return {...constraints,restrictions:[...new Set([...family,...restrictions,...(constraints?.restrictions??[])])]}
+}
+
 export const repository={
  getStore():Store{return cache},
+
+ recipeConstraintViolation(recipeId:string,constraints?:MealConstraints):string|undefined{
+  const recipe=cache.recipes.find(r=>r.id===recipeId)
+  if(!recipe)return '菜谱已不存在，请重新选择。'
+  return mealConstraintViolation(recipe,withFamilyRestrictions(constraints))
+ },
 
  /** 从 API 全量刷新当前空间数据；未登录/无空间时保持空缓存 */
  async refresh():Promise<Store>{
@@ -135,10 +200,10 @@ export const repository={
   return req
  },
 
- async recommend(input:{servings:number;mealType:'lunch'|'dinner';requestedRecipeIds?:string[];restrictions?:string[];staplePolicy?:'auto'|'none';stapleRecipeId?:string|null;excludedRecipeIds?:string[]}){
+ async recommend(input:{servings:number;mealType:'lunch'|'dinner';requestedRecipeIds?:string[];restrictions?:string[];constraints?:MealConstraints;staplePolicy?:'auto'|'none';stapleRecipeId?:string|null;excludedRecipeIds?:string[]}){
   if(isDemoMode()){
    // 演示模式用本地配餐引擎（与服务端同一套规则），不冒充 AI
-   const rec=recommendMeal({recipes:cache.recipes,servings:input.servings,mealType:input.mealType,favoriteRecipeIds:cache.favoriteIds,recentRecipeIds:cache.cookingLogs.slice(0,5).map(l=>l.recipeId),requestedRecipeIds:input.requestedRecipeIds||[],restrictions:[],allowNewSuggestions:true,staplePolicy:input.staplePolicy,stapleRecipeId:input.stapleRecipeId??null,excludedRecipeIds:input.excludedRecipeIds||[]})
+   const rec=recommendMeal({recipes:cache.recipes,servings:input.servings,mealType:input.mealType,favoriteRecipeIds:cache.favoriteIds,recentRecipeIds:cache.cookingLogs.slice(0,5).map(l=>l.recipeId),requestedRecipeIds:input.requestedRecipeIds||[],restrictions:[],constraints:withFamilyRestrictions(input.constraints,input.restrictions),allowNewSuggestions:true,staplePolicy:input.staplePolicy,stapleRecipeId:input.stapleRecipeId??null,excludedRecipeIds:input.excludedRecipeIds||[]})
    return{items:rec.items.map(x=>({recipeId:x.recipe.id,title:x.title,source:x.source,servings:x.recipe.servings,snapshotIngredients:x.recipe.ingredients,recipeVersion:x.recipe.version||1,reason:x.reason})),warnings:rec.warnings,newDishSuggestions:rec.newDishSuggestions}
   }
   return apiRequest<{items:{recipeId:string;title:string;source:string;servings:number;snapshotIngredients:Ingredient[];recipeVersion:number;reason:string}[];warnings:string[];newDishSuggestions:string[]}>('/api/meal-recommendations','POST',{spaceId:spaceId(),favoriteRecipeIds:cache.favoriteIds,...input})
@@ -146,16 +211,15 @@ export const repository={
 
  /**
   * 换一组推荐（本地引擎，演示/真实 API 同一套确定性规则）：
-  * 明确选择（家人点菜+手动锁定）保证保留；当前已选但未锁定的菜作为 recent 惩罚，
-  * 有替代则被换掉，无替代自然保留。返回实际换掉的道数，由 UI 如实提示。
+  * 保留满足本餐约束的家人点菜与手动锁定，其余当前候选降低优先级。
   */
- reroll(input:{servings:number;mealType:'lunch'|'dinner';protect:string[];current:string[];staplePolicy?:'auto'|'none';stapleRecipeId?:string|null;excludedIds?:string[]}){
+ reroll(input:{servings:number;mealType:'lunch'|'dinner';protect:string[];current:string[];constraints?:MealConstraints;staplePolicy?:'auto'|'none';stapleRecipeId?:string|null;excludedIds?:string[]}){
   const rec=recommendMeal({
    recipes:cache.recipes,servings:input.servings,mealType:input.mealType,
    favoriteRecipeIds:cache.favoriteIds,
    recentRecipeIds:input.current.filter(id=>!input.protect.includes(id)),
    requestedRecipeIds:input.protect.filter(id=>cache.recipes.some(r=>r.id===id)),
-   restrictions:[],allowNewSuggestions:false,
+   restrictions:[],constraints:withFamilyRestrictions(input.constraints),allowNewSuggestions:false,
    staplePolicy:input.staplePolicy,stapleRecipeId:input.stapleRecipeId??null,
    excludedRecipeIds:input.excludedIds||[],
   })
@@ -167,20 +231,24 @@ export const repository={
 
  /** owner 确认菜单：快照项 servings=原配方份数、plannedServings=本项计划份数（缺省整桌人数）。
   *  API 与 demo 同一语义；采购换算 = 原用量 × plannedServings / servings（shopping-engine）。 */
- async confirmPlan(input:{title:string;mealType:'lunch'|'dinner';servings:number;recipeIds:string[];portions?:Record<string,number>}):Promise<MealPlan>{
+ async confirmPlan(input:{title:string;mealType:'lunch'|'dinner';servings:number;recipeIds:string[];portions?:Record<string,number>;constraints?:MealConstraints}):Promise<MealPlan>{
+  const uniqueIds=[...new Set(input.recipeIds)]
+  if(!uniqueIds.length)throw new Error('请先选择菜品。')
   if(isDemoMode()){
    const now=new Date().toISOString()
-   // 与真实 API 查询行一致：按 recipeId 去重，同一道菜（含主食重复选取）只建一项快照
-   const uniqueIds=[...new Set(input.recipeIds)]
+   const constraints=withFamilyRestrictions(input.constraints)
    const items=uniqueIds.map(id=>{
     const r=cache.recipes.find(x=>x.id===id)
-    return{recipeId:id,recipeTitle:r?.title||'已删除菜谱',servings:r?.servings||2,plannedServings:input.portions?.[id]||input.servings,source:'library' as const,snapshotIngredients:r?.ingredients||[],recipeVersion:r?.version||1}
+    if(!r)throw new Error('菜谱已不存在，请重新选择。')
+    const violation=mealConstraintViolation(r,constraints)
+    if(violation)throw new Error(violation)
+    return{recipeId:id,recipeTitle:r.title,servings:r.servings||2,plannedServings:input.portions?.[id]||input.servings,source:'library' as const,snapshotIngredients:r.ingredients.map(ingredient=>({...ingredient})),recipeVersion:r.version||1}
    })
-   const plan:MealPlan={id:'p'+Date.now().toString(36),spaceId:'family-demo',title:input.title,mealType:input.mealType,servings:input.servings,status:'confirmed',items,createdAt:now,confirmedAt:now}
-   cache={...cache,plan};writeDemo(cache);return plan
+   const plan:MealPlan={id:`p${Date.now().toString(36)}-${++nextDemoPlan}`,spaceId:'family-demo',title:input.title,mealType:input.mealType,servings:input.servings,status:'confirmed',items,createdAt:now,confirmedAt:now}
+   cache=writeDemo({...cache,plan});return plan
   }
   const portions=Object.entries(input.portions||{}).map(([recipeId,servings])=>({recipeId,servings}))
-  const p=await apiRequest<any>('/api/meal-plans','POST',{spaceId:spaceId(),title:input.title,mealType:input.mealType,servings:input.servings,recipeIds:input.recipeIds,portions})
+  const p=await apiRequest<any>('/api/meal-plans','POST',{spaceId:spaceId(),title:input.title,mealType:input.mealType,servings:input.servings,recipeIds:uniqueIds,portions,constraints:input.constraints})
   const plan=mapPlan(p)
   cache={...cache,plan}
   return plan
@@ -188,10 +256,11 @@ export const repository={
 
  async generateShopping(planId:string):Promise<ShoppingList>{
   if(isDemoMode()){
-   const plan=cache.plan&&cache.plan.id===planId?cache.plan:null
+   const plan=cache.plan?.id===planId&&cache.plan.status==='confirmed'?cache.plan:null
    if(!plan)throw new Error('PLAN_NOT_FOUND')
+   if(cache.shopping?.mealPlanId===plan.id)return cache.shopping
    const list=buildShoppingList(plan)
-   cache={...cache,shopping:list};writeDemo(cache);return list
+   cache=writeDemo({...cache,shopping:list});return list
   }
   const l=await apiRequest<any>('/api/meal-plans/'+planId+'/shopping-list','POST',{spaceId:spaceId()})
   const list=mapList(l)

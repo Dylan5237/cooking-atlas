@@ -13,7 +13,7 @@ export async function apiRequest<T>(path:string,method:ApiMethod='GET',data?:unk
  const token=getAccessToken()
  const res=await Taro.request({url:BASE+path,method,data,header:{'content-type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}})
  if(res.statusCode===401){clearAccessToken();throw Object.assign(new Error('UNAUTHORIZED'),{statusCode:401})}
- if(res.statusCode<200||res.statusCode>=300){const body:any=res.data;throw Object.assign(new Error(body?.error||('API_REQUEST_FAILED_'+res.statusCode)),{statusCode:res.statusCode})}
+ if(res.statusCode<200||res.statusCode>=300){const body:any=res.data;throw Object.assign(new Error(body?.error||('API_REQUEST_FAILED_'+res.statusCode)),{statusCode:res.statusCode,detail:body?.detail})}
  return res.data as T
 }
 

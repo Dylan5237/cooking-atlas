@@ -9,6 +9,7 @@ import { startRecording, stopRecording, transcribeRecording, isRecording } from 
 import { CARD_W, layoutCard, drawCard, getCardCanvas, loadCoverImage, exportCardImage, saveCardToAlbum, exportCardH5 } from '../../services/card'
 import { mapDraftToForm, parseIngredients, resolveServingsInput } from '../../services/draft'
 import { dishRole, stapleKind } from '@cooking-atlas/meal-engine'
+import type { MealConstraints } from '@cooking-atlas/meal-engine'
 import HeroStack from '../../components/HeroStack'
 import FanCards from '../../components/FanCards'
 import Sheet from '../../components/Sheet'
@@ -119,6 +120,8 @@ export default function Index() {
   const [agentBusy, setAgentBusy] = useState(false)
   const [agentRun, setAgentRun] = useState<AgentRunResult | null>(null)
   const [agentError, setAgentError] = useState('')
+  const [agentConstraints, setAgentConstraints] = useState<MealConstraints | null>(null)
+  const [agentRequestFailed, setAgentRequestFailed] = useState(false)
   // 加入空间
   const [joinCode, setJoinCode] = useState('')
 
@@ -128,6 +131,23 @@ export default function Index() {
   const hero = recipes.length ? recipes[heroIdx % recipes.length] : null
   const heroSerial = String(((heroIdx % Math.max(recipes.length, 1)) + 1)).padStart(3, '0')
   const isSampleCover = (id: string) => isDemoMode() && (store.sampleCoverIds || []).includes(id)
+  const hardConstraints: MealConstraints = agentConstraints || { restrictions: [] }
+  const noStaple = stapleOff || hardConstraints.staplePolicy === 'none'
+  const mealConstraints: MealConstraints = { ...hardConstraints, staplePolicy: noStaple ? 'none' : undefined }
+  const menuBusy = busy || agentBusy
+
+  const canEditMeal = () => {
+    if (menuBusy) return false
+    if (!agentRequestFailed) return true
+    Taro.showToast({ title: '请先处理未完成的配餐请求', icon: 'none' })
+    return false
+  }
+
+  const resetMealDraft = () => {
+    setChosen([]); setPortions({}); setOrderNote(''); setManualPicks([]); setExcludedIds([])
+    setStapleId(null); setStapleOff(false); setStapleHint('')
+    setAgentConstraints(null); setAgentRun(null); setAgentError(''); setAgentRequestFailed(false)
+  }
 
   /* ---------------- 会话 ---------------- */
   useEffect(() => {
@@ -167,7 +187,8 @@ export default function Index() {
 
   /* ---------------- 图鉴 ---------------- */
   const favorites = useMemo(() => recipes.filter(r => store.favoriteIds.includes(r.id)), [recipes, store.favoriteIds])
-  const wishTitles = store.requests.flatMap(q => q.recipeIds)
+  const pendingRequests = store.requests.filter(q => q.status === 'submitted' && (isDemoMode() || q.spaceId === session?.space.id))
+  const wishTitles = pendingRequests.flatMap(q => q.recipeIds)
     .map(id => recipes.find(r => r.id === id)?.title).filter(Boolean) as string[]
 
   const openDetail = (r: Recipe) => { setDetailRecipe(r); setSheet('detail') }
@@ -178,7 +199,15 @@ export default function Index() {
 
   const addManualPick = (id: string) => setManualPicks(p => p.includes(id) ? p : [...p, id])
 
+  const canPickRecipe = (recipeId: string, constraints: MealConstraints) => {
+    const violation = repository.recipeConstraintViolation(recipeId, constraints)
+    if (!violation) return true
+    Taro.showModal({ title: '无法加入这道菜', content: violation, showCancel: false })
+    return false
+  }
+
   const pickToOrder = (r: Recipe) => {
+    if (!canEditMeal() || !canPickRecipe(r.id, mealConstraints)) return
     if (!chosen.includes(r.id)) {
       setChosen(c => [...c, r.id])
       setPortions(p => ({ ...p, [r.id]: people }))
@@ -191,16 +220,20 @@ export default function Index() {
 
   /* ---------------- 主食选择 ---------------- */
   const stapleRecipes = recipes.filter(r => dishRole(r) === 'staple')
-  const wishIds = [...new Set(store.requests.flatMap(q => q.recipeIds))]
+  const wishIds = [...new Set(pendingRequests.flatMap(q => q.recipeIds))]
   const currentStaple = chosen.map(id => recipes.find(r => r.id === id)).filter(Boolean as any as (x: Recipe | undefined) => x is Recipe)
     .find(r => dishRole(r) === 'staple')
-  const stapleLabel = stapleOff ? '本餐不安排' : currentStaple?.title || '未选择（自动搭配）'
+  const stapleLabel = noStaple ? '本餐不安排' : currentStaple?.title || '未选择（自动搭配）'
 
   /** 主食三态选择。选择与确认边界都按 recipeId 保持唯一：同一主食反复选取幂等。 */
   const pickStaple = (mode: 'auto' | 'off' | string) => {
+    if (!canEditMeal()) return
     const isStapleId = (id: string) => { const r = recipes.find(x => x.id === id); return !!r && dishRole(r) === 'staple' }
     const dropStaples = (ids: string[]) => ids.filter(id => !isStapleId(id))
     if (mode === 'auto') {
+      if (hardConstraints.staplePolicy === 'none') {
+        Taro.showToast({ title: '本餐要求不安排主食', icon: 'none' }); return
+      }
       // 只清显式选择；家人点的主食仍由推荐按请求保留
       setChosen(c => c.filter(id => !isStapleId(id) || wishIds.includes(id)))
       setManualPicks(p => p.filter(id => !isStapleId(id) || wishIds.includes(id)))
@@ -214,7 +247,7 @@ export default function Index() {
       Taro.showToast({ title: wishStaples.length ? `本餐不安排主食（家人点的${wishStaples.join('、')}未纳入）` : '本餐不安排主食', icon: 'none' })
     } else {
       const r = recipes.find(x => x.id === mode)
-      if (!r) return
+      if (!r || !canPickRecipe(r.id, hardConstraints)) return
       setChosen(c => [...new Set([...dropStaples(c), r.id])])
       setManualPicks(p => [...new Set([...dropStaples(p), r.id])])
       setPortions(p => ({ ...p, [r.id]: p[r.id] || people }))
@@ -226,6 +259,7 @@ export default function Index() {
 
   /** 统一移除：菜单、手动锁定、主食显选与本餐排除一起更新，换推荐不复活已删除项 */
   const removeDish = (id: string) => {
+    if (menuBusy) return
     setChosen(c => c.filter(x => x !== id))
     setManualPicks(p => p.filter(x => x !== id))
     setStapleId(s => (s === id ? null : s))
@@ -234,15 +268,16 @@ export default function Index() {
 
   /* ---------------- 自然语言配餐 ---------------- */
   const runAgent = async () => {
-    if (agentBusy) return
+    if (menuBusy) return
     const text = agentText.trim()
     if (!text) { Taro.showToast({ title: '先说说想怎么吃', icon: 'none' }); return }
     if (!recipes.length) { Taro.showToast({ title: '图鉴还没有菜谱', icon: 'none' }); return }
+    setAgentRun(null); setAgentRequestFailed(true)
     if (!isAgentConfigured()) {
       setAgentError('智能体服务未配置：构建时设置 TARO_APP_AGENT_API_URL 后重试')
       return
     }
-    setAgentBusy(true); setAgentError(''); setAgentRun(null)
+    setAgentBusy(true); setAgentError('')
     try {
       const run = await runFamilyAgentRequest({
         request: text,
@@ -250,18 +285,22 @@ export default function Index() {
         profile: isDemoMode() ? demoProfile() : spaceProfile(session?.space.name || '我的家庭', people),
         favoriteRecipeIds: store.favoriteIds,
         recentRecipeIds: store.cookingLogs.slice(0, 5).map(l => l.recipeId),
-        pendingRequests: wishIds.length ? [{ memberName: '家人', recipeIds: wishIds }] : [],
+        pendingRequests: pendingRequests.map(q => ({ memberName: '家人', recipeIds: q.recipeIds, note: q.note })),
       })
-      setAgentRun(run)
       const proposal = run.proposal
-      if (run.status === 'failed' || run.model.calls === 0) {
-        setAgentError('模型调用失败，未生成菜单。' + (run.model.errors[0] ? ' ' + run.model.errors[0].slice(0, 80) : ''))
+      if (run.status === 'failed' || !proposal) {
+        setAgentError(run.reason || run.reply || '没有可用菜单，请换个说法再试')
         return
       }
-      if (!proposal) { setAgentError('模型没有返回可用菜单，请换个说法再试'); return }
-      const ids = proposal.items.map(i => i.recipeId).filter(id => recipes.some(r => r.id === id))
-      if (!ids.length) { setAgentError('模型返回的菜谱不在当前图鉴中，已忽略'); return }
+      const ids = [...new Set(proposal.items.map(i => i.recipeId))]
+      const constraints: MealConstraints = proposal.staplePolicy === 'none'
+        ? { ...proposal.constraints, staplePolicy: 'none' } : proposal.constraints
+      const violation = ids.map(id => repository.recipeConstraintViolation(id, constraints)).find(Boolean)
+      if (!ids.length || violation) { setAgentError(violation || '没有可用菜单，请换个说法再试'); return }
       // 把候选菜单交给现有确认流程：用户可增删、换组，掌勺者确认后才生成采购清单。
+      setAgentRun(run)
+      setAgentConstraints(proposal.constraints)
+      setAgentRequestFailed(false)
       setMeal(proposal.mealType)
       setPeople(proposal.servings)
       setChosen(ids)
@@ -382,16 +421,17 @@ export default function Index() {
 
   /* ---------------- 点菜 ---------------- */
   const bumpPeople = (d: number) => {
+    if (menuBusy) return
     const next = Math.min(12, Math.max(1, people + d))
     setPeople(next)
     setPortions(p => { const n = { ...p }; for (const k of Object.keys(n)) n[k] = next; return n })
   }
 
   /** 明确选择（家人点菜 + 手动锁定）作为推荐必保项；排除本餐已删除项；不安排主食时主食愿望也不进必保 */
-  const stapleIntent = () => ({ staplePolicy: stapleOff ? 'none' as const : 'auto' as const, stapleRecipeId: stapleId })
+  const stapleIntent = () => ({ staplePolicy: noStaple ? 'none' as const : 'auto' as const, stapleRecipeId: stapleId })
   const computeProtect = () => {
     const ids = [...new Set([...wishIds, ...manualPicks])].filter(id => !excludedIds.includes(id))
-    if (!stapleOff) return ids
+    if (!noStaple) return ids
     return ids.filter(id => {
       const r = recipes.find(x => x.id === id)
       return !r || dishRole(r) !== 'staple'
@@ -399,19 +439,21 @@ export default function Index() {
   }
 
   const recommend = async () => {
+    if (!canEditMeal()) return
     try {
       setBusy(true)
       const protect = computeProtect()
       const rec = await repository.recommend({
         servings: people, mealType: meal,
         requestedRecipeIds: protect.filter(id => recipes.some(r => r.id === id)),
-        excludedRecipeIds: excludedIds,
+        excludedRecipeIds: excludedIds, constraints: mealConstraints,
         ...stapleIntent(),
       })
       const ids = rec.items.map(x => x.recipeId)
       setChosen(ids)
       setPortions(Object.fromEntries(ids.map(id => [id, people])))
       setStapleHint(rec.warnings.find(w => w.includes('主食')) || '')
+      setAgentRun(null)
       refresh()
       // 按实际结果报告：保留数来自真实交集，主食按结果统计
       const kept = protect.filter(id => ids.includes(id)).length
@@ -424,36 +466,43 @@ export default function Index() {
   }
 
   const reroll = async () => {
+    if (!canEditMeal()) return
     try {
       setBusy(true)
       const protect = computeProtect()
       const rec = repository.reroll({
         servings: people, mealType: meal, protect,
-        current: chosen, excludedIds, ...stapleIntent(),
+        current: chosen, excludedIds, constraints: mealConstraints, ...stapleIntent(),
       })
       const ids = rec.items.map(x => x.recipeId)
       setChosen(ids)
       setPortions(Object.fromEntries(ids.map(id => [id, people])))
       setStapleHint(rec.warnings.find(w => w.includes('主食')) || '')
-      if (rec.changed > 0) Taro.showToast({ title: `已换 ${rec.changed} 道，保留明确选择 ${rec.keptProtected} 项`, icon: 'none' })
-      else Taro.showToast({ title: '没有可换的搭配（同类候选不足），已保留当前选择', icon: 'none' })
+      setAgentRun(null)
+      if (!ids.length) Taro.showToast({ title: '图鉴暂时没有符合本餐要求的菜', icon: 'none' })
+      else if (rec.changed > 0) Taro.showToast({ title: `已换 ${rec.changed} 道，保留明确选择 ${rec.keptProtected} 项`, icon: 'none' })
+      else if (ids.length !== chosen.length || ids.some(id => !chosen.includes(id))) {
+        Taro.showToast({ title: `已按本餐要求调整为 ${ids.length} 项`, icon: 'none' })
+      } else Taro.showToast({ title: '没有可换的搭配（同类候选不足），已保留当前选择', icon: 'none' })
     } catch (e) {
       Taro.showToast({ title: '换组失败：' + errText(e), icon: 'none' })
     } finally { setBusy(false) }
   }
 
   const submitOrder = async () => {
+    if (!canEditMeal()) return
     if (!isDemoMode() && !session) { Taro.showToast({ title: '尚未登录', icon: 'none' }); return }
     if (!chosen.length) { Taro.showToast({ title: '请先选择想吃的菜', icon: 'none' }); return }
     try {
       setBusy(true)
       await repository.submitMealRequest({ mealType: meal, servings: people, recipeIds: chosen, note: orderNote })
-      setChosen([]); setOrderNote(''); setManualPicks([]); setExcludedIds([]); setStapleId(null); setStapleOff(false); setStapleHint(''); refresh()
+      resetMealDraft(); refresh()
       Taro.showToast({ title: '已提交点菜，等待掌勺者确认', icon: 'success' })
     } catch (e) { Taro.showToast({ title: '提交失败：' + errText(e), icon: 'none' }) } finally { setBusy(false) }
   }
 
   const confirmPlan = async () => {
+    if (!canEditMeal()) return
     if (!isOwner) { Taro.showToast({ title: '仅掌勺者可确认菜单', icon: 'none' }); return }
     if (!chosen.length) { Taro.showToast({ title: '请先选菜', icon: 'none' }); return }
     try {
@@ -461,18 +510,31 @@ export default function Index() {
       const plan = await repository.confirmPlan({
         title: meal === 'dinner' ? '家庭晚餐' : '家庭午餐', mealType: meal,
         servings: people, recipeIds: chosen, portions,
+        constraints: { ...mealConstraints, excludedRecipeIds: [...(mealConstraints.excludedRecipeIds || []), ...excludedIds] },
       })
       // 菜单确认后立即按快照生成/同步采购清单
-      await repository.generateShopping(plan.id)
       refresh(); setSheet(null); setTab('shop')
-      setChosen([]); setManualPicks([]); setExcludedIds([]); setStapleId(null); setStapleOff(false); setStapleHint('')
-      Taro.showToast({ title: '菜单已确认，清单已生成', icon: 'success' })
-    } catch (e) { Taro.showToast({ title: '确认失败：' + errText(e), icon: 'none' }) } finally { setBusy(false) }
+      resetMealDraft()
+      await generateShopping(plan.id)
+    } catch (e) {
+      Taro.showModal({ title: '确认失败', content: String((e as { detail?: unknown })?.detail || errText(e)), showCancel: false })
+    } finally { setBusy(false) }
   }
 
   /* ---------------- 采购 ---------------- */
   const plan = store.plan
-  const shopping = store.shopping
+  const shopping = store.shopping?.mealPlanId === plan?.id ? store.shopping : null
+
+  const generateShopping = async (planId: string) => {
+    try {
+      setBusy(true)
+      await repository.generateShopping(planId)
+      refresh()
+      Taro.showToast({ title: '采购清单已生成', icon: 'success' })
+    } catch (e) {
+      Taro.showToast({ title: '采购清单生成失败：' + errText(e), icon: 'none' })
+    } finally { setBusy(false) }
+  }
 
   const cycleItem = async (itemId: string) => {
     if (!isOwner) { Taro.showToast({ title: '清单由掌勺者维护', icon: 'none' }); return }
@@ -604,12 +666,13 @@ export default function Index() {
   }
 
   const joinSpace = async () => {
+    if (menuBusy) return
     if (!joinCode.trim()) { Taro.showToast({ title: '请输入邀请码', icon: 'none' }); return }
     try {
       setBusy(true)
       await joinSpaceByCode(joinCode)
       const s = await ensureSession()
-      setSession(s); await repository.refresh(); refresh()
+      setSession(s); await repository.refresh(); refresh(); resetMealDraft()
       setJoinCode(''); Taro.showToast({ title: '已加入新空间', icon: 'success' })
     } catch (e) { Taro.showToast({ title: '加入失败：' + errText(e), icon: 'none' }) } finally { setBusy(false) }
   }
@@ -645,6 +708,12 @@ export default function Index() {
     plan.items.map(i => ({ id: i.recipeId, title: i.recipeTitle })),
     id => recipes.find(r => r.id === id)?.category) : ''
   const agentProposal = agentRun?.proposal || null
+  const agentConstraintSummary = agentConstraints && [
+    agentConstraints.maxMinutes !== undefined ? `每道菜不超过 ${agentConstraints.maxMinutes} 分钟` : '',
+    agentConstraints.restrictions.length ? `避开${agentConstraints.restrictions.join('、')}` : '',
+    agentConstraints.vegan ? '纯素' : agentConstraints.vegetarian ? '素食' : '',
+    agentConstraints.staplePolicy === 'none' ? '不安排主食' : '',
+  ].filter(Boolean).join(' · ')
 
   return <View className='page'>
     {/* ===== 顶部品牌 ===== */}
@@ -726,11 +795,13 @@ export default function Index() {
             <Text key={example} className='chip' onClick={() => setAgentText(example)}>{example}</Text>
           ))}
         </View>
-        <Button className='cta agent-run' loading={agentBusy} onClick={runAgent}>
+        <Button className='cta agent-run' loading={agentBusy} onClick={runAgent} disabled={menuBusy}>
           {agentBusy ? '智能体配餐中…' : '让智能体配一桌 →'}
         </Button>
         {agentBusy && <Text className='agent-progress'>正在理解需求 · 检索图鉴 · 按家庭规则配餐…</Text>}
         {agentError && <View className='agent-error'><Text>{agentError}</Text></View>}
+        {agentRequestFailed && !agentBusy && <Text className='textbtn' onClick={() => { setAgentRequestFailed(false); setAgentError(''); setAgentText('') }}>取消这次配餐请求</Text>}
+        {agentConstraintSummary && <Text className='helper'>本餐要求 · {agentConstraintSummary}</Text>}
         {agentRun && agentProposal && <View className='agent-result'>
           <Text className='agent-reply'>{agentRun.reply}</Text>
           <View className='agent-meta'>
@@ -772,7 +843,7 @@ export default function Index() {
         <Text className='staple-value'>{stapleLabel}</Text>
         <Text className='staple-arrow'>›</Text>
       </View>
-      {stapleHint && !stapleOff && <View className='staple-hint'>
+      {stapleHint && !noStaple && <View className='staple-hint'>
         <Text>{stapleHint}</Text>
         <Text className='textbtn' onClick={() => setSheet('staple')}>去选择 ›</Text>
         {isOwner && <Text className='textbtn' onClick={() => openAdd()}>录入主食</Text>}
@@ -786,8 +857,8 @@ export default function Index() {
         : <View className='empty' style={{ padding: '40rpx 20rpx' }}>
             <Text className='subtitle'>先从图鉴挑几道想吃的，{'\n'}或让推荐来一桌搭配。</Text>
           </View>}
-      <Text className='draw-hint'>保留家人点的菜和手动选择，再补充其他搭配</Text>
-      <Button className='cta' onClick={chosenRecipes.length ? reroll : recommend} loading={busy}>
+      <Text className='draw-hint'>保留符合本餐要求的家人点菜和手动选择</Text>
+      <Button className='cta' onClick={chosenRecipes.length ? reroll : recommend} loading={busy} disabled={menuBusy || agentRequestFailed}>
         {chosenRecipes.length ? '换一组推荐' : '推荐一桌菜'} <Icon name='shuffle' size={15} />
       </Button>
       <View className='panel'>
@@ -810,16 +881,18 @@ export default function Index() {
       </View>
       {!isOwner && <Input className='field' placeholder='给掌勺者的备注：少辣、想喝汤…' value={orderNote} onInput={e => setOrderNote(e.detail.value)} style={{ marginTop: '20rpx' }} />}
       {isOwner
-        ? <Button className='cta' onClick={() => setSheet('review')}>确认菜单 →</Button>
-        : <Button className='cta' onClick={submitOrder} loading={busy}>提交我的点菜</Button>}
+        ? <Button className='cta' onClick={() => { if (canEditMeal()) setSheet('review') }} disabled={menuBusy || agentRequestFailed}>确认菜单 →</Button>
+        : <Button className='cta' onClick={submitOrder} loading={busy} disabled={menuBusy || agentRequestFailed}>提交我的点菜</Button>}
       {!isOwner && <Text className='helper'>点菜还不是最终菜单。掌勺者确认后再生成采购清单。</Text>}
     </View>}
 
     {/* ===== 采购 ===== */}
     {tab === 'shop' && (!plan || !shopping ? <View className='empty'>
       <Text className='h3'>还没有采购清单</Text>
-      <Text className='subtitle'>只有掌勺者确认过的菜单，{'\n'}才会生成采购清单。</Text>
-      <Button className='cta' onClick={() => setTab('menu')}>去确认菜单 →</Button>
+      {plan?.status === 'confirmed' && isOwner ? <Button className='cta' onClick={() => generateShopping(plan.id)} loading={busy} disabled={menuBusy}>生成采购清单</Button> : <>
+        <Text className='subtitle'>只有掌勺者确认过的菜单，{'\n'}才会生成采购清单。</Text>
+        <Button className='cta' onClick={() => setTab('menu')}>去确认菜单 →</Button>
+      </>}
     </View> : <View>
       <View className='head-row' style={{ marginTop: '12rpx' }}>
         <Text className='h2'>采购清单</Text>
@@ -964,12 +1037,8 @@ export default function Index() {
           <Text className='row-sub'>{r.cookingMinutes} 分钟 · {r.category}</Text>
         </View>
         <View className='row-action' onClick={() => {
-          if (browseMode === 'pick') {
-            if (!chosen.includes(r.id)) { setChosen(c => [...c, r.id]); setPortions(p => ({ ...p, [r.id]: people })) }
-            addManualPick(r.id)
-            setExcludedIds(v => v.filter(id => id !== r.id)) // 主动重新加入：恢复推荐资格
-            setSheet(null); setTab('menu')
-          } else { openDetail(recipeWithCover(r)) }
+          if (browseMode === 'pick') pickToOrder(r)
+          else openDetail(recipeWithCover(r))
         }}><Text>›</Text></View>
       </View>)}
       {!browseList.length && <Text className='mini'>没有匹配的菜，换个词试试。</Text>}
@@ -981,7 +1050,7 @@ export default function Index() {
       <Text className='subtitle'>米饭、馒头等配餐主食搭配菜肴；汤面、炒饭、饺子是一餐式主食，本身就是这餐主体。</Text>
       <View className='staple-option' onClick={() => pickStaple('auto')}>
         <View className='copy'><Text className='row-title'>自动搭配</Text><Text className='row-sub'>推荐时从图鉴主食中选择</Text></View>
-        <Text className={`radio ${!stapleOff && !stapleId ? 'on' : ''}`} />
+        <Text className={`radio ${!noStaple && !stapleId ? 'on' : ''}`} />
       </View>
       {stapleRecipes.map(r => <View className='staple-option' key={r.id} onClick={() => pickStaple(r.id)}>
         <View className='thumb'><Cover url={recipeWithCover(r).coverUrl} label='未上传照片' sample={isSampleCover(r.id)} /></View>
@@ -993,7 +1062,7 @@ export default function Index() {
       </View>)}
       <View className='staple-option' onClick={() => pickStaple('off')}>
         <View className='copy'><Text className='row-title'>本餐不安排主食</Text><Text className='row-sub'>推荐不再补主食</Text></View>
-        <Text className={`radio ${stapleOff ? 'on' : ''}`} />
+        <Text className={`radio ${noStaple ? 'on' : ''}`} />
       </View>
       {!stapleRecipes.length && <Text className='mini'>图鉴还没有主食菜谱，可先在图鉴录入（分类选「主食」）。</Text>}
     </Sheet>
@@ -1049,7 +1118,7 @@ export default function Index() {
         <View className='row-action' onClick={() => removeDish(r.id)}><Text>✕</Text></View>
       </View>)}
       <View className='tip'>人数不等于每道菜的份量；按每道菜实际要做的计划份数算，未知用量标待核对。</View>
-      <Button className='cta' onClick={confirmPlan} loading={busy}>确认菜单，生成采购清单 →</Button>
+      <Button className='cta' onClick={confirmPlan} loading={busy} disabled={menuBusy || agentRequestFailed}>确认菜单，生成采购清单 →</Button>
     </Sheet>
 
     {/* ===== 弹层：记录制作 ===== */}

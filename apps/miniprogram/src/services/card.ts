@@ -57,8 +57,8 @@ export function layoutCard(recipe:Pick<Recipe,'title'|'category'|'description'|'
 
 export type CardCtx={
  scale:(x:number,y:number)=>void
- fillStyle:string|CanvasGradient
- strokeStyle:string
+ fillStyle:CanvasRenderingContext2D['fillStyle']
+ strokeStyle:CanvasRenderingContext2D['strokeStyle']
  lineWidth:number
  font:string
  textBaseline:string

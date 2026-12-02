@@ -249,6 +249,14 @@ describe('点菜与菜单', () => {
     expect(r.data.items.length).toBeGreaterThan(0)
     expect(r.data.items[0].recipeId).toBe(recipe1.id)
   })
+  it('配餐推荐执行本餐约束，忌口冲突的家人点菜不会进入候选', async () => {
+    const r = await call('POST', '/api/meal-recommendations', {token: memberA.token, body: {
+      spaceId: spaceA.id, servings: 3, mealType: 'dinner', requestedRecipeIds: [recipe1.id],
+      constraints: {restrictions: ['鸡蛋'], maxMinutes: 15, staplePolicy: 'none'},
+    }})
+    expect(r.status).toBe(200)
+    expect(r.data.items.map((item: {recipeId: string}) => item.recipeId)).toEqual([recipe2.id])
+  })
   it('owner 确认菜单：服务端构建快照+版本', async () => {
     const r = await call('POST', '/api/meal-plans', {token: ownerA.token, body: {spaceId: spaceA.id, title: `测试晚餐-${RUN}`, mealType: 'dinner', servings: 3, recipeIds: [recipe1.id, recipe2.id]}})
     expect(r.status).toBe(200)
@@ -265,6 +273,23 @@ describe('点菜与菜单', () => {
   it('菜单引用不存在/跨空间菜谱 → 400', async () => {
     const r = await call('POST', '/api/meal-plans', {token: ownerA.token, body: {spaceId: spaceA.id, title: 'x', mealType: 'dinner', servings: 2, recipeIds: ['nonexistent-id']}})
     expect(r.status).toBe(400)
+  })
+  it('确认校验当前菜谱，冲突时不写菜单，通过时采购按快照生成', async () => {
+    const title = `本餐无蛋-${RUN}`
+    const input = {spaceId: spaceA.id, title, mealType: 'dinner', servings: 3,
+      constraints: {restrictions: ['鸡蛋'], maxMinutes: 15, staplePolicy: 'none'}}
+    const blocked = await call('POST', '/api/meal-plans', {token: ownerA.token, body: {...input, recipeIds: [recipe2.id, recipe1.id]}})
+    expect(blocked.status).toBe(422)
+    expect(blocked.data).toMatchObject({error: 'MEAL_CONSTRAINT_CONFLICT', detail: expect.stringContaining('忌口')})
+    const before = await call('GET', `/api/meal-plans?spaceId=${spaceA.id}`, {token: ownerA.token})
+    expect(before.data.some((item: {title: string}) => item.title === title)).toBe(false)
+
+    const confirmed = await call('POST', '/api/meal-plans', {token: ownerA.token, body: {...input, recipeIds: [recipe2.id]}})
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.data.items[0]).toMatchObject({recipeId: recipe2.id, snapshotIngredients: recipe2.ingredients})
+    const purchased = await call('POST', `/api/meal-plans/${confirmed.data.id}/shopping-list`, {token: ownerA.token, body: {spaceId: spaceA.id}})
+    expect(purchased.status).toBe(200)
+    expect(purchased.data.items.map((item: {name: string}) => item.name)).toEqual(['豆腐', '酱油'])
   })
   it('member 可查看菜单列表', async () => {
     const r = await call('GET', `/api/meal-plans?spaceId=${spaceA.id}`, {token: memberA.token})
