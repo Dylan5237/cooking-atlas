@@ -13,6 +13,8 @@ export type OpenAiCompatibleOptions = {
   retryBaseMs?: number
   fetchImpl?: typeof fetch
   log?: (message: string) => void
+  /** 每次 HTTP 尝试前取得结算函数。扣减与结算失败时停止调用。 */
+  beforeAttempt?: (body: string, maxTokens: number | undefined) => (usage?: LlmUsage) => void
 }
 
 function chatEndpoint(baseUrl: string): string {
@@ -70,8 +72,12 @@ export function createOpenAiCompatibleClient(opts: OpenAiCompatibleOptions): Llm
         body.tools = req.tools
         body.tool_choice = 'auto'
       }
+      const serializedBody = JSON.stringify(body)
       let lastError: Error | null = null
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        const settle = opts.beforeAttempt?.(serializedBody, req.maxTokens)
+        let usage: LlmUsage | undefined
+        let delay: number
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), timeoutMs)
         try {
@@ -81,8 +87,9 @@ export function createOpenAiCompatibleClient(opts: OpenAiCompatibleOptions): Llm
               'Content-Type': 'application/json',
               Authorization: 'Bearer ' + opts.apiKey,
             },
-            body: JSON.stringify(body),
+            body: serializedBody,
             signal: controller.signal,
+            redirect: settle ? 'error' : undefined,
           })
           const text = await response.text()
           if (!response.ok) {
@@ -90,46 +97,46 @@ export function createOpenAiCompatibleClient(opts: OpenAiCompatibleOptions): Llm
             const error = new Error(`模型接口 HTTP ${response.status}：${text.slice(0, 500)}`)
             if (!retryable || attempt === maxRetries) throw error
             const retryAfter = Number(response.headers.get('retry-after'))
-            const delay = Number.isFinite(retryAfter) && retryAfter > 0
+            delay = Number.isFinite(retryAfter) && retryAfter > 0
               ? Math.min(30_000, retryAfter * 1000)
               : retryBaseMs * Math.pow(2, attempt)
             log(`模型接口 ${response.status}，${delay}ms 后重试（${attempt + 1}/${maxRetries}）`)
-            await sleep(delay)
-            continue
-          }
-          let data: any
-          try {
-            data = JSON.parse(text)
-          } catch {
-            throw new Error('模型接口返回非 JSON：' + text.slice(0, 300))
-          }
-          const choice = data?.choices?.[0]
-          if (!choice?.message) throw new Error('模型接口返回缺少 choices[0].message：' + text.slice(0, 300))
-          const message: LlmMessage = {
-            role: 'assistant',
-            content: normalizeContent(choice.message.content),
-            tool_calls: normalizeToolCalls(choice.message.tool_calls),
-          }
-          if (!message.tool_calls?.length) delete message.tool_calls
-          const usage: LlmUsage | undefined = data.usage
-            ? {
-              prompt_tokens: data.usage.prompt_tokens,
-              completion_tokens: data.usage.completion_tokens,
-              total_tokens: data.usage.total_tokens,
+          } else {
+            let data: any
+            try {
+              data = JSON.parse(text)
+            } catch {
+              throw new Error('模型接口返回非 JSON：' + text.slice(0, 300))
             }
-            : undefined
-          return {message, usage, model: data.model || opts.model, finishReason: choice.finish_reason}
+            const choice = data?.choices?.[0]
+            if (!choice?.message) throw new Error('模型接口返回缺少 choices[0].message：' + text.slice(0, 300))
+            const message: LlmMessage = {
+              role: 'assistant',
+              content: normalizeContent(choice.message.content),
+              tool_calls: normalizeToolCalls(choice.message.tool_calls),
+            }
+            if (!message.tool_calls?.length) delete message.tool_calls
+            usage = data.usage
+              ? {
+                prompt_tokens: data.usage.prompt_tokens,
+                completion_tokens: data.usage.completion_tokens,
+                total_tokens: data.usage.total_tokens,
+              }
+              : undefined
+            return {message, usage, model: data.model || opts.model, finishReason: choice.finish_reason}
+          }
         } catch (error) {
           const normalized = error instanceof Error ? error : new Error(String(error))
           lastError = normalized
           const retryable = normalized.name === 'AbortError' || /fetch failed|network|ECONN|ETIMEDOUT|HTTP 429|HTTP 5\d\d/i.test(normalized.message)
           if (!retryable || attempt === maxRetries) throw normalized
-          const delay = retryBaseMs * Math.pow(2, attempt)
+          delay = retryBaseMs * Math.pow(2, attempt)
           log(`模型调用异常：${normalized.message}，${delay}ms 后重试（${attempt + 1}/${maxRetries}）`)
-          await sleep(delay)
         } finally {
           clearTimeout(timer)
+          settle?.(usage)
         }
+        await sleep(delay)
       }
       throw lastError || new Error('模型调用失败')
     },

@@ -1,5 +1,5 @@
-import type {Ingredient, MealPlan, MealPlanItem, Recipe, ShoppingList} from '@cooking-atlas/shared'
-import {dishRole, recommendMeal, stapleKind} from '@cooking-atlas/meal-engine'
+import type {MealPlan, MealPlanItem, Recipe, ShoppingList} from '@cooking-atlas/shared'
+import {dishRole, recommendMeal} from '@cooking-atlas/meal-engine'
 import {buildShoppingList} from '@cooking-atlas/shopping-engine'
 
 export {createOpenAiCompatibleClient} from './llm'
@@ -86,6 +86,7 @@ export type AgentRunMode = 'interactive' | 'auto'
 export type AgentModelUsage = {name: string; calls: number; promptTokens: number; completionTokens: number; totalTokens: number; errors: string[]}
 export type FamilyAgentRun = {
   status: 'ok' | 'partial' | 'failed'
+  reason?: string
   request: string
   reply: string
   proposal: MenuProposal | null
@@ -158,7 +159,7 @@ export const FAMILY_AGENT_TOOLS: ToolSchema[] = [
           excludeRecipeIds: {type: 'array', items: {type: 'string'}, description: '本餐明确排除的菜谱 id'},
           staplePolicy: {type: 'string', enum: ['auto', 'none'], description: '主食策略：auto 自动搭配；none 本餐不安排主食'},
           stapleRecipeId: {type: 'string', description: '明确指定的主食菜谱 id'},
-          maxMinutes: {type: 'number', description: '本餐时间上限（分钟）。用户说「半小时」「快手」时必须传，超时的菜会被排除'},
+          maxMinutes: {type: 'number', minimum: 0, description: '每道菜的图鉴标注耗时上限（分钟）。用户说「半小时」「快手」时必须传'},
           title: {type: 'string', description: '菜单标题，如「清爽晚餐」'},
         },
         required: ['servings', 'mealType'],
@@ -174,7 +175,7 @@ export const FAMILY_AGENT_TOOLS: ToolSchema[] = [
       parameters: {
         type: 'object',
         properties: {
-          recipeIds: {type: 'array', items: {type: 'string'}, description: '要确认的菜谱 id；缺省使用刚生成的菜单候选'},
+          recipeIds: {type: 'array', items: {type: 'string'}, minItems: 1, description: '从刚生成的菜单候选中选择菜谱 id；缺省确认完整候选菜单'},
           portions: {type: 'object', additionalProperties: {type: 'number'}, description: '逐项计划份数，键为菜谱 id'},
           title: {type: 'string', description: '菜单标题'},
         },
@@ -192,6 +193,10 @@ export const FAMILY_AGENT_TOOLS: ToolSchema[] = [
   },
 ]
 
+const INTERACTIVE_TOOLS = FAMILY_AGENT_TOOLS.filter(tool =>
+  tool.function.name !== 'confirm_menu' && tool.function.name !== 'build_shopping_list',
+)
+
 /* ------------------------------------------------------------------ */
 /* 提示词                                                             */
 /* ------------------------------------------------------------------ */
@@ -205,7 +210,7 @@ function systemPrompt(mode: AgentRunMode): string {
     '1. 菜单只能来自工具返回的家庭图鉴菜谱，绝不虚构菜谱、食材、营养数据或价格。',
     '2. 必须尊重家庭档案中的过敏与忌口（严格排除），并结合口味偏好、最近吃过的菜、人数与预算。',
     '3. 先调用 get_family_profile 了解约束；需要找菜时调用 search_recipes / get_recipe_detail，检索最多 2 次，不要对同一关键词重复检索；完成检索后必须调用 propose_menu，生成菜单只能通过 propose_menu。',
-    '4. 用户提出时间限制（如「半小时」「快手」）时，propose_menu 必须传 maxMinutes；不要把明显超时的菜放进菜单。',
+    '4. 用户提出时间限制（如「半小时」「快手」）时，propose_menu 必须传 maxMinutes。只按每道菜的图鉴标注耗时筛选。整桌完工时间需按实际安排核对。',
     '5. 交互模式下，propose_menu 之后先向用户说明搭配理由并询问是否确认，不要调用 confirm_menu。',
     '6. 自动检测模式下，按检测指令完成「配餐 → 确认 → 采购清单」全流程，不要等待用户输入，也不得触发真实下单或支付。',
     '7. 回复用简洁中文，讲清为什么这样搭、有什么提醒；不要写长篇大论。',
@@ -214,7 +219,7 @@ function systemPrompt(mode: AgentRunMode): string {
   ].join('\n')
 }
 
-function userPrompt(request: string, mode: AgentRunMode, data: FamilyAgentData): string {
+function userPrompt(request: string, mode: AgentRunMode, data: FamilyAgentData, timeLimit?: number): string {
   const lines = [
     `[运行模式] ${mode === 'auto' ? '自动检测（无人工交互，完成一次完整业务闭环）' : '交互模式（先给候选菜单，等用户确认）'}`,
     `[用户需求] ${request}`,
@@ -225,8 +230,9 @@ function userPrompt(request: string, mode: AgentRunMode, data: FamilyAgentData):
     return recipe ? `${r.memberName}想吃${recipe.title}` : ''
   })).filter(Boolean)
   if (pending.length) lines.push(`[待处理点菜] ${pending.join('；')}`)
-  const timeLimit = detectMaxMinutes(request)
-  if (timeLimit) lines.push(`[时间约束] 希望 ${timeLimit} 分钟内完成；propose_menu 必须传 maxMinutes=${timeLimit}。`)
+  if (timeLimit !== undefined) {
+    lines.push(`[时间约束] 按每道菜的图鉴标注耗时筛选，propose_menu 必须传 maxMinutes=${timeLimit}。整桌完工时间需按实际安排核对。`)
+  }
   lines.push('请开始处理。')
   return lines.join('\n')
 }
@@ -235,7 +241,7 @@ function userPrompt(request: string, mode: AgentRunMode, data: FamilyAgentData):
 /* 工具执行                                                           */
 /* ------------------------------------------------------------------ */
 
-type ToolOutcome = {ok: true; data: unknown} | {ok: false; error: string}
+type ToolOutcome<T = unknown> = {ok: true; data: T} | {ok: false; error: string}
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   const n = typeof value === 'number' ? value : Number(value)
@@ -245,13 +251,25 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 
 /** 从一句话里识别时间约束：半小时 / 30 分钟 / 1 小时 / 快手。 */
 function detectMaxMinutes(text: string): number | undefined {
-  if (/半小时|半个小时|30\s*(?:分钟|分)/.test(text)) return 30
-  const hour = text.match(/(\d+)\s*(?:个)?小时/)
-  if (hour) return clampInt(hour[1], 1, 6, 1) * 60
-  const minute = text.match(/(\d+)\s*(?:分钟|分)/)
-  if (minute) return clampInt(minute[1], 5, 240, 30)
+  const time = /(\d+(?:\.\d+)?)\s*个?(半)?小时(?:\s*(\d+(?:\.\d+)?)\s*分(?:钟)?)?|(\d+(?:\.\d+)?)\s*分(?:钟)?|半个?小时/g
+  const limits = Array.from(text.normalize('NFKC').matchAll(time), ([, hours, half, extraMinutes, minutes]) => {
+    if (hours !== undefined) return Number(hours) * 60 + (half ? 30 : 0) + Number(extraMinutes ?? 0)
+    return Number(minutes ?? 30)
+  }).filter(Number.isFinite)
+  if (limits.length) return Math.floor(Math.min(...limits))
   if (/快手|快点|简单快/.test(text)) return 35
   return undefined
+}
+
+function proposalTimeLimit(requestLimit: number | undefined, modelLimit: unknown): number | undefined {
+  if (typeof modelLimit !== 'number' || !Number.isFinite(modelLimit) || modelLimit < 0) return requestLimit
+  return Math.min(requestLimit ?? Infinity, Math.floor(modelLimit))
+}
+
+function fitsTimeLimit(recipe: Recipe, maxMinutes: number | undefined): boolean {
+  return maxMinutes === undefined || (
+    Number.isFinite(recipe.cookingMinutes) && recipe.cookingMinutes >= 0 && recipe.cookingMinutes <= maxMinutes
+  )
 }
 
 function stringArray(value: unknown, max = 50): string[] {
@@ -320,7 +338,7 @@ function searchRecipes(data: FamilyAgentData, args: Record<string, unknown>) {
   return {total: scored.length, results}
 }
 
-function proposalFromRecommendation(data: FamilyAgentData, rec: ReturnType<typeof recommendMeal>, input: {
+function proposalFromRecommendation(rec: ReturnType<typeof recommendMeal>, input: {
   servings: number
   mealType: 'lunch' | 'dinner'
   staplePolicy: 'auto' | 'none'
@@ -332,7 +350,8 @@ function proposalFromRecommendation(data: FamilyAgentData, rec: ReturnType<typeo
     mealType: input.mealType,
     servings: input.servings,
     staplePolicy: input.staplePolicy,
-    stapleRecipeId: input.stapleRecipeId ?? null,
+    stapleRecipeId: rec.items.some(item => item.recipe.id === input.stapleRecipeId && dishRole(item.recipe) === 'staple')
+      ? input.stapleRecipeId : null,
     warnings: rec.warnings,
     items: rec.items.map(item => ({
       recipeId: item.recipe.id,
@@ -347,7 +366,12 @@ function proposalFromRecommendation(data: FamilyAgentData, rec: ReturnType<typeo
   }
 }
 
-function proposeMenu(data: FamilyAgentData, args: Record<string, unknown>, timeLimit?: number): ToolOutcome {
+function proposeMenu(
+  data: FamilyAgentData,
+  args: Record<string, unknown>,
+  maxMinutes: number | undefined,
+  restrictions: string[],
+): ToolOutcome<{proposal: MenuProposal; warnings: string[]; newDishSuggestions: string[]}> {
   const servings = clampInt(args.servings, 1, 20, data.profile.defaultServings || 3)
   const mealType = args.mealType === 'lunch' ? 'lunch' : 'dinner'
   const staplePolicy = args.staplePolicy === 'none' ? 'none' : 'auto'
@@ -358,15 +382,11 @@ function proposeMenu(data: FamilyAgentData, args: Record<string, unknown>, timeL
   const unknown = mustInclude.filter(id => !known.has(id))
   if (unknown.length) return {ok: false, error: `图鉴中没有这些菜谱 id：${unknown.join(', ')}。请改用 search_recipes 返回的真实 id。`}
 
-  const requestedMax = args.maxMinutes !== undefined ? clampInt(args.maxMinutes, 5, 240, 0) : 0
-  const maxMinutes = requestedMax || timeLimit || 0
-  const timedPool = maxMinutes > 0 ? data.recipes.filter(r => r.cookingMinutes <= maxMinutes) : data.recipes
-  const effective = timedPool.length ? timedPool : data.recipes
-  const timeBlockedMust = mustInclude.filter(id => !effective.some(r => r.id === id))
-  const effectiveMust = mustInclude.filter(id => effective.some(r => r.id === id))
-  const restrictions = data.profile.restrictions.map(r => r.ingredient).filter(Boolean)
+  const timedPool = data.recipes.filter(recipe => fitsTimeLimit(recipe, maxMinutes))
+  const effectiveMust = mustInclude.filter(id => timedPool.some(r => r.id === id))
+  const timeBlockedMust = mustInclude.filter(id => !effectiveMust.includes(id))
   const rec = recommendMeal({
-    recipes: effective,
+    recipes: timedPool,
     servings,
     mealType,
     favoriteRecipeIds: data.favoriteRecipeIds || [],
@@ -378,41 +398,67 @@ function proposeMenu(data: FamilyAgentData, args: Record<string, unknown>, timeL
     stapleRecipeId,
     excludedRecipeIds: exclude,
   })
-  if (maxMinutes > 0 && timedPool.length && timedPool.length < data.recipes.length) {
-    rec.warnings.unshift(`已按 ${maxMinutes} 分钟上限过滤掉 ${data.recipes.length - timedPool.length} 道耗时较长的菜。`)
+  if (!rec.items.length) {
+    const timeHint = maxMinutes === undefined ? '' : `、每道菜 ${maxMinutes} 分钟的上限`
+    return {ok: false, error: `图鉴里没有符合本餐忌口${timeHint}和选菜要求的菜谱。`}
   }
-  if (maxMinutes > 0 && !timedPool.length) {
-    rec.warnings.unshift(`图鉴里没有能在 ${maxMinutes} 分钟内完成的菜，本次取消时间过滤。`)
+  if (maxMinutes !== undefined) {
+    rec.warnings.unshift(`按每道菜 ${maxMinutes} 分钟上限筛选图鉴标注耗时。整桌完工时间需按实际安排核对。`)
   }
   if (timeBlockedMust.length) {
     const titles = timeBlockedMust.map(id => data.recipes.find(r => r.id === id)?.title || id)
     rec.warnings.unshift(`家人点菜中的 ${titles.join('、')} 因耗时超过 ${maxMinutes} 分钟未纳入。`)
   }
-  const proposal = proposalFromRecommendation(data, rec, {
+  const proposal = proposalFromRecommendation(rec, {
     servings, mealType, staplePolicy, stapleRecipeId,
     title: typeof args.title === 'string' ? args.title.slice(0, 40) : undefined,
   })
   return {ok: true, data: {proposal, warnings: rec.warnings, newDishSuggestions: rec.newDishSuggestions}}
 }
 
-function confirmMenu(data: FamilyAgentData, proposal: MenuProposal | null, args: Record<string, unknown>, now: Date): ToolOutcome {
-  const recipeIds = stringArray(args.recipeIds).length ? stringArray(args.recipeIds) : (proposal?.items.map(i => i.recipeId) || [])
-  if (!recipeIds.length) return {ok: false, error: '没有可确认的菜单：请先调用 propose_menu。'}
+function confirmMenu(data: FamilyAgentData, state: AgentState, args: Record<string, unknown>, now: Date): ToolOutcome<{plan: MealPlan; alreadyConfirmed?: boolean}> {
+  const {proposal} = state
+  if (!proposal?.items.length) return {ok: false, error: '没有可确认的菜单：请先调用 propose_menu。'}
+  if (args.recipeIds !== undefined && (
+    !Array.isArray(args.recipeIds) || !args.recipeIds.length ||
+    args.recipeIds.some(id => typeof id !== 'string' || !id.trim())
+  )) {
+    return {ok: false, error: '请选择至少一道有效的候选菜谱。'}
+  }
+  if (state.plan && args.recipeIds === undefined) return {ok: true, data: {plan: state.plan, alreadyConfirmed: true}}
+  const proposedIds = new Set(proposal.items.map(item => item.recipeId))
+  const recipeIds = Array.isArray(args.recipeIds) ? args.recipeIds.map((id: string) => id.trim()) : [...proposedIds]
   const unique = [...new Set(recipeIds)]
-  const missing = unique.filter(id => !data.recipes.some(r => r.id === id))
-  if (missing.length) return {ok: false, error: `这些菜谱不在图鉴中：${missing.join(', ')}`}
+  const chosen: Recipe[] = []
+  for (const id of unique) {
+    const recipe = data.recipes.find(r => r.id === id)
+    if (!recipe) return {ok: false, error: `图鉴中没有菜谱 id=${id}。`}
+    if (recipe.ingredients.some(ingredient => state.restrictions.some(restriction => ingredient.name.includes(restriction)))) {
+      return {ok: false, error: `${recipe.title}与家庭过敏或忌口限制冲突。`}
+    }
+    if (!fitsTimeLimit(recipe, state.maxMinutes)) {
+      return {ok: false, error: `${recipe.title}不符合每道菜 ${state.maxMinutes} 分钟的上限。`}
+    }
+    if (!proposedIds.has(id)) return {ok: false, error: `${recipe.title}不在本次菜单候选中。`}
+    chosen.push(recipe)
+  }
+  if (state.plan) {
+    if (unique.length !== state.plan.items.length || state.plan.items.some(item => !unique.includes(item.recipeId ?? ''))) {
+      return {ok: false, error: '本次菜单已确认，无法改换菜谱。'}
+    }
+    return {ok: true, data: {plan: state.plan, alreadyConfirmed: true}}
+  }
   const portionsRaw = args.portions && typeof args.portions === 'object' ? args.portions as Record<string, unknown> : {}
-  const tableServings = proposal?.servings || data.profile.defaultServings || 3
-  const items = unique.map(id => {
-    const recipe = data.recipes.find(r => r.id === id) as Recipe
-    const portion = clampInt(portionsRaw[id], 1, 20, tableServings)
+  const tableServings = proposal.servings
+  const items = chosen.map(recipe => {
+    const portion = clampInt(portionsRaw[recipe.id], 1, 20, tableServings)
     const item: MealPlanItem & {recipeVersion: number} = {
       recipeId: recipe.id,
       recipeTitle: recipe.title,
       servings: recipe.servings,
       plannedServings: portion,
       source: 'library',
-      snapshotIngredients: recipe.ingredients as Ingredient[],
+      snapshotIngredients: recipe.ingredients.map(ingredient => ({...ingredient})),
       recipeVersion: recipe.version || 1,
     }
     return item
@@ -420,8 +466,8 @@ function confirmMenu(data: FamilyAgentData, proposal: MenuProposal | null, args:
   const plan: MealPlan = {
     id: 'plan_' + now.getTime().toString(36),
     spaceId: data.profile.spaceId || 'family-demo',
-    title: typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 40) : (proposal?.title || '家庭菜单'),
-    mealType: proposal?.mealType || 'dinner',
+    title: typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 40) : proposal.title,
+    mealType: proposal.mealType,
     servings: tableServings,
     status: 'confirmed',
     items,
@@ -432,6 +478,9 @@ function confirmMenu(data: FamilyAgentData, proposal: MenuProposal | null, args:
 }
 
 function executeTool(data: FamilyAgentData, state: AgentState, name: string, rawArgs: string, now: Date, timeLimit?: number): ToolOutcome {
+  if (state.mode === 'interactive' && (name === 'confirm_menu' || name === 'build_shopping_list')) {
+    return {ok: false, error: '交互模式由用户确认菜单，模型仅能提供候选。'}
+  }
   let args: Record<string, unknown>
   try {
     args = rawArgs ? JSON.parse(rawArgs) : {}
@@ -459,20 +508,25 @@ function executeTool(data: FamilyAgentData, state: AgentState, name: string, raw
       }
     }
     case 'propose_menu': {
-      const outcome = proposeMenu(data, args, timeLimit)
-      if (outcome.ok) state.proposal = (outcome.data as {proposal: MenuProposal}).proposal
+      if (state.plan) return {ok: false, error: '本次菜单已确认，无法重新提案。'}
+      const maxMinutes = proposalTimeLimit(timeLimit, args.maxMinutes)
+      const outcome = proposeMenu(data, args, maxMinutes, state.restrictions)
+      if (outcome.ok) {
+        state.proposal = outcome.data.proposal
+        state.maxMinutes = maxMinutes
+      }
       return outcome
     }
     case 'confirm_menu': {
-      if (state.plan) return {ok: true, data: {plan: state.plan, alreadyConfirmed: true}}
-      const outcome = confirmMenu(data, state.proposal, args, now)
-      if (outcome.ok) state.plan = (outcome.data as {plan: MealPlan}).plan
+      const outcome = confirmMenu(data, state, args, now)
+      if (outcome.ok) state.plan = outcome.data.plan
       return outcome
     }
     case 'build_shopping_list': {
-      if (!state.plan) return {ok: false, error: '尚未确认菜单，不能生成采购清单。请先调用 confirm_menu。'}
+      if (!state.plan?.items.length) return {ok: false, error: '尚未确认有效菜单，不能生成采购清单。请先调用 confirm_menu。'}
       if (state.shoppingList) return {ok: true, data: {shoppingList: state.shoppingList, alreadyBuilt: true}}
       const shoppingList = buildShoppingList(state.plan)
+      if (!shoppingList.items.length) return {ok: false, error: '已确认菜单没有食材，无法生成有效的采购清单。'}
       state.shoppingList = shoppingList
       return {ok: true, data: {shoppingList}}
     }
@@ -485,23 +539,34 @@ function executeTool(data: FamilyAgentData, state: AgentState, name: string, raw
 /* 编排                                                               */
 /* ------------------------------------------------------------------ */
 
-type AgentState = {proposal: MenuProposal | null; plan: MealPlan | null; shoppingList: ShoppingList | null}
+type AgentState = {
+  mode: AgentRunMode
+  proposal: MenuProposal | null
+  plan: MealPlan | null
+  shoppingList: ShoppingList | null
+  restrictions: string[]
+  maxMinutes?: number
+}
 
-function deterministicReply(state: AgentState, mode: AgentRunMode, warnings: string[]): string {
+function deterministicReply(state: AgentState, hasBudget: boolean): string {
   const proposal = state.proposal
   if (!proposal) return '图鉴里暂时没有可用的菜谱，无法完成配餐。'
-  const staple = proposal.items.filter(i => i.role === 'staple').map(i => i.title)
-  const dishes = proposal.items.filter(i => i.role !== 'staple').map(i => i.title)
+  const confirmedIds = state.plan && new Set(state.plan.items.map(item => item.recipeId))
+  const items = confirmedIds ? proposal.items.filter(item => confirmedIds.has(item.recipeId)) : proposal.items
+  const staple = items.filter(i => i.role === 'staple').map(i => i.title)
+  const dishes = items.filter(i => i.role !== 'staple').map(i => i.title)
+  if (staple.length) dishes.push(`主食${staple.join('、')}`)
   const lines = [
-    `为 ${proposal.servings} 人搭好${proposal.mealType === 'dinner' ? '晚餐' : '午餐'}：${dishes.join('、')}${staple.length ? `，主食${staple.join('、')}` : ''}。`,
+    `为 ${proposal.servings} 人搭好${proposal.mealType === 'dinner' ? '晚餐' : '午餐'}：${dishes.join('、')}。`,
   ]
   if (state.plan && state.shoppingList) {
     const needed = state.shoppingList.items.filter(i => i.status === 'needed')
     lines.push(`已确认菜单并生成采购清单，共 ${state.shoppingList.items.length} 项，其中 ${needed.length} 项待采购。`)
-  } else if (mode === 'interactive') {
+  } else if (state.mode === 'interactive') {
     lines.push('菜单还没确认；确认后我会按已确认菜单生成采购清单。')
   }
-  if (warnings.length) lines.push('提醒：' + warnings.join('；'))
+  if (proposal.warnings.length) lines.push('提醒：' + proposal.warnings.join('；'))
+  if (hasBudget) lines.push('菜谱没有价格，金额需按实际采购价核对。')
   return lines.join('\n')
 }
 
@@ -518,12 +583,20 @@ export async function runFamilyAgent(opts: {
   const {llm, data, request, mode} = opts
   const now = opts.now || new Date()
   const maxSteps = Math.max(1, Math.min(MAX_STEPS, opts.maxSteps || MAX_STEPS))
-  const state: AgentState = {proposal: null, plan: null, shoppingList: null}
+  const state: AgentState = {
+    mode,
+    proposal: null,
+    plan: null,
+    shoppingList: null,
+    restrictions: data.profile.restrictions.map(restriction => restriction.ingredient.trim()).filter(Boolean),
+  }
   const trace: AgentTraceStep[] = []
   const errors: string[] = []
   const usage: AgentModelUsage = {name: llm.model, calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0, errors}
   const startedAt = now.toISOString()
   let usedFallback = false
+  let proposalAttempted = false
+  let criticalFailure: string | undefined
   let lastContent = ''
   let traceIndex = 0
   const push = (step: Omit<AgentTraceStep, 'index'>) => {
@@ -531,19 +604,35 @@ export async function runFamilyAgent(opts: {
     opts.log?.(`[${step.type}${step.name ? ':' + step.name : ''}] ${step.detail}`)
   }
 
+  const timeLimit = detectMaxMinutes(request)
   const messages: LlmMessage[] = [
     {role: 'system', content: systemPrompt(mode)},
-    {role: 'user', content: userPrompt(request, mode, data)},
+    {role: 'user', content: userPrompt(request, mode, data, timeLimit)},
   ]
   let searchCalls = 0
   let nudged = false
-  const timeLimit = detectMaxMinutes(request)
+  const tools = mode === 'interactive' ? INTERACTIVE_TOOLS : FAMILY_AGENT_TOOLS
+  const runTool = (name: string, args: string, automaticDetail?: string): ToolOutcome => {
+    const toolStarted = Date.now()
+    let outcome: ToolOutcome
+    try {
+      outcome = executeTool(data, state, name, args, now, timeLimit)
+    } catch (error) {
+      outcome = {ok: false, error: error instanceof Error ? error.message : String(error)}
+    }
+    const detail = outcome.ok ? automaticDetail ?? `${name} 完成` : `${name} 失败：${outcome.error}`
+    if (!outcome.ok && (name === 'propose_menu' || name === 'confirm_menu' || name === 'build_shopping_list')) {
+      criticalFailure ??= detail
+    }
+    push({type: automaticDetail ? 'note' : 'tool', name, detail, ms: Date.now() - toolStarted})
+    return outcome
+  }
 
   for (let step = 0; step < maxSteps; step++) {
     const callStarted = Date.now()
     let response: LlmChatResponse
     try {
-      response = await llm.chat({model: llm.model, messages, tools: FAMILY_AGENT_TOOLS, temperature: 0.2, maxTokens: opts.maxTokensPerCall})
+      response = await llm.chat({model: llm.model, messages, tools, temperature: 0.2, maxTokens: opts.maxTokensPerCall})
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       errors.push(message)
@@ -567,20 +656,15 @@ export async function runFamilyAgent(opts: {
     messages.push({role: 'assistant', content: message.content ?? '', tool_calls: toolCalls.length ? toolCalls : undefined})
     if (!toolCalls.length) break
     for (const call of toolCalls) {
-      const toolStarted = Date.now()
       if (call.function.name === 'search_recipes') searchCalls += 1
-      const outcome = executeTool(data, state, call.function.name, call.function.arguments, now, timeLimit)
-      const detail = outcome.ok
-        ? `${call.function.name} 完成`
-        : `${call.function.name} 失败：${outcome.error}`
-      push({type: 'tool', name: call.function.name, detail, ms: Date.now() - toolStarted})
+      if (call.function.name === 'propose_menu') proposalAttempted = true
+      const outcome = runTool(call.function.name, call.function.arguments)
       messages.push({
         role: 'tool',
         tool_call_id: call.id,
         name: call.function.name,
         content: JSON.stringify(outcome.ok ? outcome.data : {error: outcome.error}).slice(0, 12000),
       })
-      if (mode === 'auto' && state.plan && state.shoppingList) break
     }
     // 防止模型在检索里打转：检索多次仍未给菜单时，明确要求它进入 propose_menu。
     if (!state.proposal && !nudged && searchCalls >= 3) {
@@ -597,43 +681,47 @@ export async function runFamilyAgent(opts: {
     if (mode === 'auto' && state.plan && state.shoppingList) break
   }
 
-  // 模型未按预期生成菜单时，用同一套本地配餐引擎兜底，保证业务闭环可复现；
-  // 兜底只补业务结果，不伪造模型调用，trace 中明确标注。
-  if (!state.proposal) {
+  // 本地兜底保留为候选。模型已尝试提案时保留其约束与错误。
+  if (!state.proposal && !proposalAttempted) {
     usedFallback = true
-    const fallback = proposeMenu(data, {
+    runTool('propose_menu', JSON.stringify({
       servings: data.profile.defaultServings,
       mealType: /午餐/.test(request) ? 'lunch' : 'dinner',
-    }, timeLimit)
-    if (fallback.ok) {
-      state.proposal = (fallback.data as {proposal: MenuProposal}).proposal
-      push({type: 'note', detail: '模型未返回菜单，使用本地配餐引擎按默认约束兜底（非模型结果）', ms: 0})
+    }), '模型未返回菜单，使用本地配餐引擎按本餐约束兜底')
+  }
+
+  // 自动检测可从有效提案继续完成确认和采购。
+  let automaticSteps = false
+  if (mode === 'auto' && state.proposal && !usedFallback && !criticalFailure && !errors.length) {
+    if (!state.plan) {
+      automaticSteps = true
+      runTool('confirm_menu', '{}', '检测模式自动确认菜单')
+    }
+    if (state.plan && !state.shoppingList) {
+      automaticSteps = true
+      runTool('build_shopping_list', '{}', '按已确认菜单生成采购清单')
     }
   }
 
-  // 自动检测：无人工交互，按检测指令完成确认与采购清单。
-  if (mode === 'auto' && state.proposal && !state.plan) {
-    const confirmed = confirmMenu(data, state.proposal, {}, now)
-    if (confirmed.ok) {
-      state.plan = (confirmed.data as {plan: MealPlan}).plan
-      push({type: 'note', detail: '检测模式自动确认菜单（按 --prompt 指示，无人工交互）', ms: 0})
-    }
+  let reason: string | undefined
+  if (errors.length && (mode === 'auto' || usage.calls === 0)) reason = `模型调用失败：${errors[0]}`
+  if (mode === 'auto') {
+    reason ??= criticalFailure
+    if (!reason && usedFallback) reason = '模型没有生成菜单，结果来自本地兜底。'
+    if (!reason && !state.plan?.items.length) reason = '检测未生成有效的已确认菜单。'
+    if (!reason && !state.shoppingList?.items.length) reason = '检测未生成有效的采购清单。'
   }
-  if (state.plan && !state.shoppingList) {
-    state.shoppingList = buildShoppingList(state.plan)
-    push({type: 'note', detail: `按已确认菜单生成采购清单 ${state.shoppingList.items.length} 项`, ms: 0})
-  }
+  if (!reason && !state.proposal?.items.length) reason = criticalFailure ?? '图鉴里暂时没有可用的菜谱，无法完成配餐。'
+  const status: FamilyAgentRun['status'] = !reason ? 'ok' : mode === 'auto' || usage.calls === 0 ? 'failed' : 'partial'
 
-  const warnings = state.proposal?.warnings || []
-  const reply = lastContent || deterministicReply(state, mode, warnings)
+  const useModelReply = !usedFallback && !criticalFailure && !automaticSteps && state.maxMinutes === undefined
+  const hasBudget = data.profile.budget !== undefined || request.includes('预算')
+  const reply = reason ?? (useModelReply && lastContent ? lastContent : deterministicReply(state, hasBudget))
   const finishedAt = new Date().toISOString()
-  const status: FamilyAgentRun['status'] =
-    usage.calls === 0 ? 'failed'
-      : state.proposal && (mode === 'interactive' || (state.plan && state.shoppingList)) ? 'ok'
-        : 'partial'
 
   return {
     status,
+    reason,
     request,
     reply,
     proposal: state.proposal,

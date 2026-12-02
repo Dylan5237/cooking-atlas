@@ -7,6 +7,7 @@
  */
 import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {EnvHttpProxyAgent, setGlobalDispatcher} from 'undici'
 import {createOpenAiCompatibleClient, runFamilyAgent} from '@cooking-atlas/family-agent'
 import type {FamilyAgentData, FamilyProfile} from '@cooking-atlas/family-agent'
 import type {Recipe} from '@cooking-atlas/shared'
@@ -170,7 +171,7 @@ async function main() {
 
   if (argv.includes('--version')) {
     console.log(manifest.version)
-    process.exit(0)
+    return
   }
 
   const output = outputDir()
@@ -202,9 +203,14 @@ async function main() {
     }
     writeFileSync(resultPath, JSON.stringify(failure, null, 2), 'utf8')
     log(`缺少 DASHSCOPE_API_KEY，已记录原因并结束（退出码 1）：${resultPath}`)
-    process.exit(1)
+    process.exitCode = 1
+    return
   }
 
+  // The official Node 22.16 sandbox reaches DashScope only through its Squid proxy.
+  if (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy) {
+    setGlobalDispatcher(new EnvHttpProxyAgent())
+  }
   const llm = createOpenAiCompatibleClient({
     baseUrl,
     apiKey,
@@ -216,6 +222,11 @@ async function main() {
 
   try {
     const run = await runFamilyAgent({llm, data, request, mode: 'auto', maxSteps: 10, log})
+    const passed = run.status === 'ok' && run.model.calls > 0 && !run.usedFallback &&
+      !!run.proposal?.items.length && run.plan?.status === 'confirmed' &&
+      !!run.plan.items.length && !!run.shoppingList?.items.length
+    const status = passed ? 'ok' : 'failed'
+    const reason = passed ? undefined : run.reason ?? '检测未取得完整的配餐、确认和采购结果。'
     const result = {
       task: 'family-meal-agent',
       domain: '家庭料理 / 配餐与采购',
@@ -226,8 +237,9 @@ async function main() {
         recipeCount: data.recipes.length,
         profile: data.profile,
       },
-      status: run.status,
-      reply: run.reply,
+      status,
+      reason,
+      reply: reason ?? run.reply,
       menu: run.proposal ? {
         title: run.proposal.title,
         mealType: run.proposal.mealType,
@@ -258,7 +270,8 @@ async function main() {
       finishedAt: run.finishedAt,
     }
     writeFileSync(resultPath, JSON.stringify(result, null, 2), 'utf8')
-    log(`完成：状态=${run.status}；模型调用 ${run.model.calls} 次；菜单 ${run.proposal?.items.length || 0} 项；采购 ${run.shoppingList?.items.length || 0} 项`)
+    log(`${passed ? '检测完成' : '检测失败'}：状态=${status}；模型调用 ${run.model.calls} 次；菜单 ${run.proposal?.items.length || 0} 项；采购 ${run.shoppingList?.items.length || 0} 项`)
+    if (reason) log(reason)
     log(`结果已写入 ${resultPath}`)
     const dishTitles = run.proposal?.items.map(i => i.title).join('、') || '无'
     const shoppingNeeded = run.shoppingList?.items.filter(i => i.status === 'needed').length || 0
@@ -268,7 +281,7 @@ async function main() {
     console.log(`采购：${run.shoppingList?.items.length || 0} 项（待采购 ${shoppingNeeded} 项）`)
     console.log(`模型：${run.model.name}，调用 ${run.model.calls} 次，tokens ${run.model.totalTokens}`)
     console.log(`结果文件：${resultPath}`)
-    process.exit(run.status === 'ok' && run.model.calls > 0 ? 0 : 1)
+    process.exitCode = passed ? 0 : 1
   } catch (error) {
     const message = error instanceof Error ? error.stack || error.message : String(error)
     log('执行失败：' + message)
@@ -283,11 +296,11 @@ async function main() {
       finishedAt: new Date().toISOString(),
     }
     writeFileSync(resultPath, JSON.stringify(failure, null, 2), 'utf8')
-    process.exit(1)
+    process.exitCode = 1
   }
 }
 
 main().catch(error => {
   console.error(error)
-  process.exit(1)
+  process.exitCode = 1
 })

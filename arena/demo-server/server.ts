@@ -8,64 +8,176 @@
  *
  * 环境变量：DASHSCOPE_API_KEY、OPENAI_BASE_URL、AGENT_MODEL、PORT、H5_DIR、ALLOWED_ORIGIN
  */
-import {createReadStream, existsSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs'
+import {closeSync, createReadStream, existsSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs'
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http'
-import {extname, join, normalize} from 'node:path'
+import {isIP} from 'node:net'
+import {dirname, extname, join, normalize} from 'node:path'
 import {createOpenAiCompatibleClient, runFamilyAgent} from '@cooking-atlas/family-agent'
-import type {FamilyAgentData, FamilyProfile} from '@cooking-atlas/family-agent'
+import type {FamilyAgentData, FamilyProfile, LlmUsage} from '@cooking-atlas/family-agent'
 import type {Recipe} from '@cooking-atlas/shared'
 
 const PORT = Number(process.env.PORT || 8091)
+const HOST = process.env.ARENA_CONTAINER_NETWORK === '1' ? '0.0.0.0' : '127.0.0.1'
+const TRUST_LOOPBACK_PROXY = process.env.TRUST_LOOPBACK_PROXY === '1'
 const H5_DIR = process.env.H5_DIR || join(process.cwd(), 'h5')
 const ORIGIN = process.env.ALLOWED_ORIGIN || '*'
 const MODEL = process.env.AGENT_MODEL || 'qwen-plus'
 const WINDOW_MS = 60_000
-const MAX_PER_WINDOW = Number(process.env.RATE_LIMIT_PER_MINUTE || 3)
-const MAX_PER_DAY = Number(process.env.RATE_LIMIT_PER_DAY || 20)
+const MAX_PER_WINDOW = integerSetting('RATE_LIMIT_PER_MINUTE', 3, 0)
+const MAX_PER_DAY = integerSetting('RATE_LIMIT_PER_DAY', 20, 0)
 const MAX_BODY = 256 * 1024
-// 公网演示的累计用量闸门：独立受控 Key + 单次 max_tokens + 每日/总量上限。
-const MAX_TOTAL_TOKENS = Math.max(1000, Number(process.env.MAX_TOTAL_TOKENS || 200_000))
-const MAX_DAILY_TOKENS = Math.max(1000, Number(process.env.MAX_DAILY_TOKENS || 80_000))
-const MAX_TOKENS_PER_CALL = Math.max(128, Number(process.env.MAX_TOKENS_PER_CALL || 900))
-const MAX_STEPS = Math.max(2, Math.min(10, Number(process.env.MAX_STEPS || 6)))
-// 单次预占：并发/重试时先扣住一次运行的最大可能用量，结束后按实际用量结算。
-const RESERVE_TOKENS_PER_RUN = Math.max(1000, Number(process.env.RESERVE_TOKENS_PER_RUN || 20_000))
+const MAX_TOTAL_TOKENS = integerSetting('MAX_TOTAL_TOKENS', 200_000, 0)
+const MAX_DAILY_TOKENS = integerSetting('MAX_DAILY_TOKENS', 80_000, 0)
+const MAX_TOKENS_PER_CALL = integerSetting('MAX_TOKENS_PER_CALL', 900, 128)
+const MAX_STEPS = Math.min(10, integerSetting('MAX_STEPS', 6, 2))
+const RESERVE_TOKENS_PER_RUN = integerSetting('RESERVE_TOKENS_PER_RUN', 20_000, 1000)
 const USAGE_FILE = process.env.USAGE_FILE || join(process.cwd(), 'usage.json')
+const PROMPT_TEMPLATE_TOKENS = 1024
+
+function integerSetting(name: string, fallback: number, minimum: number): number {
+  const value = Number(process.env[name] || fallback)
+  if (!Number.isSafeInteger(value) || value < minimum) throw new Error(`${name} 必须为不小于 ${minimum} 的整数`)
+  return value
+}
 
 type Usage = {totalTokens: number; day: string; dayTokens: number; calls: number; updatedAt: string}
-const today = () => new Date().toISOString().slice(0, 10)
-function loadUsage(): Usage {
-  try {
-    const raw = JSON.parse(readFileSync(USAGE_FILE, 'utf8')) as Partial<Usage>
-    return {
-      totalTokens: Number(raw.totalTokens) || 0,
-      day: raw.day === today() ? raw.day : today(),
-      dayTokens: raw.day === today() ? Number(raw.dayTokens) || 0 : 0,
-      calls: Number(raw.calls) || 0,
-      updatedAt: String(raw.updatedAt || ''),
-    }
-  } catch {
-    return {totalTokens: 0, day: today(), dayTokens: 0, calls: 0, updatedAt: ''}
+class DemoGuardError extends Error {
+  constructor(readonly code: 'DEMO_BUDGET_EXHAUSTED' | 'DEMO_USAGE_UNAVAILABLE', detail: string) {
+    super(detail)
   }
 }
-function saveUsage(usage: Usage) {
-  usage.updatedAt = new Date().toISOString()
+
+let usageRecord: Usage | undefined
+let usageFailure: DemoGuardError | undefined
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function failUsage(error: unknown): never {
+  console.error('用量记录不可用：', error)
+  usageFailure = new DemoGuardError('DEMO_USAGE_UNAVAILABLE', '演示用量记录不可用，模型调用已暂停')
+  throw usageFailure
+}
+
+function loadUsage(day: string): Usage {
+  let text: string
   try {
-    writeFileSync(USAGE_FILE + '.tmp', JSON.stringify(usage), 'utf8')
-    renameSync(USAGE_FILE + '.tmp', USAGE_FILE)
+    text = readFileSync(USAGE_FILE, 'utf8')
   } catch (error) {
-    console.error('用量记录写入失败：', error)
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return {totalTokens: 0, day, dayTokens: 0, calls: 0, updatedAt: ''}
+    }
+    throw error
+  }
+  const raw = JSON.parse(text) as Usage | null
+  if (!raw || !isTokenCount(raw.totalTokens) || !isTokenCount(raw.dayTokens) || raw.dayTokens > raw.totalTokens ||
+      !isTokenCount(raw.calls) || typeof raw.updatedAt !== 'string' ||
+      typeof raw.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.day) ||
+      new Date(raw.day).toISOString().slice(0, 10) !== raw.day) {
+    throw new Error('用量记录格式无效')
+  }
+  return raw
+}
+
+function currentUsage(now = new Date()): Usage {
+  if (usageFailure) throw usageFailure
+  const day = now.toISOString().slice(0, 10)
+  try {
+    usageRecord ??= loadUsage(day)
+  } catch (error) {
+    failUsage(error)
+  }
+  // 查询不滚动已落盘的记录。跨日返回的模型尝试仍结算在发出日。
+  return day > usageRecord.day ? {...usageRecord, day, dayTokens: 0} : usageRecord
+}
+
+function saveUsage(usage: Usage, now = new Date()) {
+  const updated = {...usage, updatedAt: now.toISOString()}
+  try {
+    writeFileSync(USAGE_FILE + '.tmp', JSON.stringify(updated), {encoding: 'utf8', mode: 0o600, flush: true})
+    renameSync(USAGE_FILE + '.tmp', USAGE_FILE)
+    if (process.platform === 'linux') {
+      const directory = openSync(dirname(USAGE_FILE), 'r')
+      try {
+        fsyncSync(directory)
+      } finally {
+        closeSync(directory)
+      }
+    }
+  } catch (error) {
+    failUsage(error)
+  }
+  usageRecord = updated
+}
+
+function hasBudget(usage: Usage, required: number): boolean {
+  return required <= MAX_TOTAL_TOKENS - usage.totalTokens && required <= MAX_DAILY_TOKENS - usage.dayTokens
+}
+
+function budgetExhausted(usage: Usage, required: number): DemoGuardError {
+  return new DemoGuardError('DEMO_BUDGET_EXHAUSTED',
+    `演示额度不足：今日已用 ${usage.dayTokens}/${MAX_DAILY_TOKENS}，累计 ${usage.totalTokens}/${MAX_TOTAL_TOKENS} tokens；本次需要预留 ${required} tokens。`)
+}
+
+function reportedTokens(usage?: LlmUsage): number | undefined {
+  if (!usage) return undefined
+  const {prompt_tokens, completion_tokens, total_tokens} = usage
+  if ([prompt_tokens, completion_tokens, total_tokens].some(value => value !== undefined && !isTokenCount(value))) return undefined
+  const sum = (prompt_tokens ?? 0) + (completion_tokens ?? 0)
+  if (!Number.isSafeInteger(sum)) return undefined
+  if (total_tokens && total_tokens >= sum) return total_tokens
+  if (prompt_tokens && completion_tokens !== undefined) return sum
+  return undefined
+}
+
+function reserveAttempt(before: Usage, reservedTokens: number, countRun: boolean, now: Date) {
+  const reserved = {
+    ...before,
+    totalTokens: before.totalTokens + reservedTokens,
+    dayTokens: before.dayTokens + reservedTokens,
+    calls: before.calls + Number(countRun),
+  }
+  saveUsage(reserved, now)
+  return (usage?: LlmUsage) => {
+    const tokens = reportedTokens(usage)
+    if (tokens === undefined || tokens === reservedTokens) return
+    const totalTokens = before.totalTokens + tokens
+    if (!Number.isSafeInteger(totalTokens)) failUsage(new Error('模型报告的用量过大'))
+    saveUsage({...reserved, totalTokens, dayTokens: before.dayTokens + tokens})
+  }
+}
+
+function budgetSummary(usage: Usage) {
+  return {
+    totalTokens: usage.totalTokens, totalLimit: MAX_TOTAL_TOKENS,
+    dayTokens: usage.dayTokens, dayLimit: MAX_DAILY_TOKENS,
+    reservePerRun: RESERVE_TOKENS_PER_RUN,
   }
 }
 
 type Bucket = {windowStart: number; count: number; dayStart: number; dayCount: number}
 const buckets = new Map<string, Bucket>()
 let agentRunning = false
+let nextBucketCleanup = 0
+
+function clientIp(req: IncomingMessage): string {
+  const peer = req.socket.remoteAddress || 'unknown'
+  const realIp = req.headers['x-real-ip']
+  if (TRUST_LOOPBACK_PROXY && peer === '127.0.0.1' && typeof realIp === 'string' && isIP(realIp)) return realIp
+  return peer
+}
 
 function allowed(key: string): boolean {
   const now = Date.now()
+  const dayStart = new Date(now).setHours(0, 0, 0, 0)
+  if (now >= nextBucketCleanup) {
+    for (const [k, b] of buckets) {
+      if (b.dayStart < dayStart && now - b.windowStart >= WINDOW_MS) buckets.delete(k)
+    }
+    nextBucketCleanup = now + WINDOW_MS
+  }
   let bucket = buckets.get(key)
-  const dayStart = new Date().setHours(0, 0, 0, 0)
   if (!bucket) {
     bucket = {windowStart: now, count: 0, dayStart, dayCount: 0}
     buckets.set(key, bucket)
@@ -74,16 +186,13 @@ function allowed(key: string): boolean {
     bucket.windowStart = now
     bucket.count = 0
   }
-  if (bucket.dayStart !== dayStart) {
+  if (bucket.dayStart < dayStart) {
     bucket.dayStart = dayStart
     bucket.dayCount = 0
   }
   if (bucket.count >= MAX_PER_WINDOW || bucket.dayCount >= MAX_PER_DAY) return false
   bucket.count += 1
   bucket.dayCount += 1
-  if (buckets.size > 5000) {
-    for (const [k, b] of buckets) if (now - b.windowStart > 10 * 60_000) buckets.delete(k)
-  }
   return true
 }
 
@@ -97,6 +206,10 @@ function json(res: ServerResponse, status: number, body: unknown) {
     'access-control-allow-methods': 'POST, GET, OPTIONS',
   })
   res.end(text)
+}
+
+function guardResponse(res: ServerResponse, error: DemoGuardError) {
+  json(res, error.code === 'DEMO_BUDGET_EXHAUSTED' ? 429 : 503, {error: error.code, detail: error.message})
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -154,7 +267,7 @@ function stripRecipe(raw: any, index: number): Recipe | null {
 
 function parseData(raw: any, bundled: FamilyAgentData): FamilyAgentData {
   if (!raw || typeof raw !== 'object') return bundled
-  const recipesRaw = Array.isArray(raw.recipes) ? raw.recipes.slice(0, 30) : []
+  const recipesRaw: unknown[] = Array.isArray(raw.recipes) ? raw.recipes.slice(0, 30) : []
   const recipes = recipesRaw.map(stripRecipe).filter((x): x is Recipe => !!x)
   if (!recipes.length) return bundled
   const p = raw.profile && typeof raw.profile === 'object' ? raw.profile : {}
@@ -271,18 +384,23 @@ const server = createServer(async (req, res) => {
     return
   }
   if (url.pathname === '/api/health') {
-    const usage = loadUsage()
-    json(res, 200, {
-      ok: true,
-      service: 'cooking-atlas-arena-demo',
-      model: MODEL,
-      recipes: bundled.recipes.length,
-      usage: {totalTokens: usage.totalTokens, totalLimit: MAX_TOTAL_TOKENS, dayTokens: usage.dayTokens, dayLimit: MAX_DAILY_TOKENS, calls: usage.calls, reservePerRun: RESERVE_TOKENS_PER_RUN, active: agentRunning},
-    })
+    try {
+      const usage = currentUsage()
+      json(res, 200, {
+        ok: true,
+        service: 'cooking-atlas-arena-demo',
+        model: MODEL,
+        recipes: bundled.recipes.length,
+        usage: {...budgetSummary(usage), calls: usage.calls, active: agentRunning},
+      })
+    } catch (error) {
+      if (!(error instanceof DemoGuardError)) throw error
+      guardResponse(res, error)
+    }
     return
   }
   if (url.pathname === '/api/agent' && req.method === 'POST') {
-    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown'
+    const ip = clientIp(req)
     if (!allowed(ip)) {
       json(res, 429, {error: 'RATE_LIMITED', detail: '请求过于频繁，请稍后再试'})
       return
@@ -292,34 +410,34 @@ const server = createServer(async (req, res) => {
       json(res, 503, {error: 'MODEL_NOT_CONFIGURED', detail: '演示服务未配置模型密钥'})
       return
     }
-    if (agentRunning) {
-      json(res, 429, {error: 'DEMO_BUSY', detail: '另一个配餐正在进行，请稍后再试'})
-      return
-    }
-    const usage = loadUsage()
-    if (usage.totalTokens + RESERVE_TOKENS_PER_RUN > MAX_TOTAL_TOKENS || usage.dayTokens + RESERVE_TOKENS_PER_RUN > MAX_DAILY_TOKENS) {
-      json(res, 429, {
-        error: 'DEMO_BUDGET_EXHAUSTED',
-        detail: `演示额度不足：今日已用 ${usage.dayTokens}/${MAX_DAILY_TOKENS}，累计 ${usage.totalTokens}/${MAX_TOTAL_TOKENS} tokens；单次运行需预留 ${RESERVE_TOKENS_PER_RUN} tokens。`,
-      })
-      return
-    }
-    let body: any
+    let request: string
+    let data: FamilyAgentData
     try {
-      body = JSON.parse(await readBody(req))
+      const body = JSON.parse(await readBody(req))
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求体必须为 JSON 对象')
+      request = typeof body.request === 'string' ? body.request.trim().slice(0, 500) : ''
+      if (!request) {
+        json(res, 400, {error: 'REQUEST_REQUIRED'})
+        return
+      }
+      data = parseData(body.data, bundled)
     } catch (error) {
       json(res, 400, {error: 'INVALID_BODY', detail: String((error as Error).message || error)})
       return
     }
-    const request = typeof body.request === 'string' ? body.request.trim().slice(0, 500) : ''
-    if (!request) {
-      json(res, 400, {error: 'REQUEST_REQUIRED'})
+    if (res.destroyed) return
+    if (agentRunning) {
+      json(res, 429, {error: 'DEMO_BUSY', detail: '另一个配餐正在进行，请稍后再试'})
       return
     }
-    const data = parseData(body.data, bundled)
-    const started = Date.now()
     agentRunning = true
+    const started = Date.now()
     try {
+      const initialUsage = currentUsage()
+      if (!hasBudget(initialUsage, RESERVE_TOKENS_PER_RUN)) throw budgetExhausted(initialUsage, RESERVE_TOKENS_PER_RUN)
+
+      let firstAttempt = true
+      let budgetError: DemoGuardError | undefined
       const llm = createOpenAiCompatibleClient({
         baseUrl: process.env.OPENAI_BASE_URL || 'https://dashscope.aliyuncs.com/compatible-mode/v1',
         apiKey,
@@ -327,12 +445,26 @@ const server = createServer(async (req, res) => {
         timeoutMs: 120_000,
         maxRetries: 2,
         log: message => console.log('[model]', message),
+        beforeAttempt: (body, maxTokens) => {
+          if (!isTokenCount(maxTokens) || maxTokens === 0 || maxTokens > MAX_TOKENS_PER_CALL) {
+            failUsage(new Error('模型请求缺少有效的输出 token 上限'))
+          }
+          // 完整 UTF-8 请求覆盖消息、工具定义与累计工具结果，另预留服务端模板开销。
+          const reservedTokens = Buffer.byteLength(body, 'utf8') + PROMPT_TEMPLATE_TOKENS + maxTokens
+          const now = new Date()
+          const usage = currentUsage(now)
+          if (!hasBudget(usage, reservedTokens)) {
+            budgetError = budgetExhausted(usage, reservedTokens)
+            throw budgetError
+          }
+          const settle = reserveAttempt(usage, reservedTokens, firstAttempt, now)
+          firstAttempt = false
+          return settle
+        },
       })
       const run = await runFamilyAgent({llm, data, request, mode: 'interactive', maxSteps: MAX_STEPS, maxTokensPerCall: MAX_TOKENS_PER_CALL})
-      usage.totalTokens += run.model.totalTokens
-      usage.dayTokens += run.model.totalTokens
-      usage.calls += 1
-      saveUsage(usage)
+      if (budgetError) throw budgetError
+      const usage = currentUsage()
       console.log(`[agent] ${ip} ${Date.now() - started}ms calls=${run.model.calls} tokens=${run.model.totalTokens} status=${run.status} fallback=${run.usedFallback}`)
       json(res, 200, {
         status: run.status,
@@ -346,11 +478,15 @@ const server = createServer(async (req, res) => {
         },
         trace: run.trace.map(step => ({index: step.index, type: step.type, name: step.name, detail: step.detail.slice(0, 300), ms: step.ms})),
         usedFallback: run.usedFallback,
-        tokenBudget: {totalTokens: usage.totalTokens, totalLimit: MAX_TOTAL_TOKENS, dayTokens: usage.dayTokens, dayLimit: MAX_DAILY_TOKENS, reservePerRun: RESERVE_TOKENS_PER_RUN},
+        tokenBudget: budgetSummary(usage),
       })
     } catch (error) {
-      console.error('[agent] failed', error)
-      json(res, 502, {error: 'AGENT_FAILED', detail: String((error as Error).message || error).slice(0, 500)})
+      if (error instanceof DemoGuardError) {
+        guardResponse(res, error)
+      } else {
+        console.error('[agent] failed', error)
+        json(res, 502, {error: 'AGENT_FAILED', detail: String((error as Error).message || error).slice(0, 500)})
+      }
     } finally {
       agentRunning = false
     }
@@ -363,6 +499,6 @@ const server = createServer(async (req, res) => {
   json(res, 405, {error: 'METHOD_NOT_ALLOWED'})
 })
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`料理图鉴演示服务已启动：http://0.0.0.0:${PORT}，H5_DIR=${H5_DIR}，模型=${MODEL}`)
+server.listen(PORT, HOST, () => {
+  console.log(`料理图鉴演示服务已启动：http://${HOST}:${PORT}，H5_DIR=${H5_DIR}，模型=${MODEL}`)
 })

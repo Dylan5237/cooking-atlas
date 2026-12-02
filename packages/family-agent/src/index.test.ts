@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest'
+import {describe, expect, it, vi} from 'vitest'
 import {createOpenAiCompatibleClient, runFamilyAgent} from './index'
 import type {FamilyAgentData, LlmChatRequest, LlmChatResponse, LlmClient, LlmMessage} from './index'
 import type {Recipe} from '@cooking-atlas/shared'
@@ -97,21 +97,113 @@ describe('runFamilyAgent', () => {
     const run = await runFamilyAgent({llm, data, request: '今晚4个人，清淡点', mode: 'auto'})
     expect(run.status).toBe('ok')
     expect(run.plan?.status).toBe('confirmed')
-    expect(run.plan?.items.length).toBe(run.proposal?.items.length)
+    expect(run.plan?.items.map(item => item.recipeId)).toEqual(run.proposal?.items.map(item => item.recipeId))
+    expect(run.plan?.items.some(item => item.recipeId === 'd')).toBe(true)
     expect(run.shoppingList?.items.length).toBeGreaterThan(0)
+    expect(run.shoppingList?.items.some(item => item.sourceRecipeIds.includes('d'))).toBe(true)
     expect(run.trace.some(s => s.detail.includes('自动确认'))).toBe(true)
+    expect(run.reply).toContain('菜谱没有价格，金额需按实际采购价核对')
   })
 
-  it('用户提出半小时限制时，配餐引擎硬过滤超时菜', async () => {
+  it('用户提出半小时限制时，模型传入更长的时间也无法放宽上限', async () => {
     const llm = scripted([
       toolMessage('get_family_profile', {}),
-      toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}, 'call_propose'),
-      textMessage('好的。'),
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', maxMinutes: 120}, 'call_propose'),
+      textMessage('整桌 30 分钟内就能做好。'),
     ])
     const run = await runFamilyAgent({llm, data, request: '今晚4个人，清淡点，最好半小时内做好', mode: 'interactive'})
+    expect(run.proposal?.items.length).toBeGreaterThan(0)
     expect(run.proposal?.items.every(i => i.cookingMinutes <= 30)).toBe(true)
     expect(run.proposal?.items.some(i => i.title === '冬瓜排骨汤')).toBe(false)
     expect(run.proposal?.warnings.some(w => w.includes('30 分钟上限'))).toBe(true)
+    expect(run.reply).toContain('整桌完工时间需按实际安排核对')
+    expect(run.reply).not.toContain('整桌 30 分钟内')
+  })
+
+  it.each([
+    {request: '今晚吃饭，每道菜不超过 3 分钟', maxMinutes: 120},
+    {request: '今晚吃饭，半小时内做好', maxMinutes: 3},
+  ])('没有符合 3 分钟上限的菜时，不恢复全库或确认空菜单', async ({request, maxMinutes}) => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', maxMinutes}),
+      textMessage('菜单已经好了。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request, mode: 'auto'})
+    expect(run).toMatchObject({status: 'failed', usedFallback: false, proposal: null, plan: null, shoppingList: null})
+    expect(run.reason).toContain('3 分钟')
+    expect(run.reply).toBe(run.reason)
+  })
+
+  it.each([
+    {recipeIds: ['f'], error: '与家庭过敏或忌口限制冲突'},
+    {recipeIds: ['e'], error: '与家庭过敏或忌口限制冲突'},
+    {recipeIds: ['c'], error: '不符合每道菜 30 分钟的上限'},
+    {recipeIds: ['b'], error: '不在本次菜单候选中'},
+    {recipeIds: [], error: '请选择至少一道有效的候选菜谱'},
+  ])('拒绝确认违规菜品、候选外菜品和空选择 $recipeIds', async ({recipeIds, error}) => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', maxMinutes: 120, excludeRecipeIds: ['b']}),
+      toolMessage('confirm_menu', {recipeIds}),
+      textMessage('菜单已经确认。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '今晚吃饭，半小时内做好', mode: 'auto'})
+    expect(run.proposal?.items.length).toBeGreaterThan(0)
+    expect(run).toMatchObject({status: 'failed', usedFallback: false, plan: null, shoppingList: null})
+    expect(run.reason).toContain(error)
+    expect(run.trace).toContainEqual(expect.objectContaining({
+      type: 'tool', name: 'confirm_menu', detail: expect.stringContaining(error),
+    }))
+  })
+
+  it('确认有效候选的非空子集并按确认份数生成采购', async () => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}),
+      toolMessage('confirm_menu', {recipeIds: ['b'], portions: {b: 2}}),
+      textMessage('已选西兰花。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '今晚吃饭，半小时内做好', mode: 'auto'})
+    expect(run.status).toBe('ok')
+    expect(run.plan?.items).toEqual([expect.objectContaining({recipeId: 'b', plannedServings: 2})])
+    expect(run.shoppingList?.items).toEqual([expect.objectContaining({quantity: 1, sourceRecipeIds: ['b']})])
+  })
+
+  it('提前调用采购失败后，自动确认和采购不掩盖错误', async () => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}),
+      toolMessage('build_shopping_list', {}),
+      textMessage('采购已完成。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '今晚吃饭', mode: 'auto'})
+    expect(run).toMatchObject({status: 'failed', plan: null, shoppingList: null})
+    expect(run.reason).toContain('build_shopping_list 失败')
+  })
+
+  it('已确认菜单没有食材时记录采购失败', async () => {
+    const llm = scripted([toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}), textMessage('菜单已给出。')])
+    const noIngredients = {...data, recipes: [{...recipes[0], ingredients: []}]}
+    const run = await runFamilyAgent({llm, data: noIngredients, request: '今晚吃饭', mode: 'auto'})
+    expect(run.plan?.status).toBe('confirmed')
+    expect(run).toMatchObject({status: 'failed', shoppingList: null})
+    expect(run.reason).toContain('没有食材')
+  })
+
+  it('交互模式拒绝提案前后模型发起的确认和采购', async () => {
+    const llm = scripted([
+      toolMessage('confirm_menu', {recipeIds: ['a']}, 'call_early_confirm'),
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}),
+      toolMessage('confirm_menu', {}),
+      toolMessage('build_shopping_list', {}),
+      textMessage('我已经为你确认并生成采购清单。'),
+    ])
+    const chat = vi.spyOn(llm, 'chat')
+    const run = await runFamilyAgent({llm, data, request: '今晚吃饭，半小时内做好', mode: 'interactive'})
+    const names = chat.mock.calls[0][0].tools?.map(tool => tool.function.name)
+    expect(names).not.toContain('confirm_menu')
+    expect(names).not.toContain('build_shopping_list')
+    expect(run).toMatchObject({status: 'ok', usedFallback: false, plan: null, shoppingList: null})
+    expect(run.proposal?.items.length).toBeGreaterThan(0)
+    expect(run.trace.filter(step => step.type === 'tool' && step.detail.includes('模型仅能提供候选'))).toHaveLength(3)
+    expect(run.reply).toContain('菜单还没确认')
   })
 
   it('模型调用失败：记录失败，不伪造成功状态', async () => {

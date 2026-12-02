@@ -128,7 +128,7 @@ async function prepareMiniprogram() {
     '',
     '```bash',
     'docker build -t cooking-atlas-arena-demo .',
-    'docker run -d --name cooking-atlas-arena-demo -p 8091:8091 \\',
+    'docker run -d --name cooking-atlas-arena-demo -p 127.0.0.1:8091:8091 \\',
     '  -e DASHSCOPE_API_KEY \\',
     '  -e OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1 \\',
     '  -e AGENT_MODEL=qwen-plus cooking-atlas-arena-demo',

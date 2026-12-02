@@ -23,12 +23,12 @@ ssh "$SSH_ALIAS" "sudo mkdir -p '$REMOTE_DIR' && sudo rm -rf '$REMOTE_DIR/server
 if [ -s "$KEY_FILE" ]; then
   echo "==> 写入模型密钥（从本地文件读取，不回显）"
   KEY="$(tr -d '\r\n' < "$KEY_FILE")"
-  printf 'DASHSCOPE_API_KEY=%s\nOPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1\nAGENT_MODEL=qwen-plus\nPORT=8091\nH5_DIR=%s/h5\nAGENT_DATA_DIR=%s/data\nUSAGE_FILE=%s/usage.json\nMAX_TOTAL_TOKENS=200000\nMAX_DAILY_TOKENS=80000\nMAX_TOKENS_PER_CALL=900\nMAX_STEPS=6\nRESERVE_TOKENS_PER_RUN=20000\nRATE_LIMIT_PER_MINUTE=3\nRATE_LIMIT_PER_DAY=20\n' "$KEY" "$REMOTE_DIR" "$REMOTE_DIR" "$REMOTE_DIR" \
+  printf 'DASHSCOPE_API_KEY=%s\nOPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1\nAGENT_MODEL=qwen-plus\nPORT=8091\nARENA_CONTAINER_NETWORK=0\nTRUST_LOOPBACK_PROXY=1\nH5_DIR=%s/h5\nAGENT_DATA_DIR=%s/data\nUSAGE_FILE=%s/usage.json\nMAX_TOTAL_TOKENS=200000\nMAX_DAILY_TOKENS=80000\nMAX_TOKENS_PER_CALL=900\nMAX_STEPS=6\nRESERVE_TOKENS_PER_RUN=20000\nRATE_LIMIT_PER_MINUTE=3\nRATE_LIMIT_PER_DAY=20\n' "$KEY" "$REMOTE_DIR" "$REMOTE_DIR" "$REMOTE_DIR" \
     | ssh "$SSH_ALIAS" "sudo tee '$REMOTE_DIR/.env' >/dev/null && sudo chmod 600 '$REMOTE_DIR/.env' && sudo chown iris-deploy:iris-deploy '$REMOTE_DIR/.env'"
   unset KEY
 else
   echo "==> 未找到 $KEY_FILE，先以无模型密钥状态部署（/api/agent 返回 503）"
-  printf 'DASHSCOPE_API_KEY=\nOPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1\nAGENT_MODEL=qwen-plus\nPORT=8091\nH5_DIR=%s/h5\nAGENT_DATA_DIR=%s/data\nUSAGE_FILE=%s/usage.json\nMAX_TOTAL_TOKENS=200000\nMAX_DAILY_TOKENS=80000\nMAX_TOKENS_PER_CALL=900\nMAX_STEPS=6\nRESERVE_TOKENS_PER_RUN=20000\nRATE_LIMIT_PER_MINUTE=3\nRATE_LIMIT_PER_DAY=20\n' "$REMOTE_DIR" "$REMOTE_DIR" "$REMOTE_DIR" \
+  printf 'DASHSCOPE_API_KEY=\nOPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1\nAGENT_MODEL=qwen-plus\nPORT=8091\nARENA_CONTAINER_NETWORK=0\nTRUST_LOOPBACK_PROXY=1\nH5_DIR=%s/h5\nAGENT_DATA_DIR=%s/data\nUSAGE_FILE=%s/usage.json\nMAX_TOTAL_TOKENS=200000\nMAX_DAILY_TOKENS=80000\nMAX_TOKENS_PER_CALL=900\nMAX_STEPS=6\nRESERVE_TOKENS_PER_RUN=20000\nRATE_LIMIT_PER_MINUTE=3\nRATE_LIMIT_PER_DAY=20\n' "$REMOTE_DIR" "$REMOTE_DIR" "$REMOTE_DIR" \
     | ssh "$SSH_ALIAS" "sudo tee '$REMOTE_DIR/.env' >/dev/null && sudo chmod 600 '$REMOTE_DIR/.env' && sudo chown iris-deploy:iris-deploy '$REMOTE_DIR/.env'"
 fi
 
@@ -68,7 +68,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For \$remote_addr;
         proxy_read_timeout 120s;
         proxy_send_timeout 120s;
     }
