@@ -40,13 +40,14 @@ node agent.js --prompt "..."        # 结果 OUTPUT_DIR/result.json，日志 AGE
 | --- | --- | --- | --- | --- |
 | CVM Node 22.22.2 自动模式 `--prompt` | qwen-plus | 8 | 18,337 | 退出码 0，菜单 5 项，确认后采购 11 项，无兜底 |
 | 本地代理路径（`HTTPS_PROXY` + undici）自动模式 | qwen-plus | 6 | 13,309 | 退出码 0，菜单 5 项，采购 11 项，无兜底 |
+| 官方 Docker（node:22-bookworm-slim + Squid）自动模式 | qwen-plus | 10 | 25,011 | 退出码 0，菜单 4 项，采购 11 项，无兜底 |
 | 公网 `/api/agent` 交互模式 | qwen-plus | 6 | 10,789 | 200，12.9 秒，菜单 5 项，无兜底 |
 | 单元测试 | — | — | — | 19/19 |
 | `agent.zip` 解压后 `--version` | — | — | — | 1.0.0，退出码 0 |
 
-千问累计约 **15.7 万 tokens**（含早期旧 Key、失败复跑与多轮验证）；平台账单最后一次查看 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地验证预算未触及。公网演示独立 Key 当前累计 31,946 / 200,000 tokens，今日 19,270 / 80,000。
+千问累计约 **18.2 万 tokens**（含早期旧 Key、失败复跑与多轮验证）；平台账单最后一次查看 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地验证预算未触及。公网演示独立 Key 当前累计 31,946 / 200,000 tokens，今日 19,270 / 80,000。
 
-官方 Docker 隔离校验：本机 Docker 构建权限被拒绝，未执行；工具在 `.arena-docs/local-test-tool/`（含 agent、`.env`、Dockerfile、docker-compose）。命令：
+官方 Docker 隔离校验：已在 `node:22-bookworm-slim` + Squid 环境执行通过（2026-12-02，10 次调用 / 25,011 tokens / 退出码 0）；工具在 `.arena-docs/local-test-tool/`（含 agent、`.env`、Dockerfile、docker-compose），可复现：
 
 ```bash
 cd .arena-docs/local-test-tool
@@ -76,7 +77,7 @@ HTTPS 入口是 CVM 上的 Cloudflare Quick Tunnel（systemd `cloudflared-arena`
 
 - 支付宝小程序为「待发布体验版」：源码、构建产物、检测入口齐全，但未使用参赛者支付宝账号上传/提审，没有体验版二维码。
 - 正式 Alipay 发布需要 AppID、HTTPS + 已备案域名；当前两个 H5 入口都不是正式小程序请求域名。
-- 官方 Docker 隔离校验未执行（Docker 构建权限被拒绝），命令与依赖已准备；不以模拟结果冒充通过。
+- 官方 Docker 隔离校验已在 node:22-bookworm-slim + Squid 环境执行通过（2026-12-02，10 次调用 / 25,011 tokens / 退出码 0）。
 - Quick Tunnel 无可用性保证；失效时使用 HTTP 备用入口。
 
 ## 提交

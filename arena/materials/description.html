@@ -196,7 +196,7 @@ node agent.js --prompt "请执行一次完整的家庭配餐业务处理流程"
     <div class="card soft"><h4>Node.js 22 原生运行</h4><p>Debian 主机 Node 22.22.2 执行 <code>agent.js --prompt</code>：<code>qwen-plus</code>，8 次模型/工具调用，18,337 tokens，退出码 0；菜单 5 项，确认后采购清单 11 项，无本地兜底。</p></div>
     <div class="card soft"><h4>公网演示真实调用</h4><p><code>/api/agent</code> 使用 <code>qwen-plus</code>：6 次调用，10,789 tokens，12.9 秒；返回菜单 5 项、搭配理由与忌口/菜谱时长提醒，无兜底。</p></div>
   </div>
-  <div class="note">千问累计约 18.2 万 tokens（含早期验证、失败复跑与多轮真实调用）；平台账单最后一次查看为 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地预算未触及。官方 Docker（node:22-bookworm-slim + Squid）已于 2026-12-02 执行通过：10 次调用、25,011 tokens、退出码 0、菜单 4 项、采购 11 项，无兜底。官方 Docker（node:22-bookworm-slim + Squid）已于 2026-12-02 执行通过：10 次调用、25,011 tokens、退出码 0。</div>
+  <div class="note">千问累计约 18.2 万 tokens（含早期验证、失败复跑与多轮真实调用）；平台账单最后一次查看为 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地预算未触及。官方 Docker（node:22-bookworm-slim + Squid）已于 2026-12-02 执行通过：10 次调用、25,011 tokens、退出码 0、菜单 4 项、采购 11 项，无兜底。</div>
   <h3>小程序工程</h3>
   <p><code>miniprogram/</code> 根目录是可直接用支付宝开发者工具打开的完整工程；<code>source/</code> 是 Taro + React + TypeScript 源码与构建配置，<code>server/</code> 是一句话配餐的演示后端源码。小程序端不持有模型密钥。</p>
   <div class="footer"><span>料理图鉴 · 家庭料理智能体</span><span>05</span></div>
