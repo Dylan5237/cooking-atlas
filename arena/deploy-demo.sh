@@ -15,7 +15,7 @@ KEY_FILE="$ROOT/.arena-docs/demo-key.key"  # 仅公网演示专用 Key；不要�
 STAGE=$(mktemp -d)
 trap 'rm -rf -- "$STAGE"' EXIT
 unzip -p "$PACKAGE" agent.zip > "$STAGE/agent.zip"
-unzip -q "$STAGE/agent.zip" 'miniprogram/server/*' -d "$STAGE"
+unzip -q "$STAGE/agent.zip" -d "$STAGE"
 SRC="$STAGE/miniprogram/server"
 PACKAGE_SHA=$(sha256sum "$PACKAGE" | cut -d' ' -f1)
 RELEASE="$(git -C "$ROOT" rev-parse --short HEAD)-${PACKAGE_SHA:0:12}"
