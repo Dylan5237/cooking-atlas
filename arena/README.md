@@ -7,7 +7,7 @@
 | 路径 | 作用 |
 | --- | --- |
 | `arena/agent/` | 独立检测入口源码、`agent.json`、14 道样例菜谱与 4 人样例家庭 |
-| `packages/family-agent/` | 模型工具协议、编排、OpenAI 兼容客户端、预算/约束逻辑与 19 个单测 |
+| `packages/family-agent/` | 模型工具协议、编排、OpenAI 兼容客户端、预算/约束逻辑与回归测试 |
 | `apps/miniprogram/` | Taro + React 小程序；`build:alipay` 输出 `dist-alipay/` |
 | `arena/demo-server/` | 公网 H5 + `/api/agent` 演示服务（单文件 Node，无外部依赖） |
 | `arena/materials/` | `link.md`、`description.pdf`、`demo.mp4`、`cover.png` 及生成源 |
@@ -17,71 +17,50 @@
 | `arena/deploy-demo.sh` | 部署演示服务到 CVM（systemd + nginx，独立站点） |
 | `arena/sync-demo-data.mjs` | 把样例数据同步到小程序演示态，避免两套菜谱 |
 
-## 构建与运行
+## 从源码构建
 
-```bash
-node arena/build-agent.mjs          # -> .arena-out/agent
-node arena/build-demo-server.mjs    # -> .arena-out/demo-server
-node arena/build-package.mjs        # -> .arena-out/product.zip
+在仓库根目录执行。支付宝构建读取环境变量或 `apps/miniprogram/.env` 的 `TARO_APP_AGENT_API_URL`。制作体验版时填入参赛小程序已配置的 HTTPS 域名，并在该域名部署同一版本的演示后端。H5 参赛构建使用同源的 `/api/agent`。
+
+```sh
+npm ci
+npm --workspace @cooking-atlas/miniprogram run build:h5:arena
+npm --workspace @cooking-atlas/miniprogram run build:alipay
+node arena/build-agent.mjs
+node arena/build-demo-server.mjs
+node arena/build-package.mjs
 ```
 
-检测入口：
+修改封面或作品说明后，用 `node arena/render-materials.mjs` 从仓库中的 HTML 和图片重生成 PDF 与封面，再运行打包命令。
 
-```bash
-node agent.js --version             # 1.0.0
-node agent.js --prompt "..."        # 结果 OUTPUT_DIR/result.json，日志 AGENT_LOG_DIR/agent.log
-```
+`.arena-out/product.zip` 包含 `agent.zip`、`link.md`、`description.pdf`、`demo.mp4` 和 `cover.png`。支付宝开发者工具导入内包的 `miniprogram/`；可单独重建的工程位于 `miniprogram/source/`，见随包 README。
 
-环境变量：`DASHSCOPE_API_KEY`（必填）、`OPENAI_BASE_URL`、`AGENT_MODEL`（默认 `qwen-plus`）、`OUTPUT_DIR`、`AGENT_LOG_DIR`。Node 22；`agent.js` 自带全部运行依赖（含 `undici`，用于官方 Squid 代理）。
+## 运行和验证
 
-## 运行验证（2026-12-02）
+日常模型联调用 Magpie 的 OpenAI 兼容端点。正式检测通过平台注入的 `DASHSCOPE_API_KEY` 和 `OPENAI_BASE_URL` 访问 DashScope，默认模型为 `qwen-plus`。结果写入 `/home/user/ws/output/result.json`，日志目录由 `AGENT_LOG_DIR` 指定。
 
-| 验证 | 模型 | 调用 | tokens | 结果 |
-| --- | --- | --- | --- | --- |
-| CVM Node 22.22.2 自动模式 `--prompt` | qwen-plus | 8 | 18,337 | 退出码 0，菜单 5 项，确认后采购 11 项，无兜底 |
-| 本地代理路径（`HTTPS_PROXY` + undici）自动模式 | qwen-plus | 6 | 13,309 | 退出码 0，菜单 5 项，采购 11 项，无兜底 |
-| 官方 Docker（node:22-bookworm-slim + Squid）自动模式 | qwen-plus | 10 | 25,011 | 退出码 0，菜单 4 项，采购 11 项，无兜底 |
-| 公网 `/api/agent` 交互模式 | qwen-plus | 6 | 10,789 | 200，12.9 秒，菜单 5 项，无兜底 |
-| 单元测试 | — | — | — | 19/19 |
-| `agent.zip` 解压后 `--version` | — | — | — | 1.0.0，退出码 0 |
+使用主办方《Agent 本地验证指南》的原版 Dockerfile 和 Compose。该镜像在 `python:3.12-slim-bookworm` 上安装 Node 22.16.0，智能体接入 internal 网络，通过 Squid 域名白名单访问模型。在 Compose 目录将 `AGENT_DIR` 指向从本次作品包解出的内包根目录，设置输入、输出和日志挂载目录。将验证 Key 注入进程环境。
 
-千问累计约 **19.3 万 tokens**（含早期旧 Key、失败复跑与多轮验证）；平台账单最后一次查看 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地验证预算未触及。公网演示独立 Key 当前累计 31,946 / 200,000 tokens，今日 19,270 / 80,000。
-
-官方 Docker 隔离校验：已在 `node:22-bookworm-slim` + Squid 环境执行通过（2026-12-02，10 次调用 / 25,011 tokens / 退出码 0）；工具在 `.arena-docs/local-test-tool/`（含 agent、`.env`、Dockerfile、docker-compose），可复现：
-
-```bash
-cd .arena-docs/local-test-tool
-docker compose build
+```sh
+docker compose build agent
 docker compose run --rm agent node agent.js --version
-docker compose run --rm agent node agent.js --prompt "请执行一次完整的家庭配餐业务处理流程"
+docker compose run --rm agent node agent.js --prompt "请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。"
+docker compose down
 ```
 
-## 公网入口
+每个交付版本的测试、模型调用数、tokens、包哈希和验证结果见 [PR #9](https://github.com/Dylan5237/cooking-atlas/pull/9)。应用按返回用量或保守预扣记账，实际费用以平台分项账单为准。
 
-- **HTTPS（推荐，可经代理）：** <https://printable-indicate-subsection-claire.trycloudflare.com/>
-- **HTTP 备用（直连网络）：** <http://atlas-arena.43.139.159.100.nip.io/>
+## 演示入口和额度
 
-HTTPS 入口是 CVM 上的 Cloudflare Quick Tunnel（systemd `cloudflared-arena`，指向 `127.0.0.1:8091`）；无可用性保证，重启可能换 URL。HTTP 入口是 nginx 独立 vhost（`atlas-arena.43.139.159.100.nip.io`）指向同一服务。两者都只含样例数据。
+- [HTTPS 网页演示](https://printable-indicate-subsection-claire.trycloudflare.com/) 通过 Cloudflare Quick Tunnel 提供，隧道重启后 URL 可能变化。
+- [HTTP 网页演示](http://atlas-arena.43.139.159.100.nip.io/) 通过 Nginx 提供，部分代理会返回 503。
+- 参赛演示的 Node 服务在 `127.0.0.1:8093` 监听。普通 HTTP 入口由 Nginx 覆盖客户端地址。Quick Tunnel 保留原地址，连接专用 Nginx 入口 `127.0.0.1:8091`，该入口读取 Cloudflare 设置的来访地址。两条 Nginx 路径均使用 `127.0.0.2` 连接应用。部署脚本从已验证的作品包取出服务和 H5，核对哈希后更新服务目录的 `current` 链接。密钥和用量账本保存在版本目录之外。
+- CVM 上的 Tailscale Funnel 8443 直连应用，按隧道来源共享限额。关闭 8443 会撤下入口。恢复早期 8090 服务需重新设置原映射。
+- 默认每个来源每分钟 3 次、每天 20 次。单次交互最多 6 轮模型调用，每轮最多重试两次，每次输出上限 900 tokens。每次模型 HTTP 尝试前将输入和输出预算预扣到磁盘，成功时按有效用量结算。每日限额 80,000、累计 200,000 tokens，同时只接受一个模型运行。
 
-服务器上另有可选的 Tailscale Funnel：`https://review-svc.tail16fd19.ts.net:8443/` → `127.0.0.1:8091`（原 8443→8090 规则已改；可执行 `tailscale funnel --https=8443 off` 关闭）。
+正式验证与公网演示使用独立 Key，仅通过本地忽略文件或部署环境注入。
 
-演示服务保护：单 IP 3 次/分钟、20 次/天；单次最多 6 次模型调用、每次输出 ≤900 tokens；每次模型请求尝试前按完整 UTF-8 请求体 + 模板开销 + 输出上限持久化预扣，成功按实际用量结算，失败保留预扣；每日 80,000、累计 200,000 tokens 上限；并发请求直接 429。
+## 支付宝体验与赛事提交
 
-## 密钥
+当前尚未绑定参赛 AppID、配置支付宝 HTTPS 请求域名或生成体验码。随包提供支付宝工程及辅助 H5 演示。参赛者配置域名、构建并上传体验版后，应由有评审访问权限的独立账号扫码走通配餐、确认与采购，然后将体验入口放入 `arena/materials/link.md` 并重新打包。
 
-- 本地验证 Key：`.arena-docs/dashscope.key`（gitignore，仅本地/官方校验使用）。
-- 公网演示专用 Key：`.arena-docs/demo-key.key`（gitignore，仅部署到演示服务环境变量）。
-- 两个 Key 都不进入仓库、zip、PDF 或小程序源码；`arena/build-package.mjs` 会扫描 `sk-`、私钥等模式。
-
-## 已知边界
-
-- 支付宝小程序为「待发布体验版」：源码、构建产物、检测入口齐全，但未使用参赛者支付宝账号上传/提审，没有体验版二维码。
-- 正式 Alipay 发布需要 AppID、HTTPS + 已备案域名；当前两个 H5 入口都不是正式小程序请求域名。
-- 官方 Docker 隔离校验已在 node:22-bookworm-slim + Squid 环境执行通过（2026-12-02，10 次调用 / 25,011 tokens / 退出码 0）。
-- Quick Tunnel 无可用性保证；失效时使用 HTTP 备用入口。
-
-## 提交
-
-- 分支：`feat/arena-alipay-agent`
-- PR：<https://github.com/Dylan5237/cooking-atlas/pull/9>
-- 正式提交：千问 AI Arena「任务台 → 我的作品 → 提交作品」，上传 `.arena-out/product.zip`。
+赛事入口为千问 AI Arena 的“任务台 → 我的作品 → 提交作品”，上传文件为 `.arena-out/product.zip`。
