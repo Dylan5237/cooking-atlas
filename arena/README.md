@@ -45,7 +45,7 @@ node agent.js --prompt "..."        # 结果 OUTPUT_DIR/result.json，日志 AGE
 | 单元测试 | — | — | — | 19/19 |
 | `agent.zip` 解压后 `--version` | — | — | — | 1.0.0，退出码 0 |
 
-千问累计约 **18.2 万 tokens**（含早期旧 Key、失败复跑与多轮验证）；平台账单最后一次查看 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地验证预算未触及。公网演示独立 Key 当前累计 31,946 / 200,000 tokens，今日 19,270 / 80,000。
+千问累计约 **19.3 万 tokens**（含早期旧 Key、失败复跑与多轮验证）；平台账单最后一次查看 ¥0.00（免费额度覆盖，最终以平台结算为准），5 元本地验证预算未触及。公网演示独立 Key 当前累计 31,946 / 200,000 tokens，今日 19,270 / 80,000。
 
 官方 Docker 隔离校验：已在 `node:22-bookworm-slim` + Squid 环境执行通过（2026-12-02，10 次调用 / 25,011 tokens / 退出码 0）；工具在 `.arena-docs/local-test-tool/`（含 agent、`.env`、Dockerfile、docker-compose），可复现：
 
