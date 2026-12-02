@@ -54,6 +54,15 @@ describe('parseIngredients（草稿→保存载荷）', () => {
     expect(list[1]).toEqual({name: '小葱', quantity: 50, unit: 'g'})
     expect(list[2]).toEqual({name: '盐', quantity: null, unit: '适量'})
   })
+  it('兼容空格分隔食材，避免强依赖冒号', () => {
+    const list = parseIngredients('番茄 2个\n盐 适量\n鸡蛋 3 个\n大蒜')
+    expect(list).toEqual([
+      {name: '番茄', quantity: 2, unit: '个'},
+      {name: '盐', quantity: null, unit: '适量'},
+      {name: '鸡蛋', quantity: 3, unit: '个'},
+      {name: '大蒜', quantity: null, unit: '待补充'},
+    ])
+  })
   it('fixture 全链路：草稿表单 → 食材载荷可解析', () => {
     const f = mapDraftToForm(fixture)
     const list = parseIngredients(f.ingredientsText)

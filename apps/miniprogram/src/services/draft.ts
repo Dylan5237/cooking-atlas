@@ -43,12 +43,16 @@ export function mapDraftToForm(draft: AiDraft, fallbackTitle = ''): DraftForm {
   }
 }
 
-/** 食材文本 → Ingredient：数值+单位可解析则解析，否则数量留空待核对 */
+/** 食材文本 → Ingredient：兼容冒号或空格分隔，数值+单位可解析则解析，否则数量留空待核对 */
 export function parseIngredients(raw: string): Ingredient[] {
   return raw.split('\n').map(x => x.trim()).filter(Boolean).map(x => {
-    const parts = x.split(/[：:]/), a = (parts.slice(1).join(':') || '').trim(), m = a.match(/^(\d+(?:\.\d+)?)\s*(.*)$/)
-    return { name: parts[0].trim(), quantity: m ? Number(m[1]) : null, unit: m ? (m[2] || '待补充') : (a || '待补充') }
-  })
+    const hasColon = /[：:]/.test(x)
+    const parts = hasColon ? x.split(/[：:]/) : x.split(/\s+/)
+    const name = (parts[0] || '').trim()
+    const a = (hasColon ? parts.slice(1).join(':') : parts.slice(1).join(' ')).trim()
+    const m = a.match(/^(\d+(?:\.\d+)?)\s*(.*)$/)
+    return { name, quantity: m ? Number(m[1]) : null, unit: m ? (m[2] || '待补充') : (a || '待补充') }
+  }).filter(i => i.name.length > 0)
 }
 
 /**
