@@ -65,12 +65,30 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8091;
+        proxy_bind 127.0.0.2;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$remote_addr;
         proxy_read_timeout 120s;
         proxy_send_timeout 120s;
+    }
+}
+
+# Cloudflare Quick Tunnel may point to this loopback-only listener. The
+# tunnel supplies CF-Connecting-IP; Nginx alone writes the upstream header.
+server {
+    listen 127.0.0.1:8092;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header CF-Connecting-IP;
+    location / {
+        proxy_pass http://127.0.0.1:8091;
+        proxy_bind 127.0.0.2;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_read_timeout 120s;
     }
 }
 CONF

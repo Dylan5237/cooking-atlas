@@ -8,10 +8,10 @@
  *
  * 环境变量：DASHSCOPE_API_KEY、OPENAI_BASE_URL、AGENT_MODEL、PORT、H5_DIR、ALLOWED_ORIGIN
  */
-import {closeSync, createReadStream, existsSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs'
+import {closeSync, createReadStream, fsyncSync, openSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs'
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http'
 import {isIP} from 'node:net'
-import {dirname, extname, join, normalize} from 'node:path'
+import {dirname, extname, join, resolve, sep} from 'node:path'
 import {createOpenAiCompatibleClient, runFamilyAgent} from '@cooking-atlas/family-agent'
 import type {FamilyAgentData, FamilyProfile, LlmUsage} from '@cooking-atlas/family-agent'
 import type {Recipe} from '@cooking-atlas/shared'
@@ -164,7 +164,9 @@ let nextBucketCleanup = 0
 function clientIp(req: IncomingMessage): string {
   const peer = req.socket.remoteAddress || 'unknown'
   const realIp = req.headers['x-real-ip']
-  if (TRUST_LOOPBACK_PROXY && peer === '127.0.0.1' && typeof realIp === 'string' && isIP(realIp)) return realIp
+  // Nginx binds its upstream connection to 127.0.0.2. Local tunnels connect
+  // from 127.0.0.1 and must never supply the address used for accounting.
+  if (TRUST_LOOPBACK_PROXY && peer === '127.0.0.2' && typeof realIp === 'string' && isIP(realIp)) return realIp
   return peer
 }
 
@@ -240,6 +242,7 @@ function stripRecipe(raw: any, index: number): Recipe | null {
       name: String(x.name).slice(0, 40),
       quantity: typeof x.quantity === 'number' && Number.isFinite(x.quantity) ? x.quantity : null,
       unit: String(x.unit || '适量').slice(0, 12),
+      note: typeof x.note === 'string' ? x.note.slice(0, 120) : undefined,
     }))
     : []
   const steps = Array.isArray(raw.steps)
@@ -298,12 +301,23 @@ function parseData(raw: any, bundled: FamilyAgentData): FamilyAgentData {
     defaultServings: Math.max(1, Math.min(20, Number(p.defaultServings) || bundled.profile.defaultServings)),
     notes: typeof p.notes === 'string' ? p.notes.slice(0, 200) : undefined,
   }
+  const recipeIds = new Set(recipes.map(recipe => recipe.id))
+  const pendingRequests = Array.isArray(raw.pendingRequests)
+    ? raw.pendingRequests.slice(0, 30).flatMap((entry: any) => {
+      if (!entry || !Array.isArray(entry.recipeIds)) return []
+      const requested = [...new Set<string>(entry.recipeIds.slice(0, 30).filter((id: unknown) => typeof id === 'string' && recipeIds.has(id)))]
+      return requested.length ? [{
+        memberName: typeof entry.memberName === 'string' ? entry.memberName.slice(0, 20) : '',
+        recipeIds: requested,
+        note: typeof entry.note === 'string' ? entry.note.slice(0, 200) : undefined,
+      }] : []
+    }) : []
   return {
     recipes,
     profile,
     favoriteRecipeIds: Array.isArray(raw.favoriteRecipeIds) ? raw.favoriteRecipeIds.filter((x: any) => typeof x === 'string').slice(0, 30) : [],
     recentRecipeIds: Array.isArray(raw.recentRecipeIds) ? raw.recentRecipeIds.filter((x: any) => typeof x === 'string').slice(0, 30) : [],
-    pendingRequests: [],
+    pendingRequests,
   }
 }
 
@@ -324,31 +338,39 @@ const MIME: Record<string, string> = {
   '.map': 'application/json',
 }
 
-function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string) {
-  if (!existsSync(H5_DIR)) {
+function serveStatic(res: ServerResponse, pathname: string) {
+  const root = resolve(H5_DIR)
+  if (!statSync(root, {throwIfNoEntry: false})?.isDirectory()) {
     json(res, 503, {error: 'H5_NOT_BUILT', detail: 'H5_DIR 不存在，请先构建 H5 体验版'})
     return
   }
-  const decoded = decodeURIComponent(pathname)
-  const safePath = normalize(decoded).replace(/^([.][.][/\\])+/, '')
-  const candidate = join(H5_DIR, safePath === '/' ? 'index.html' : safePath)
-  const target = existsSync(candidate) && statSync(candidate).isFile() ? candidate
-    : (existsSync(candidate) && statSync(candidate).isDirectory() && existsSync(join(candidate, 'index.html')) ? join(candidate, 'index.html') : null)
-  if (!target) {
-    const index = join(H5_DIR, 'index.html')
-    if (existsSync(index)) {
-      res.writeHead(200, {'content-type': MIME['.html'], 'cache-control': 'no-cache'})
-      createReadStream(index).pipe(res)
-      return
-    }
-    json(res, 404, {error: 'NOT_FOUND'})
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    json(res, 400, {error: 'INVALID_PATH'})
     return
   }
-  res.writeHead(200, {
-    'content-type': MIME[extname(target).toLowerCase()] || 'application/octet-stream',
-    'cache-control': /index\.html$/.test(target) ? 'no-cache' : 'public, max-age=3600',
+  const candidate = resolve(root, '.' + decoded)
+  if (decoded.includes('\0') || (candidate !== root && !candidate.startsWith(root + sep))) {
+    json(res, 400, {error: 'INVALID_PATH'})
+    return
+  }
+  const info = statSync(candidate, {throwIfNoEntry: false})
+  const target = info?.isFile() ? candidate : join(info?.isDirectory() ? candidate : root, 'index.html')
+  const stream = createReadStream(target)
+  stream.on('error', () => {
+    if (res.headersSent) res.destroy()
+    else json(res, 404, {error: 'NOT_FOUND'})
   })
-  createReadStream(target).pipe(res)
+  res.on('close', () => stream.destroy())
+  stream.on('open', () => {
+    res.writeHead(200, {
+      'content-type': MIME[extname(target).toLowerCase()] || 'application/octet-stream',
+      'cache-control': /index\.html$/.test(target) ? 'no-cache' : 'public, max-age=3600',
+    })
+    stream.pipe(res)
+  })
 }
 
 function loadBundledData(): FamilyAgentData {
@@ -373,7 +395,13 @@ try {
 }
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url || '/', 'http://localhost')
+  let url: URL
+  try {
+    url = new URL(req.url || '/', 'http://localhost')
+  } catch {
+    json(res, 400, {error: 'INVALID_PATH'})
+    return
+  }
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'access-control-allow-origin': ORIGIN,
@@ -415,9 +443,13 @@ const server = createServer(async (req, res) => {
     try {
       const body = JSON.parse(await readBody(req))
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求体必须为 JSON 对象')
-      request = typeof body.request === 'string' ? body.request.trim().slice(0, 500) : ''
+      request = typeof body.request === 'string' ? body.request.trim() : ''
       if (!request) {
         json(res, 400, {error: 'REQUEST_REQUIRED'})
+        return
+      }
+      if (request.length > 500) {
+        json(res, 400, {error: 'REQUEST_TOO_LONG', detail: '请将本餐需求控制在 500 字以内，并保留完整的忌口与过敏要求。'})
         return
       }
       data = parseData(body.data, bundled)
@@ -464,6 +496,10 @@ const server = createServer(async (req, res) => {
       })
       const run = await runFamilyAgent({llm, data, request, mode: 'interactive', maxSteps: MAX_STEPS, maxTokensPerCall: MAX_TOKENS_PER_CALL})
       if (budgetError) throw budgetError
+      if (run.reasonCode === 'clarification_required') {
+        json(res, 422, {error: 'AGENT_NEEDS_CLARIFICATION', detail: run.reason || run.reply})
+        return
+      }
       const usage = currentUsage()
       console.log(`[agent] ${ip} ${Date.now() - started}ms calls=${run.model.calls} tokens=${run.model.totalTokens} status=${run.status} fallback=${run.usedFallback}`)
       json(res, 200, {
@@ -493,7 +529,11 @@ const server = createServer(async (req, res) => {
     return
   }
   if (req.method === 'GET') {
-    serveStatic(req, res, url.pathname)
+    try {
+      serveStatic(res, url.pathname)
+    } catch {
+      json(res, 500, {error: 'STATIC_FILE_UNAVAILABLE'})
+    }
     return
   }
   json(res, 405, {error: 'METHOD_NOT_ALLOWED'})

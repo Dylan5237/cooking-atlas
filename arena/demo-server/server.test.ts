@@ -251,7 +251,7 @@ describe('演示服务模型用量闸门', () => {
     vi.stubEnv('RATE_LIMIT_PER_MINUTE', '1')
     await import('./server')
     fetchModel.mockImplementation(async () => modelReply({total_tokens: 10}))
-    const send = (realIp: string, forwarded: string, peer = '127.0.0.1') => beginRequest('/api/agent', {
+    const send = (realIp: string, forwarded: string, peer = '127.0.0.2') => beginRequest('/api/agent', {
       'x-real-ip': realIp, 'x-forwarded-for': forwarded,
     }, peer).finish()
     expect((await send('192.0.2.1', '198.51.100.1')).status).toBe(200)
@@ -259,6 +259,38 @@ describe('演示服务模型用量闸门', () => {
     expect((await send('192.0.2.2', '198.51.100.2')).status).toBe(200)
     expect((await send('192.0.2.3', '198.51.100.3', '203.0.113.1')).status).toBe(200)
     expect(await send('192.0.2.4', '198.51.100.4', '203.0.113.1')).toMatchObject({status: 429, body: {error: 'RATE_LIMITED'}})
-    expect(fetchModel).toHaveBeenCalledTimes(3)
+    expect((await send('192.0.2.5', '', '127.0.0.1')).status).toBe(200)
+    expect(await send('192.0.2.6', '', '127.0.0.1')).toMatchObject({status: 429, body: {error: 'RATE_LIMITED'}})
+    expect(fetchModel).toHaveBeenCalledTimes(4)
+  })
+
+  it('过敏对象不清时向页面返回澄清原因，过长需求整体退回', async () => {
+    await import('./server')
+    expect(await beginRequest().finish({request: '孩子对某种食材过敏，请安排晚餐。'})).toMatchObject({
+      status: 422, body: {error: 'AGENT_NEEDS_CLARIFICATION', detail: expect.stringContaining('食材')},
+    })
+    expect(await beginRequest().finish({request: '菜'.repeat(500) + '鸡蛋过敏'})).toMatchObject({
+      status: 400, body: {error: 'REQUEST_TOO_LONG'},
+    })
+    expect(fetchModel).not.toHaveBeenCalled()
+  })
+
+  it('家庭点菜传给智能体，只保留当前图鉴中的 ID', async () => {
+    await import('./server')
+    fetchModel.mockImplementation(async () => modelReply({total_tokens: 10}))
+    const response = await beginRequest().finish({
+      request: '今晚四人吃什么？',
+      data: {
+        recipes: [{id: 'local-dish', title: '番茄汤'}],
+        pendingRequests: [
+          {memberName: '小明', recipeIds: ['local-dish', 'local-dish']},
+          {memberName: '失效点菜人', recipeIds: ['deleted-dish']},
+        ],
+      },
+    })
+    expect(response.status).toBe(200)
+    const prompt = JSON.parse(String(fetchModel.mock.calls[0][1]?.body)).messages.find((m: {role: string}) => m.role === 'user').content
+    expect(prompt.match(/小明想吃番茄汤/g)).toHaveLength(1)
+    expect(prompt).not.toContain('失效点菜人')
   })
 })
