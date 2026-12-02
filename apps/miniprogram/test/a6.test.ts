@@ -170,6 +170,15 @@ describe('相册保存与授权降级', () => {
     expect(Taro.openSetting).toHaveBeenCalled()
     expect(Taro.saveImageToPhotosAlbum).toHaveBeenCalledTimes(2)
   })
+  it('用户拒绝授权 → 支付宝 writePhotosAlbum 权限键也可重试成功', async () => {
+    ;(Taro.saveImageToPhotosAlbum as any)
+      .mockRejectedValueOnce({errMsg: 'saveImageToPhotosAlbum:fail auth deny'})
+      .mockResolvedValueOnce({})
+    ;(Taro.showModal as any).mockResolvedValue({confirm: true})
+    ;(Taro.openSetting as any).mockResolvedValue({authSetting: {'writePhotosAlbum': true}})
+    await saveCardToAlbum('apfile://tmp/card.png')
+    expect(Taro.saveImageToPhotosAlbum).toHaveBeenCalledTimes(2)
+  })
   it('用户拒绝且不去设置 → ALBUM_PERMISSION_DENIED', async () => {
     ;(Taro.saveImageToPhotosAlbum as any).mockRejectedValue({errMsg: 'saveImageToPhotosAlbum:fail authorize no response'})
     ;(Taro.showModal as any).mockResolvedValue({confirm: false})

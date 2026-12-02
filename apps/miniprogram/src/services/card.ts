@@ -171,11 +171,20 @@ export async function loadCoverImage(canvas:any,url:string):Promise<unknown>{
  *  显式 x/y=0 + 完整 width/height：canvas 物理尺寸大于节点 CSS 尺寸时，
  *  缺省截取区域按节点尺寸算会截掉下半张卡。 */
 export async function exportCardImage(canvas:any,width:number,height:number,dpr:number):Promise<string>{
+ if(process.env.TARO_ENV==='alipay'&&typeof canvas?.toTempFilePath==='function'){
+  const res=await new Promise<{tempFilePath?:string;apFilePath?:string}>((resolve,reject)=>{
+   canvas.toTempFilePath({
+    x:0,y:0,width,height,destWidth:Math.round(width*dpr),destHeight:Math.round(height*dpr),
+    fileType:'png',success:resolve,fail:reject
+   })
+  })
+  return res.tempFilePath||res.apFilePath||''
+ }
  const res=await Taro.canvasToTempFilePath({canvas,x:0,y:0,width,height,destWidth:Math.round(width*dpr),destHeight:Math.round(height*dpr),fileType:'png'} as any)
  return res.tempFilePath
 }
 
-/** 保存到相册：处理 scope.writePhotosAlbum 拒绝 → 引导 openSetting */
+/** 保存到相册：兼容微信 scope.writePhotosAlbum 与支付宝 writePhotosAlbum/album 授权 */
 export async function saveCardToAlbum(filePath:string):Promise<void>{
  try{
   await Taro.saveImageToPhotosAlbum({filePath})
@@ -185,7 +194,8 @@ export async function saveCardToAlbum(filePath:string):Promise<void>{
    const modal=await Taro.showModal({title:'需要相册权限',content:'保存卡牌需要访问相册，请在设置中开启「添加到相册」权限。',confirmText:'去设置'})
    if(modal.confirm){
     const setting=await Taro.openSetting()
-    if(setting.authSetting?.['scope.writePhotosAlbum']){await Taro.saveImageToPhotosAlbum({filePath});return}
+    const auth=setting.authSetting as Record<string,boolean>|undefined
+    if(auth?.['scope.writePhotosAlbum']||auth?.['writePhotosAlbum']||auth?.['album']){await Taro.saveImageToPhotosAlbum({filePath});return}
    }
    throw new Error('ALBUM_PERMISSION_DENIED')
   }
