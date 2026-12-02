@@ -3,7 +3,7 @@ import type { Recipe } from '@cooking-atlas/shared'
 import { dishRole } from '@cooking-atlas/meal-engine'
 import { Cover } from './Cover'
 
-/** 点菜扇形卡组：三张微旋转卡预览当前搭配（点击看详情）；缺图如实标注，主食带标签。 */
+/** 扇形卡组（通用预览组件）：缩窄卡宽与倾角防裁切。 */
 export default function FanCards({ items, wishIds, sampleIds = [], onDetail }: {
   items: Recipe[]
   wishIds: string[]
@@ -22,7 +22,9 @@ export default function FanCards({ items, wishIds, sampleIds = [], onDetail }: {
       >
         <Text className='serial'>NO.{String(i + 1).padStart(3, '0')}</Text>
         <Text className='tag'>{tag}</Text>
-        <View className='fan-img'><Cover url={r.coverUrl} label='未上传照片' sample={sampleIds.includes(r.id)} /></View>
+        <View className='fan-img'>
+          <Cover url={r.coverUrl} label='未传成品照' sample={sampleIds.includes(r.id)} size='md' category={r.category} />
+        </View>
         <Text className='fan-title'>{r.title}</Text>
       </View>
     })}

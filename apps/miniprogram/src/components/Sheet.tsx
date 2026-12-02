@@ -1,25 +1,49 @@
 import { ReactNode } from 'react'
 import { View, Text, ScrollView } from '@tarojs/components'
+import Icon from './Icon'
 
-/** 轻量底部弹层：详情 / 录入 / 菜单确认共用。点遮罩关闭。 */
-export default function Sheet({ open, label, onClose, children }: {
+/**
+ * 半屏/长表单弹层：固定头部与底部操作栏，中间使用 ScrollView 内部滚动。
+ * 兼容微信与支付宝小程序 ScrollView。
+ */
+export default function Sheet({
+  open,
+  label,
+  subtitle,
+  headerExtra,
+  footer,
+  maxHeight = '84vh',
+  onClose,
+  children,
+}: {
   open: boolean
   label: string
+  subtitle?: string
+  headerExtra?: ReactNode
+  footer?: ReactNode
+  maxHeight?: string
   onClose: () => void
   children: ReactNode
 }) {
   if (!open) return null
-  // 小程序适配：catchMove 只挂在遮罩本身（阻止背景滚动），弹层内容用 ScrollView
-  // 承接滚动——原先 catchMove 挂外层会把 sheet 内部的滚动也一并拦截（真机长表单滚不动）。
   return <View className='mask' onClick={e => { if ((e.target as any).className === 'mask') onClose() }}>
     <View className='mask-lock' catchMove onClick={onClose} />
-    <ScrollView className='sheet' scrollY enhanced showScrollbar={false} onClick={e => e.stopPropagation()}>
-      <View className='grab' />
-      <View className='close-row'>
-        <Text>{label}</Text>
-        <View className='iconbtn' onClick={onClose}><Text>✕</Text></View>
+    <View className='sheet' style={{ maxHeight }} onClick={e => e.stopPropagation()}>
+      <View className='sheet-head'>
+        <View className='grab' />
+        <View className='close-row'>
+          <Text className='sheet-title'>{label}</Text>
+          <View className='iconbtn' onClick={onClose}><Icon name='close' size={18} /></View>
+        </View>
+        {(subtitle || headerExtra) && <View className='sheet-sub-row'>
+          <Text style={{ flex: 1 }}>{subtitle || ''}</Text>
+          {headerExtra}
+        </View>}
       </View>
-      {children}
-    </ScrollView>
+      <ScrollView className='sheet-body' scrollY>
+        {children}
+      </ScrollView>
+      {footer && <View className='sheet-footer'>{footer}</View>}
+    </View>
   </View>
 }
