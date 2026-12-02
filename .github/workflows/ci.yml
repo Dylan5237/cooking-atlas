@@ -15,6 +15,8 @@ jobs:
       - run: npm install
       - run: npm run db:generate
       - run: npm test
+      - run: npm exec -- vitest run packages/family-agent/src arena/agent arena/demo-server
+      - run: npm --workspace @cooking-atlas/miniprogram test
       - run: npm run typecheck:functions
       - run: npm run test:functions
       - run: npm run build:functions
