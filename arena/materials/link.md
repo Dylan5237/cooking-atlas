@@ -49,4 +49,5 @@
 - 2026-12-02 运行验证记录：
   - Node.js 22.22.2 原生运行 + DashScope `qwen-plus`：8 次调用，18,337 tokens，退出码 0，菜单 5 项，采购清单 11 项，无兜底。
   - 公网演示 `/api/agent` + `qwen-plus`：6 次调用，10,789 tokens，12.9 秒，菜单 5 项，无兜底。
+  - 官方 Docker（node:22-bookworm-slim + Squid）自动模式：10 次调用，25,011 tokens，退出码 0，菜单 4 项，采购 11 项，无兜底。
 - 官方 Docker 检测使用相同的 `agent.js` 入口和环境变量，运行参数见 `description.pdf` 的「独立功能检测入口」。
