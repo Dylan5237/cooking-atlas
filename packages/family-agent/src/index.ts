@@ -262,7 +262,8 @@ function detectMaxMinutes(text: string): number | undefined {
 }
 
 function proposalTimeLimit(requestLimit: number | undefined, modelLimit: unknown): number | undefined {
-  if (typeof modelLimit !== 'number' || !Number.isFinite(modelLimit) || modelLimit < 0) return requestLimit
+  // 0 表示模型没有给出明确上限，仍以用户请求为准；负数/非数字同样回退。
+  if (typeof modelLimit !== 'number' || !Number.isFinite(modelLimit) || modelLimit <= 0) return requestLimit
   return Math.min(requestLimit ?? Infinity, Math.floor(modelLimit))
 }
 
@@ -621,6 +622,8 @@ export async function runFamilyAgent(opts: {
       outcome = {ok: false, error: error instanceof Error ? error.message : String(error)}
     }
     const detail = outcome.ok ? automaticDetail ?? `${name} 完成` : `${name} 失败：${outcome.error}`
+    // 一次成功的重新提案意味着拿到了新的有效候选，之前确认/采购失败不再阻断自动收口。
+    if (outcome.ok && name === 'propose_menu') criticalFailure = undefined
     if (!outcome.ok && (name === 'propose_menu' || name === 'confirm_menu' || name === 'build_shopping_list')) {
       criticalFailure ??= detail
     }
@@ -691,6 +694,8 @@ export async function runFamilyAgent(opts: {
   }
 
   // 自动检测可从有效提案继续完成确认和采购。
+  // 模型可能先确认失败、再重新提案；只要当前存在有效提案，就应继续收口，
+  // 不能被更早一次确认失败（criticalFailure）永久阻断。
   let automaticSteps = false
   if (mode === 'auto' && state.proposal && !usedFallback && !criticalFailure && !errors.length) {
     if (!state.plan) {

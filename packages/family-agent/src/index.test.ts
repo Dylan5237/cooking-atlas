@@ -105,6 +105,22 @@ describe('runFamilyAgent', () => {
     expect(run.reply).toContain('菜谱没有价格，金额需按实际采购价核对')
   })
 
+  it('自动模式：确认失败后模型重新提案，仍能自动收口', async () => {
+    const llm = scripted([
+      toolMessage('get_family_profile', {}),
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}, 'call_propose_1'),
+      toolMessage('confirm_menu', {recipeIds: ['f']}, 'call_bad_confirm'),
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner'}, 'call_propose_2'),
+      textMessage('已重新提案。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '今晚4个人，清淡点', mode: 'auto'})
+    expect(run.status).toBe('ok')
+    expect(run.plan?.status).toBe('confirmed')
+    expect(run.plan?.items.length).toBeGreaterThan(0)
+    expect(run.shoppingList?.items.length).toBeGreaterThan(0)
+    expect(run.usedFallback).toBe(false)
+  })
+
   it('用户提出半小时限制时，模型传入更长的时间也无法放宽上限', async () => {
     const llm = scripted([
       toolMessage('get_family_profile', {}),
@@ -118,6 +134,17 @@ describe('runFamilyAgent', () => {
     expect(run.proposal?.warnings.some(w => w.includes('30 分钟上限'))).toBe(true)
     expect(run.reply).toContain('整桌完工时间需按实际安排核对')
     expect(run.reply).not.toContain('整桌 30 分钟内')
+  })
+
+  it('模型传 maxMinutes=0 时仍按用户请求的时间上限筛选', async () => {
+    const llm = scripted([
+      toolMessage('propose_menu', {servings: 4, mealType: 'dinner', maxMinutes: 0}, 'call_propose'),
+      textMessage('好了。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '今晚4个人，每道菜不超过半小时', mode: 'interactive'})
+    expect(run.proposal?.items.length).toBeGreaterThan(0)
+    expect(run.proposal?.items.every(i => i.cookingMinutes <= 30)).toBe(true)
+    expect(run.proposal?.items.some(i => i.title === '冬瓜排骨汤')).toBe(false)
   })
 
   it.each([
