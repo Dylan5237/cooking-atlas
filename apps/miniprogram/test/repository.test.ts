@@ -22,6 +22,7 @@ import {repository, isDemoMode} from '../src/services/repository'
 import type {Store} from '../src/services/repository'
 import {setActiveSpaceId, ensureSession, joinSpaceByCode} from '../src/services/api'
 import {demoRecipes} from '../src/state/demo'
+import {FRIDGE_POSSIBLE_NOTE} from '@cooking-atlas/shopping-engine'
 import type {MealConstraints} from '@cooking-atlas/meal-engine'
 
 const SPACE = 'space-test-1'
@@ -290,18 +291,30 @@ describe('演示模式', () => {
     expect(repository.getStore().recipes.some(r => r.id === 'r01')).toBe(false)
     expect(repository.getStore().favoriteIds).not.toContain('r01')
   })
-  it('generateShopping 支持冰箱已有预标并在撤销时清除标注', async () => {
+  it('generateShopping 对冰箱可能有食材保留待买状态与核对提示，确认家里有后可撤销', async () => {
     await repository.refresh()
     const plan = await repository.confirmPlan({title: '家庭晚餐', mealType: 'dinner', servings: 4, recipeIds: ['r01']})
     const list = await repository.generateShopping(plan.id, {fridgeItems: ['番茄']})
     const tomato = list.items.find(i => i.name === '番茄')!
     const egg = list.items.find(i => i.name === '鸡蛋')!
-    expect(tomato.status).toBe('have')
-    expect(tomato.note).toBe('冰箱已有')
+    expect(tomato.status).toBe('needed')
+    expect(tomato.note).toBe(FRIDGE_POSSIBLE_NOTE)
     expect(egg.status).toBe('needed')
+
+    const confirmedHave = await repository.updateShoppingItem(tomato.id, {status: 'have', note: '家里有'})
+    expect(confirmedHave.items.find(i => i.id === tomato.id)?.status).toBe('have')
+
     const undone = await repository.updateShoppingItem(tomato.id, {status: 'needed', note: undefined})
     expect(undone.items.find(i => i.id === tomato.id)?.status).toBe('needed')
     expect(undone.items.find(i => i.id === tomato.id)?.note).toBeUndefined()
+  })
+  it('confirmPlan 确认菜单后把纳入的家人点菜请求标为已采纳', async () => {
+    await repository.refresh()
+    const req = await repository.submitMealRequest({mealType: 'dinner', servings: 4, recipeIds: ['r01'], note: '孩子想吃'})
+    expect(req.status).toBe('submitted')
+    await repository.confirmPlan({title: '家庭晚餐', mealType: 'dinner', servings: 4, recipeIds: ['r01', 'r04']})
+    const updatedReq = repository.getStore().requests.find(r => r.id === req.id)!
+    expect(updatedReq.status).toBe('included')
   })
 })
 describe('演示模式主食唯一性', () => {

@@ -5,6 +5,13 @@ export type ShoppingBuildOptions = {
   pantryItems?: string[]
 }
 
+export const FRIDGE_POSSIBLE_NOTE = '冰箱可能有 · 请核对够不够'
+export const PANTRY_POSSIBLE_NOTE = '家里常备 · 请核对够不够'
+
+export function isPossibleStockNote(note?: string): boolean {
+  return !!note && (note === FRIDGE_POSSIBLE_NOTE || note === PANTRY_POSSIBLE_NOTE || note.includes('请核对'))
+}
+
 const DISCRETE_UNITS = new Set(['个', '颗', '根', '瓣', '片', '块', '盒', '条', '张', '碗', '把', '束'])
 const WEIGHT_VOLUME_UNITS = new Set(['g', '克', 'ml', '毫升'])
 
@@ -18,9 +25,9 @@ const PRESTOCK_ALIAS_GROUPS: string[][] = [
   ['生姜', '姜', '姜片', '姜丝', '老姜'],
   ['小葱', '葱', '香葱', '葱花', '大葱'],
   ['青菜', '油菜', '小白菜', '上海青'],
-  ['鸡蛋', '土鸡蛋', '蛋液'],
+  ['鸡蛋', '土鸡蛋'],
   ['大米', '粳米', '丝苗米', '东北大米'],
-  ['食用油', '植物油', '花生油', '玉米油', '菜籽油', '大豆油'],
+  ['食用油', '植物油'],
   ['食盐', '盐', '精盐'],
 ]
 
@@ -111,8 +118,9 @@ export function buildShoppingList(plan: MealPlan, options?: ShoppingBuildOptions
       } else {
         const inFridge = matchesPrestock(ing.name, options?.fridgeItems)
         const inPantry = !inFridge && matchesPrestock(ing.name, options?.pantryItems)
-        const status: ShoppingItem['status'] = inFridge || inPantry ? 'have' : 'needed'
-        const note = inFridge ? '冰箱已有' : inPantry ? '家中已有' : ing.note
+        // 冰箱或常备仅提示家里可能有，未知足量时保留待购状态，由用户核对后标为「家里有」
+        const status: ShoppingItem['status'] = 'needed'
+        const note = inFridge ? FRIDGE_POSSIBLE_NOTE : inPantry ? PANTRY_POSSIBLE_NOTE : ing.note
         map.set(key, {
           id: Math.random().toString(36).slice(2, 10),
           name: ing.name,

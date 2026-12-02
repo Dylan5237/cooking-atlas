@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { buildShoppingList, classifyShoppingItem, formatShoppingQuantity } from './index'
+import {
+  buildShoppingList,
+  classifyShoppingItem,
+  formatShoppingQuantity,
+  FRIDGE_POSSIBLE_NOTE,
+  PANTRY_POSSIBLE_NOTE,
+  isPossibleStockNote,
+} from './index'
 
 describe('shopping engine', () => {
   it('scales and merges ingredients by name and unit', () => {
@@ -101,7 +108,7 @@ describe('shopping engine', () => {
     expect(classifyShoppingItem('鲈鱼')).toBe('fresh')
   })
 
-  it('fridgeItems 与 pantryItems 自动预标 status=have 且不误伤番茄酱', () => {
+  it('fridgeItems 与 pantryItems 保留待购状态并标注请核对，不误伤番茄酱或含过敏原食用油', () => {
     const p: any = {
       id: 'p',
       spaceId: 's',
@@ -116,20 +123,32 @@ describe('shopping engine', () => {
             { name: '番茄酱', quantity: 20, unit: 'g' },
             { name: '大米', quantity: 200, unit: 'g' },
             { name: '西兰花', quantity: 1, unit: '颗' },
+            { name: '花生油', quantity: 15, unit: 'ml' },
+            { name: '大豆油', quantity: 15, unit: 'ml' },
           ],
         },
       ],
     }
-    const l = buildShoppingList(p, { fridgeItems: ['西红柿'], pantryItems: ['大米'] })
+    const l = buildShoppingList(p, { fridgeItems: ['西红柿'], pantryItems: ['大米', '食用油'] })
     const tomato = l.items.find(i => i.name === '番茄')!
     const ketchup = l.items.find(i => i.name === '番茄酱')!
     const rice = l.items.find(i => i.name === '大米')!
     const broccoli = l.items.find(i => i.name === '西兰花')!
-    expect(tomato.status).toBe('have')
-    expect(tomato.note).toBe('冰箱已有')
+    const peanutOil = l.items.find(i => i.name === '花生油')!
+    const soyOil = l.items.find(i => i.name === '大豆油')!
+    expect(tomato.status).toBe('needed')
+    expect(tomato.note).toBe(FRIDGE_POSSIBLE_NOTE)
+    expect(isPossibleStockNote(tomato.note)).toBe(true)
     expect(ketchup.status).toBe('needed')
-    expect(rice.status).toBe('have')
-    expect(rice.note).toBe('家中已有')
+    expect(ketchup.note).toBeUndefined()
+    expect(rice.status).toBe('needed')
+    expect(rice.note).toBe(PANTRY_POSSIBLE_NOTE)
+    expect(isPossibleStockNote(rice.note)).toBe(true)
     expect(broccoli.status).toBe('needed')
+    expect(broccoli.note).toBeUndefined()
+    expect(peanutOil.status).toBe('needed')
+    expect(peanutOil.note).toBeUndefined()
+    expect(soyOil.status).toBe('needed')
+    expect(soyOil.note).toBeUndefined()
   })
 })

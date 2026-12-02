@@ -108,10 +108,11 @@ export async function runFamilyAgentRequest(input: {
   favoriteRecipeIds?: string[]
   recentRecipeIds?: string[]
   pendingRequests?: {memberName: string; recipeIds: string[]; note?: string}[]
+  onTask?: (task: { abort?: () => void }) => void
 }): Promise<AgentRunResult> {
   const endpoint = agentEndpoint()
   if (!endpoint) throw Object.assign(new Error('AGENT_NOT_CONFIGURED'), {code: 'AGENT_NOT_CONFIGURED'})
-  const res = await Taro.request({
+  const task = Taro.request({
     url: endpoint,
     method: 'POST',
     header: {'content-type': 'application/json'},
@@ -127,6 +128,10 @@ export async function runFamilyAgentRequest(input: {
       },
     },
   })
+  if (input.onTask && task && typeof (task as any).abort === 'function') {
+    input.onTask(task as any)
+  }
+  const res = await task
   const body: any = res.data
   if (res.statusCode < 200 || res.statusCode >= 300) {
     const code = String(body?.error || 'AGENT_FAILED')
@@ -144,14 +149,14 @@ export async function runFamilyAgentRequest(input: {
 export function agentErrorMessage(error: unknown): string {
   const code = String((error as any)?.code || (error as Error)?.message || error)
   const detail = String((error as any)?.detail || '')
-  if (code === 'AGENT_NOT_CONFIGURED') return '智能体服务未配置：请在构建时设置 TARO_APP_AGENT_API_URL'
-  if (code === 'RATE_LIMITED') return '请求过于频繁（每个 IP 每分钟 3 次、每天 20 次），请稍后再试'
-  if (code === 'DEMO_BUSY') return '另一个配餐正在进行，请稍后再试'
-  if (code === 'DEMO_BUDGET_EXHAUSTED') return '今日演示额度已用尽或不足，请明天再试'
-  if (code === 'MODEL_NOT_CONFIGURED') return '演示服务未配置模型密钥，暂时无法调用千问'
-  if (code === 'AGENT_NEEDS_CLARIFICATION') return detail || '请补充需要避开的食材，再重新配餐。'
-  if (code === 'AGENT_CONSTRAINTS_MISSING') return '智能体未返回本餐约束，请更新服务后重试。'
-  if (code === 'AGENT_FAILED') return '模型处理失败：' + (detail || '请稍后再试')
-  if (code === 'AGENT_EMPTY_RESPONSE') return detail || '没有可用菜单，请换个说法再试'
-  return '智能体调用失败：' + (detail || code)
+  if (code === 'AGENT_NOT_CONFIGURED') return '在线推荐暂未开启，可先按现有菜谱搭配'
+  if (code === 'RATE_LIMITED') return '现在请求比较多，请等一会再试'
+  if (code === 'DEMO_BUSY') return '刚才的推荐还在处理中，请稍后再试'
+  if (code === 'DEMO_BUDGET_EXHAUSTED') return '今天的在线推荐次数已经用完了，可先按现有菜谱搭配'
+  if (code === 'MODEL_NOT_CONFIGURED') return '在线推荐服务暂未启用，可先按现有菜谱搭配'
+  if (code === 'AGENT_NEEDS_CLARIFICATION') return detail || '请补充需要避开的具体食材，再重新推荐'
+  if (code === 'AGENT_CONSTRAINTS_MISSING') return '推荐结果缺少忌口校验信息，请稍后再试'
+  if (code === 'AGENT_FAILED') return '这次推荐没有成功，请稍后再试'
+  if (code === 'AGENT_EMPTY_RESPONSE') return detail || '没有找到合适的菜谱，换个说法试试'
+  return '推荐服务暂时不可用，可先按现有菜谱搭配'
 }

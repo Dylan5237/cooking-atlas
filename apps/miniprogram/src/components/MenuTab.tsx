@@ -2,9 +2,13 @@ import { useState } from 'react'
 import { View, Text, Textarea, Input, Button, ScrollView } from '@tarojs/components'
 import type { Recipe, MealRequest } from '@cooking-atlas/shared'
 import { dishRole } from '@cooking-atlas/meal-engine'
-import type { MealConstraints } from '@cooking-atlas/meal-engine'
 import type { AgentRunResult } from '../services/agent'
-import { AI_QUICK_CHIPS, matchRecipeFridgeItems } from '../services/mealUi'
+import {
+  AI_QUICK_CHIPS,
+  displayDishReason,
+  friendlyTraceLabel,
+  matchRecipeFridgeItems,
+} from '../services/mealUi'
 import type { ExcludedRecipeInfo, FriendlyAgentErrorInfo, QuickChip } from '../services/mealUi'
 import { Cover } from './Cover'
 import Icon from './Icon'
@@ -31,22 +35,26 @@ export default function MenuTab({
   fridgeItems,
   sampleCoverIds,
   agentText,
+  appliedSummaryText,
   onChangeAgentText,
   onSelectQuickChip,
   agentBusy,
-  agentStage,
   onCancelAgent,
   onRunAgent,
   agentRun,
   agentErrorInfo,
+  menuSource,
   editingPrompt,
-  onSetEditingPrompt,
+  onStartEditPrompt,
+  onEditPromptFromError,
+  onDiscardEdit,
+  onReturnToLastMenu,
   onFallbackLocal,
   onApplyClarification,
-  localResultActive,
   constraintSummary,
   excludedRecipes,
   reasonMap,
+  getRecipeViolation,
   onSwapDish,
   onReroll,
   onRecommend,
@@ -80,22 +88,26 @@ export default function MenuTab({
   fridgeItems: string[]
   sampleCoverIds: string[]
   agentText: string
+  appliedSummaryText: string
   onChangeAgentText: (v: string) => void
   onSelectQuickChip: (chip: QuickChip) => void
   agentBusy: boolean
-  agentStage: number
   onCancelAgent: () => void
   onRunAgent: (overrideText?: string) => void
   agentRun: AgentRunResult | null
   agentErrorInfo: FriendlyAgentErrorInfo | null
+  menuSource: 'none' | 'agent' | 'local' | 'manual'
   editingPrompt: boolean
-  onSetEditingPrompt: (v: boolean) => void
+  onStartEditPrompt: () => void
+  onEditPromptFromError: () => void
+  onDiscardEdit: () => void
+  onReturnToLastMenu: () => void
   onFallbackLocal: () => void
   onApplyClarification: (suggestion: string) => void
-  localResultActive: boolean
   constraintSummary: string
   excludedRecipes: ExcludedRecipeInfo[]
   reasonMap: Record<string, string>
+  getRecipeViolation: (recipeId: string) => string | undefined
   onSwapDish: (recipeId: string) => void
   onReroll: () => void
   onRecommend: () => void
@@ -113,15 +125,15 @@ export default function MenuTab({
 }) {
   const [manualCat, setManualCat] = useState('全部')
   const [showExcluded, setShowExcluded] = useState(false)
+  const [showProcess, setShowProcess] = useState(false)
 
   const mealLabel = meal === 'dinner' ? '晚餐' : '午餐'
-  const hasAiOrLocalResult = (!!agentRun?.proposal || localResultActive) && chosenRecipes.length > 0
-  const showResultState = menuMode === 'ai' && !agentBusy && !agentErrorInfo && hasAiOrLocalResult && !editingPrompt
+  const hasPreviousMenu = (menuSource === 'agent' || menuSource === 'local') && chosenRecipes.length > 0
+  const showResultState = menuMode === 'ai' && !agentBusy && !agentErrorInfo && hasPreviousMenu && !editingPrompt
   const showErrorState = menuMode === 'ai' && !agentBusy && !!agentErrorInfo
   const showInitialState = menuMode === 'ai' && !agentBusy && !showErrorState && !showResultState
 
-  const wishTitles = pendingRequests
-    .flatMap(q => q.recipeIds)
+  const wishTitles = wishIds
     .map(id => recipes.find(r => r.id === id)?.title)
     .filter(Boolean) as string[]
   const wishNote = pendingRequests.find(q => q.note?.trim())?.note?.trim()
@@ -129,6 +141,20 @@ export default function MenuTab({
   const manualList = recipes.filter(r => manualCat === '全部' || r.category === manualCat)
   const chosenIds = new Set(chosenRecipes.map(r => r.id))
   const menuBusy = busy || agentBusy
+
+  const showActionBar = !agentBusy && (menuMode === 'manual' || showResultState)
+
+  const subtitleText = (() => {
+    if (menuMode === 'manual') {
+      return isOwner ? '从家里菜谱里直接勾出今晚想做的菜' : '挑几道今天想吃的，写句备注发给掌勺者'
+    }
+    if (agentBusy) return '正在翻看家里的菜谱和忌口'
+    if (showErrorState) return agentErrorInfo?.isClarification ? '为了家人饮食安全，先确认需要避开的食材' : '可以先改改描述，或按现有菜谱搭配'
+    if (showResultState) {
+      return isOwner ? '先看看这桌合适吗，确认后就能生成买菜清单' : '先看看这桌喜欢吗，确认后发给掌勺者'
+    }
+    return isOwner ? '说说人数、口味或冰箱里有什么，我来配一桌' : '说说你想吃什么，搭好了再告诉掌勺者'
+  })()
 
   const renderConstraintBar = () => (
     <View className='compact-bar'>
@@ -148,6 +174,18 @@ export default function MenuTab({
     </View>
   )
 
+  const renderMemberNote = () => (
+    <View className='member-note-box'>
+      <Input
+        className='field'
+        placeholder='想对做饭的人说什么：比如少辣、想喝汤…'
+        value={orderNote}
+        onInput={e => onChangeOrderNote(e.detail.value)}
+      />
+      <Text className='helper'>点菜还不是最终菜单，掌勺者确认后才会生成买菜清单。</Text>
+    </View>
+  )
+
   return <View className='menu-page'>
     {/* 顶部标题 + 双模式分段控制器 */}
     <View className='menu-header'>
@@ -155,23 +193,20 @@ export default function MenuTab({
       <View className='mode-switch'>
         <View className={`mode-btn ${menuMode === 'ai' ? 'on' : ''}`} onClick={() => onChangeMode('ai')}>
           <Icon name='spark' size={14} />
-          <Text>AI配餐</Text>
+          <Text>帮我搭配</Text>
         </View>
         <View className={`mode-btn ${menuMode === 'manual' ? 'on' : ''}`} onClick={() => onChangeMode('manual')}>
-          <Text>自行点菜</Text>
+          <Text>自己选菜</Text>
         </View>
       </View>
     </View>
-    <Text className='subtitle'>
-      {isOwner ? '说出忌口与冰箱食材，或自行点选搭配' : '选好想吃的菜，提交给掌勺者统一安排'}
-    </Text>
+    <Text className='subtitle'>{subtitleText}</Text>
 
-    {/* ===== 模式 1：AI 配餐 ===== */}
+    {/* ===== 模式 1：帮我搭配 ===== */}
     {menuMode === 'ai' && <View className='menu-ai-wrap'>
-      {/* 状态 A：初始态 / 修改需求态 */}
+      {/* 状态 A：初始态 / 修改想法态 */}
       {showInitialState && <View>
         <View className='agent-panel'>
-          <Text className='agent-lead'>说出人数、口味、忌口或冰箱里的食材</Text>
           <View className='agent-input-wrap'>
             <Textarea
               className='field area agent-input'
@@ -196,58 +231,55 @@ export default function MenuTab({
               ))}
             </View>
           </ScrollView>
+          {!!restrictionText && (
+            <Text className='agent-family-guard'>已自动记着家庭忌口：{restrictionText}</Text>
+          )}
         </View>
 
         {renderConstraintBar()}
 
-        <Button className='cta green' onClick={() => onRunAgent()} loading={agentBusy} disabled={menuBusy}>
-          让智能体配一桌 →
+        <Button className={`cta green ${menuBusy ? 'is-disabled' : ''}`} onClick={() => onRunAgent()} loading={agentBusy} {...(menuBusy ? { disabled: true } : {})}>
+          {editingPrompt && hasPreviousMenu
+            ? '按新想法重新推荐 →'
+            : isOwner ? '帮我推荐一桌 →' : '帮我挑几道菜 →'}
         </Button>
 
-        {editingPrompt && chosenRecipes.length > 0 && (
+        {editingPrompt && hasPreviousMenu && (
           <View className='back-result-row'>
-            <Text className='textbtn' onClick={() => onSetEditingPrompt(false)}>返回当前推荐菜单 ›</Text>
+            <Text className='textbtn' onClick={onDiscardEdit}>放弃修改，继续用上次推荐 ›</Text>
           </View>
         )}
 
-        {/* 家人点菜愿望：仅存在时展示，为空时整行折叠 */}
+        {/* 家人想吃：仅存在时展示，为空时整行折叠 */}
         {pendingRequests.length > 0 && (
           <View className='wish-banner'>
             <View className='wish-banner-head'>
-              <Text className='wish-banner-title'>家人点菜愿望（{pendingRequests.length}）</Text>
-              <Text className='textbtn' onClick={onOpenBrowseWish}>去补充 ›</Text>
+              <Text className='wish-banner-title'>家人想吃（{wishIds.length || pendingRequests.length} 道）</Text>
+              <Text className='textbtn' onClick={onOpenBrowseWish}>去看看 ›</Text>
             </View>
             <Text className='wish-banner-sub'>
-              想吃：{wishTitles.slice(0, 4).join('、') || '暂无菜名'}{wishNote ? ` · “${wishNote}”` : ''}
+              想吃：{wishTitles.slice(0, 4).join('、') || '还没写菜名'}{wishNote ? ` · “${wishNote}”` : ''}
             </Text>
           </View>
         )}
       </View>}
 
-      {/* 状态 B：配餐中（12 秒等待态：单行摘要 + 工具轨迹步进 + 骨架屏） */}
+      {/* 状态 B：等待态（诚实提示 + 停止等待 + 骨架屏，无模拟假勾选） */}
       {agentBusy && <View>
         <View className='summary-bar'>
-          <Text className='summary-text'>「{agentText.trim() || '正在生成家庭菜单'}」</Text>
+          <Text className='summary-text'>「{agentText.trim() || `${people}人${mealLabel}`}」</Text>
         </View>
         <View className='trace-card'>
           <View className='trace-head'>
-            <Text className='trace-title'>正在为你配餐…</Text>
-            <Text className='textbtn' onClick={onCancelAgent}>取消</Text>
+            <View className='trace-title-row'>
+              <View className='loading-pulse' />
+              <Text className='trace-title'>正在帮你搭配今晚的菜单…</Text>
+            </View>
+            <Text className='textbtn' onClick={onCancelAgent}>停止等待</Text>
           </View>
-          <View className='trace-steps'>
-            <View className={`trace-step ${agentStage >= 1 ? 'done' : 'active'}`}>
-              <Text className='trace-dot'>{agentStage >= 1 ? '✓' : '◌'}</Text>
-              <Text className='trace-step-text'>读取家庭档案（{restrictionText || '按家庭偏好'}）</Text>
-            </View>
-            <View className={`trace-step ${agentStage >= 2 ? (agentStage > 2 ? 'done' : 'active') : ''}`}>
-              <Text className='trace-dot'>{agentStage > 2 ? '✓' : '◌'}</Text>
-              <Text className='trace-step-text'>检索自家图鉴（共 {recipes.length} 道候选题）</Text>
-            </View>
-            <View className={`trace-step ${agentStage >= 3 ? 'active' : ''}`}>
-              <Text className='trace-dot'>◌</Text>
-              <Text className='trace-step-text'>本地配餐引擎核算荤素与时长…</Text>
-            </View>
-          </View>
+          <Text className='trace-desc'>
+            参考家人的忌口{restrictionText ? `（${restrictionText}）` : ''}、现有 {recipes.length} 道菜谱与食材，通常需要十几秒。
+          </Text>
         </View>
         <View className='skeleton-card'>
           {[1, 2, 3].map(n => (
@@ -262,31 +294,43 @@ export default function MenuTab({
         </View>
       </View>}
 
-      {/* 状态 D：服务异常与过敏原澄清态 */}
+      {/* 状态 D：过敏原澄清与异常态 */}
       {showErrorState && agentErrorInfo && <View>
         <View className='summary-bar'>
-          <Text className='summary-text'>「{agentText.trim() || '家庭配餐请求'}」</Text>
-          <Text className='textbtn' onClick={() => onSetEditingPrompt(true)}>修改需求</Text>
+          <Text className='summary-text'>「{agentText.trim() || '这顿饭的想法'}」</Text>
+          <Text className='textbtn' onClick={onEditPromptFromError}>改改我的想法</Text>
         </View>
         {agentErrorInfo.isClarification ? (
           <View className='clarify-card'>
             <Text className='state-card-title'>{agentErrorInfo.title}</Text>
             <Text className='state-card-body'>{agentErrorInfo.message}</Text>
-            <View className='chips'>
-              {agentErrorInfo.suggestions.map(s => (
-                <Text key={s} className='chip on' onClick={() => onApplyClarification(s)}>{s}</Text>
-              ))}
-            </View>
-            <Button className='cta ghost' onClick={onFallbackLocal}>直接用本地规则配一桌</Button>
+            {agentErrorInfo.suggestions.length > 0 && (
+              <View className='chips'>
+                {agentErrorInfo.suggestions.map(s => (
+                  <Text key={s} className='chip on' onClick={() => onApplyClarification(s)}>{s}</Text>
+                ))}
+              </View>
+            )}
+            <Button className='cta' onClick={onEditPromptFromError}>改改我的想法，写明具体食材</Button>
           </View>
         ) : (
           <View className='fallback-card'>
             <Text className='state-card-title'>{agentErrorInfo.title}</Text>
             <Text className='state-card-body'>{agentErrorInfo.message}</Text>
             <View className='paired'>
-              <Button className='cta green' onClick={onFallbackLocal}>用本地引擎配一桌</Button>
-              <Button className='cta ghost' onClick={() => onRunAgent()}>重试智能体</Button>
+              {agentErrorInfo.canFallbackLocal && (
+                <Button className='cta green' onClick={onFallbackLocal}>按现有菜谱搭配</Button>
+              )}
+              <Button className='cta ghost' onClick={() => onRunAgent()}>再试一次</Button>
             </View>
+            {agentErrorInfo.canFallbackLocal && (
+              <Text className='helper'>「按现有菜谱搭配」会按人数、忌口、时长和主食设置做基础推荐，不会理解复杂描述。</Text>
+            )}
+            {hasPreviousMenu && (
+              <View className='back-result-row'>
+                <Text className='textbtn' onClick={onReturnToLastMenu}>先看之前推荐的那一桌 ›</Text>
+              </View>
+            )}
           </View>
         )}
       </View>}
@@ -294,17 +338,17 @@ export default function MenuTab({
       {/* 状态 C：去冗余融合结果态 */}
       {showResultState && <View>
         <View className='summary-bar'>
-          <Text className='summary-text'>「{agentText.trim() || `${people}人${mealLabel}`}」</Text>
-          <Text className='textbtn' onClick={() => onSetEditingPrompt(true)}>修改需求</Text>
+          <Text className='summary-text'>「{appliedSummaryText || agentText.trim() || `${people}人${mealLabel}`}」</Text>
+          <Text className='textbtn' onClick={onStartEditPrompt}>改改我的想法</Text>
         </View>
 
         <View className='safety-bar'>
           <Text className='safety-text'>
             ✓ {constraintSummary || '已按家庭口味搭配'}
-            {agentRun ? ` · ${agentRun.model.name} ${agentRun.model.calls}步` : ' · 本地引擎配餐'}
+            {menuSource === 'local' ? ' · 按现有菜谱搭配' : ''}
           </Text>
           {constraintSummary.includes('分钟') && (
-            <View className='help-dot' onClick={() => onShowToast('时间条件按单道菜图鉴标注耗时筛选')}>
+            <View className='help-dot' onClick={() => onShowToast('按每道菜图鉴标注耗时筛选；整桌做完时间请按实际下厨节奏估算')}>
               <Icon name='help' size={15} />
             </View>
           )}
@@ -319,7 +363,11 @@ export default function MenuTab({
             const isWish = wishIds.includes(r.id)
             const isStaple = dishRole(r) === 'staple'
             const fridgeHits = matchRecipeFridgeItems(r, fridgeItems)
-            const reason = reasonMap[r.id] || (isWish ? '家人想吃 · 已保留' : isStaple ? '配餐主食 · 自动搭配' : `${ROLE_LABEL[dishRole(r)] || r.category} · 均衡搭配`)
+            const reason = displayDishReason(reasonMap[r.id], {
+              isWish,
+              isStaple,
+              roleLabel: ROLE_LABEL[dishRole(r)] || r.category,
+            })
             return <View key={r.id} className='recipe-row'>
               <View className='thumb' onClick={() => onOpenDetail(r)}>
                 <Cover url={r.coverUrl} sample={sampleCoverIds.includes(r.id)} size='sm' category={r.category} />
@@ -332,14 +380,14 @@ export default function MenuTab({
                 <Text className='row-sub'>{ROLE_LABEL[dishRole(r)] || r.category} · {reason}</Text>
                 {fridgeHits.length > 0 && (
                   <View className='fridge-pill'>
-                    <Text>冰箱已有：{fridgeHits.join('、')}</Text>
+                    <Text>冰箱可能有：{fridgeHits.join('、')}</Text>
                   </View>
                 )}
               </View>
               {isStaple ? (
-                <View className='row-chip-btn' onClick={onOpenStaple}><Text>改</Text></View>
+                <View className='row-chip-btn' onClick={onOpenStaple}><Text>换主食</Text></View>
               ) : (
-                <View className='row-chip-btn' onClick={() => onSwapDish(r.id)}><Text>换</Text></View>
+                <View className='row-chip-btn' onClick={() => onSwapDish(r.id)}><Text>换一道</Text></View>
               )}
             </View>
           })}
@@ -348,12 +396,45 @@ export default function MenuTab({
           </View>
         </View>
 
+        {!isOwner && renderMemberNote()}
+
+        {agentRun && (!!agentRun.model?.name || !!agentRun.trace?.length) && (
+          <View className='process-card'>
+            <View className='excluded-head' onClick={() => setShowProcess(v => !v)}>
+              <View className='excluded-head-left'>
+                <Icon name='spark' size={15} />
+                <Text>查看推荐过程</Text>
+              </View>
+              <Text className='textbtn'>{showProcess ? '收起' : '展开'}</Text>
+            </View>
+            {showProcess && (
+              <View className='process-body'>
+                <Text className='process-meta'>
+                  {agentRun.usedFallback
+                    ? '按现有菜谱搭配规则生成'
+                    : `由 ${agentRun.model.name} 搭配（调用 ${agentRun.model.calls} 次）`}
+                </Text>
+                {!!agentRun.reply && <Text className='process-reply'>{agentRun.reply}</Text>}
+                {agentRun.trace?.length > 0 && (
+                  <View className='process-steps'>
+                    {agentRun.trace.map(step => (
+                      <Text key={step.index} className='process-step'>
+                        {step.index}. {friendlyTraceLabel(step)}
+                      </Text>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
+        )}
+
         {excludedRecipes.length > 0 && (
           <View className='excluded-card'>
             <View className='excluded-head' onClick={() => setShowExcluded(v => !v)}>
               <View className='excluded-head-left'>
                 <Icon name='info' size={16} />
-                <Text>已按条件自动避开 {excludedRecipes.length} 道菜</Text>
+                <Text>已帮你避开 {excludedRecipes.length} 道菜</Text>
               </View>
               <Text className='textbtn'>{showExcluded ? '收起' : '展开'}</Text>
             </View>
@@ -371,13 +452,15 @@ export default function MenuTab({
       </View>}
     </View>}
 
-    {/* ===== 模式 2：自行点菜 ===== */}
+    {/* ===== 模式 2：自己选菜 ===== */}
     {menuMode === 'manual' && <View>
       {renderConstraintBar()}
 
-      <Button className='cta ghost' onClick={chosenRecipes.length ? onReroll : onRecommend} loading={busy} disabled={menuBusy}>
-        {chosenRecipes.length ? '换一组推荐' : '本地随机凑一桌'} <Icon name='shuffle' size={15} />
+      <Button className={`cta ghost ${menuBusy ? 'is-disabled' : ''}`} onClick={chosenRecipes.length ? onReroll : onRecommend} loading={busy} {...(menuBusy ? { disabled: true } : {})}>
+        {chosenRecipes.length ? '换一桌搭配' : '帮我搭配几道菜'} <Icon name='shuffle' size={15} />
       </Button>
+
+      {!isOwner && renderMemberNote()}
 
       <ScrollView className='chip-scroll' scrollX>
         <View className='chip-scroll-inner'>
@@ -389,21 +472,25 @@ export default function MenuTab({
 
       <View className='panel'>
         <View className='panel-top'>
-          <Text>自家菜谱（{manualList.length} 道）</Text>
-          <Text className='mini'>点击整行加入或移出</Text>
+          <Text>家里菜谱（{manualList.length} 道）</Text>
+          <Text className='mini'>点一下加入或取消</Text>
         </View>
         {manualList.map(r => {
           const picked = chosenIds.has(r.id)
           const isWish = wishIds.includes(r.id)
           const isManual = manualPicks.includes(r.id)
-          return <View key={r.id} className={`recipe-row ${picked ? 'picked' : ''}`}>
+          const violation = getRecipeViolation(r.id)
+          return <View key={r.id} className={`recipe-row ${picked ? 'picked' : ''} ${violation ? 'muted-row' : ''}`}>
             <View className='thumb' onClick={() => onOpenDetail(r)}>
               <Cover url={r.coverUrl} sample={sampleCoverIds.includes(r.id)} size='sm' category={r.category} />
             </View>
             <View className='copy' onClick={() => onToggleManualDish(r)}>
-              <Text className='row-title'>{r.title}</Text>
+              <View className='row-title-left'>
+                <Text className='row-title'>{r.title}</Text>
+                {violation && <Text className='conflict-tag'>不可选</Text>}
+              </View>
               <Text className='row-sub'>
-                {r.category} · {r.cookingMinutes || '—'} 分钟{isWish ? ' · 家人点菜' : isManual ? ' · 已锁定' : ''}
+                {r.category} · {r.cookingMinutes || '—'} 分钟{isWish ? ' · 家人想吃' : isManual ? ' · 换桌时保留' : ''}
               </Text>
             </View>
             <View className={`pick-pill ${picked ? 'on' : ''}`} onClick={() => onToggleManualDish(r)}>
@@ -411,39 +498,30 @@ export default function MenuTab({
             </View>
           </View>
         })}
-        {!manualList.length && <Text className='mini'>该分类下暂无菜谱。</Text>}
+        {!manualList.length && <Text className='mini'>这个分类下还没有菜谱。</Text>}
       </View>
     </View>}
 
-    {/* 家庭成员点菜备注 */}
-    {!isOwner && (
-      <View className='member-note-box'>
-        <Input
-          className='field'
-          placeholder='给掌勺者的备注：少辣、想喝汤…'
-          value={orderNote}
-          onInput={e => onChangeOrderNote(e.detail.value)}
-        />
-        <Text className='helper'>点菜还不是最终菜单，掌勺者确认后再生成采购清单。</Text>
-      </View>
-    )}
-
-    {/* 吸底待确认栏：0 道菜时置灰禁用，始终在拇指热区 */}
-    {!agentBusy && (
+    {/* 吸底状态栏：掌勺者待确认菜单 / 家人已选想吃的菜 */}
+    {showActionBar && (
       <View className='actionbar'>
         <View className='actionbar-info'>
-          <Text className='actionbar-count'>待确认菜单：{chosenRecipes.length} 道菜</Text>
+          <Text className='actionbar-count'>
+            {isOwner ? `待确认菜单：${chosenRecipes.length} 道` : `已选 ${chosenRecipes.length} 道想吃的菜`}
+          </Text>
           <Text className='actionbar-sub'>
-            {chosenRecipes.length ? `${chosenComposition} · ${people}人份` : '先选几道喜欢的菜'}
+            {chosenRecipes.length
+              ? `${chosenComposition} · ${people}人份`
+              : (isOwner ? '先选几道今晚想做的菜' : '先挑几道想吃的菜')}
           </Text>
         </View>
         <Button
-          className='actionbar-cta'
-          disabled={chosenRecipes.length === 0 || menuBusy}
+          className={`actionbar-cta ${(chosenRecipes.length === 0 || menuBusy) ? 'is-disabled' : ''}`}
+          {...(chosenRecipes.length === 0 || menuBusy ? { disabled: true } : {})}
           loading={busy}
           onClick={isOwner ? onConfirmOpen : onSubmitOrder}
         >
-          {isOwner ? '确认菜单 →' : '提交点菜 →'}
+          {isOwner ? '去确认菜单 →' : '告诉掌勺者 →'}
         </Button>
       </View>
     )}

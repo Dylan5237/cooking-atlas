@@ -1,14 +1,18 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { demoRecipes, demoFamilyProfile } from '../src/state/demo'
 import { mealConstraintViolation } from '@cooking-atlas/meal-engine'
 import type { MealConstraints } from '@cooking-atlas/meal-engine'
 import {
   AI_QUICK_CHIPS,
   parsePromptHints,
+  composeEffectiveAgentRequest,
+  applyClarificationToPrompt,
   matchRecipeFridgeItems,
   computeExcludedRecipes,
   swapSingleDish,
   friendlyAgentError,
+  displayDishReason,
+  friendlyErrorMessage,
 } from '../src/services/mealUi'
 
 const checkViolation = (id: string, c: MealConstraints) => {
@@ -16,8 +20,8 @@ const checkViolation = (id: string, c: MealConstraints) => {
   return r ? mealConstraintViolation(r, c) : undefined
 }
 
-describe('mealUi 纯逻辑', () => {
-  it('parsePromptHints 准确识别人数、餐次、半小时、忌口与冰箱现有食材', () => {
+describe('mealUi 纯逻辑与安全回归', () => {
+  it('parsePromptHints 准确识别人数、餐次、半小时、忌口与冰箱已有食材', () => {
     const hints = parsePromptHints(
       '今晚 4 个人，清淡一点，孩子不能吃辣也不能碰花生，冰箱里有番茄、鸡蛋和青菜，希望每道菜半小时左右能做好',
       demoRecipes,
@@ -28,17 +32,66 @@ describe('mealUi 纯逻辑', () => {
     expect(hints.maxMinutes).toBe(30)
     expect(hints.restrictions).toEqual(expect.arrayContaining(['辣椒', '花生']))
     expect(hints.restrictions).not.toContain('鸡蛋')
+    expect(hints.unresolvedAllergen).toBeNull()
     expect(hints.fridgeItems).toEqual(expect.arrayContaining(['番茄', '鸡蛋', '青菜']))
     expect(hints.pantryItems).toEqual(expect.arrayContaining(['大米', '生姜']))
     expect(hints.pantryItems).not.toContain('番茄')
   })
 
-  it('parsePromptHints 识别中文人数、午餐与不安排主食', () => {
+  it('parsePromptHints 识别中文人数、午餐、素食与不安排主食', () => {
     const hints = parsePromptHints('今天中午两个人吃，快手一点，不安排主食', demoRecipes)
     expect(hints.servings).toBe(2)
     expect(hints.meal).toBe('lunch')
     expect(hints.maxMinutes).toBe(30)
     expect(hints.stapleOff).toBe(true)
+    expect(hints.unresolvedAllergen).toBeNull()
+
+    const veganHints = parsePromptHints('请为两位成人安排纯素便当，二十分钟内完成，不要主食', demoRecipes)
+    expect(veganHints.servings).toBe(2)
+    expect(veganHints.meal).toBe('lunch')
+    expect(veganHints.maxMinutes).toBe(20)
+    expect(veganHints.vegetarian).toBe(true)
+    expect(veganHints.vegan).toBe(true)
+    expect(veganHints.stapleOff).toBe(true)
+  })
+
+  it('parsePromptHints 拦截未明确的过敏原，不遗漏或猜错', () => {
+    const nutClass = parsePromptHints('今晚4人，对坚果类过敏', demoRecipes)
+    expect(nutClass.unresolvedAllergen).toBe('坚果类')
+
+    const vague = parsePromptHints('孩子对鸡蛋和某种调料过敏，请安排晚饭', demoRecipes)
+    expect(vague.restrictions).toContain('鸡蛋')
+    expect(vague.unresolvedAllergen).toBe('某种调料')
+
+    const cleared = parsePromptHints('', demoRecipes)
+    expect(cleared.restrictions).toEqual([])
+    expect(cleared.maxMinutes).toBeUndefined()
+    expect(cleared.stapleOff).toBeUndefined()
+    expect(cleared.unresolvedAllergen).toBeNull()
+  })
+
+  it('composeEffectiveAgentRequest 让控件的最后明确选择覆盖原文旧人数/餐次/主食', () => {
+    const updated = composeEffectiveAgentRequest(
+      '今晚 4 个人，清淡一点，孩子不能吃辣也不能碰花生，不吃主食',
+      { people: 2, meal: 'lunch', stapleMode: 'custom', stapleTitle: '米饭' },
+      demoRecipes,
+    )
+    const reparsed = parsePromptHints(updated, demoRecipes)
+    expect(reparsed.servings).toBe(2)
+    expect(reparsed.meal).toBe('lunch')
+    expect(reparsed.stapleOff).toBeUndefined()
+    expect(reparsed.restrictions).toEqual(expect.arrayContaining(['辣椒', '花生']))
+    expect(updated).toContain('主食选米饭')
+
+    const offUpdated = composeEffectiveAgentRequest(
+      '今晚 4 个人吃清淡家常菜',
+      { people: 3, meal: 'dinner', stapleMode: 'off' },
+      demoRecipes,
+    )
+    const offHints = parsePromptHints(offUpdated, demoRecipes)
+    expect(offHints.servings).toBe(3)
+    expect(offHints.meal).toBe('dinner')
+    expect(offHints.stapleOff).toBe(true)
   })
 
   it('matchRecipeFridgeItems 仅命中菜谱内真实食材且不误伤别名外复合词', () => {
@@ -55,16 +108,16 @@ describe('mealUi 纯逻辑', () => {
     for (const id of chosenIds) {
       expect(excludedIds).not.toContain(id)
     }
-    expect(excludedIds).toContain('r08') // 麻婆豆腐含辣
-    expect(excludedIds).toContain('r14') // 莲藕花生排骨汤含花生
-    expect(excludedIds).toContain('r03') // 冬瓜排骨汤 60 分钟 > 30
-    expect(excludedIds).toContain('r10') // 手动移出
+    expect(excludedIds).toContain('r08')
+    expect(excludedIds).toContain('r14')
+    expect(excludedIds).toContain('r03')
+    expect(excludedIds).toContain('r10')
   })
 
   it('swapSingleDish 优先同类替换且严守忌口与排除列表', () => {
     const constraints: MealConstraints = { restrictions: ['花生', '辣椒'], maxMinutes: 30 }
     const next = swapSingleDish({
-      targetId: 'r02', // 蒜蓉西兰花（素菜）
+      targetId: 'r02',
       currentIds: ['r01', 'r02', 'r09', 'r04'],
       recipes: demoRecipes,
       constraints,
@@ -74,24 +127,60 @@ describe('mealUi 纯逻辑', () => {
       violationFn: checkViolation,
     })
     expect(next).not.toBeNull()
-    expect(next!.id).toBe('r10') // 香菇青菜（素菜且<=30分）
+    expect(next!.id).toBe('r10')
   })
 
-  it('friendlyAgentError 不泄露环境变量或 IP 术语，且支持过敏原澄清胶囊', () => {
+  it('friendlyAgentError 不泄露开发术语；未澄清过敏原绝不提供本地兜底也不被举例词花生误导', () => {
     const notConf = friendlyAgentError({ code: 'AGENT_NOT_CONFIGURED' })
-    expect(notConf.message).not.toMatch(/TARO_APP_|URL|IP/i)
+    expect(notConf.message).not.toMatch(/TARO_APP_|URL|IP|ERR_/i)
     expect(notConf.canFallbackLocal).toBe(true)
 
     const rate = friendlyAgentError({ code: 'RATE_LIMITED' })
-    expect(rate.message).not.toMatch(/IP/i)
+    expect(rate.message).not.toMatch(/IP|ERR_/i)
     expect(rate.canFallbackLocal).toBe(true)
 
-    const clar = friendlyAgentError({ code: 'AGENT_NEEDS_CLARIFICATION', detail: '坚果类不明确' })
-    expect(clar.isClarification).toBe(true)
-    expect(clar.suggestions.length).toBeGreaterThanOrEqual(2)
+    // 后端 detail 含举例词“例如鸡蛋、花生”，但用户原话写的是“某种调料过敏”
+    const vagueSpice = friendlyAgentError(
+      { code: 'AGENT_NEEDS_CLARIFICATION', detail: '请说明本餐需要避开的具体食材（例如鸡蛋、花生），我再配餐。' },
+      '孩子对某种调料过敏',
+    )
+    expect(vagueSpice.isClarification).toBe(true)
+    expect(vagueSpice.canFallbackLocal).toBe(false)
+    expect(vagueSpice.suggestions).toEqual([])
+    expect(vagueSpice.title).not.toContain('坚果')
+
+    // 坚果类澄清选项必须对应原话，不能缩窄成“仅避开花生”或“按家庭默认忌口”
+    const nutClar = friendlyAgentError(
+      { code: 'AGENT_NEEDS_CLARIFICATION', detail: '请说明本餐需要避开的具体食材（例如鸡蛋、花生），我再配餐。' },
+      '今晚4人，对坚果类过敏',
+    )
+    expect(nutClar.isClarification).toBe(true)
+    expect(nutClar.canFallbackLocal).toBe(false)
+    expect(nutClar.suggestions).toContain('避开全部坚果（核桃、腰果、杏仁等）')
+    expect(nutClar.suggestions).toContain('避开全部坚果和花生')
+    expect(nutClar.suggestions.join(' ')).not.toMatch(/仅避开花生|默认忌口/)
+
+    // 澄清替换后应移除模糊短语并明确限制
+    const clarified = applyClarificationToPrompt('今晚4人，对坚果类过敏', '避开全部坚果和花生')
+    const afterHints = parsePromptHints(clarified, demoRecipes)
+    expect(afterHints.unresolvedAllergen).toBeNull()
+    expect(afterHints.restrictions).toEqual(expect.arrayContaining(['坚果', '花生']))
   })
 
-  it('AI_QUICK_CHIPS 提供 4 个短胶囊示例', () => {
+  it('displayDishReason 与 friendlyErrorMessage 输出自然家用中文且不暴露技术代码', () => {
+    expect(displayDishReason('响应家人点菜')).toBe('家人想吃')
+    expect(displayDishReason('兼顾菜品结构与多样性')).toBe('荤素搭配')
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(friendlyErrorMessage(new Error('ERR_NETWORK_TIMEOUT'), '没能连上')).not.toMatch(/ERR_|TIMEOUT/)
+      expect(friendlyErrorMessage(new Error('OWNER_REQUIRED'), '无权限')).toContain('掌勺者')
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('AI_QUICK_CHIPS 提供 4 个口语短胶囊示例', () => {
     expect(AI_QUICK_CHIPS).toHaveLength(4)
     expect(AI_QUICK_CHIPS.every(c => c.label.length <= 14 && c.prompt.length > 5)).toBe(true)
   })

@@ -3,7 +3,7 @@ import type{Recipe,MealRequest,MealPlan,ShoppingList,Ingredient}from'@cooking-at
 import{demoFamilyProfile,demoRecipes,demoSampleCoverIds}from'../state/demo'
 import{mealConstraintViolation,recommendMeal}from'@cooking-atlas/meal-engine'
 import type{MealConstraints}from'@cooking-atlas/meal-engine'
-import{buildShoppingList}from'@cooking-atlas/shopping-engine'
+import{buildShoppingList,FRIDGE_POSSIBLE_NOTE,PANTRY_POSSIBLE_NOTE}from'@cooking-atlas/shopping-engine'
 import type{ShoppingBuildOptions}from'@cooking-atlas/shopping-engine'
 import{apiRequest,getActiveSpaceId,getAccessToken}from'./api'
 
@@ -250,7 +250,8 @@ export const repository={
     return{recipeId:id,recipeTitle:r.title,servings:r.servings||2,plannedServings:input.portions?.[id]||input.servings,source:'library' as const,snapshotIngredients:r.ingredients.map(ingredient=>({...ingredient})),recipeVersion:r.version||1}
    })
    const plan:MealPlan={id:`p${Date.now().toString(36)}-${++nextDemoPlan}`,spaceId:'family-demo',title:input.title,mealType:input.mealType,servings:input.servings,status:'confirmed',items,createdAt:now,confirmedAt:now}
-   cache=writeDemo({...cache,plan});return plan
+   const requests=cache.requests.map(q=>q.status==='submitted'&&q.recipeIds.some(id=>uniqueIds.includes(id))?{...q,status:'included' as const}:q)
+   cache=writeDemo({...cache,plan,requests});return plan
   }
   const portions=Object.entries(input.portions||{}).map(([recipeId,servings])=>({recipeId,servings}))
   const p=await apiRequest<any>('/api/meal-plans','POST',{spaceId:spaceId(),title:input.title,mealType:input.mealType,servings:input.servings,recipeIds:uniqueIds,portions,constraints:input.constraints})
@@ -273,13 +274,15 @@ export const repository={
   if(prestock&&(prestock.fridgeItems?.length||prestock.pantryItems?.length)&&cache.plan?.id===planId){
    const preview=buildShoppingList(cache.plan,prestock)
    const keyOf=(x:{name:string;unit:string})=>x.name.trim().toLowerCase()+'|'+x.unit.trim().toLowerCase()
-   const preNote=new Map(preview.items.filter(x=>x.status==='have').map(x=>[keyOf(x),x.note]))
-   for(const it of list.items){
-    const note=preNote.get(keyOf(it))
-    if(it.status==='needed'&&note!==undefined){
-     try{list=await this.updateShoppingItem(it.id,{status:'have',note})}catch{}
-    }
+   const preNote=new Map(preview.items.filter(x=>x.note===FRIDGE_POSSIBLE_NOTE||x.note===PANTRY_POSSIBLE_NOTE).map(x=>[keyOf(x),x.note]))
+   list={
+    ...list,
+    items:list.items.map(it=>{
+     const note=preNote.get(keyOf(it))
+     return it.status==='needed'&&!it.note&&note!==undefined?{...it,note}:it
+    }),
    }
+   cache={...cache,shopping:list}
   }
   return list
  },

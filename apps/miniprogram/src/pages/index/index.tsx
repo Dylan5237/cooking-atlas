@@ -20,15 +20,18 @@ import { CARD_W, layoutCard, drawCard, getCardCanvas, loadCoverImage, exportCard
 import { mapDraftToForm, parseIngredients, resolveServingsInput } from '../../services/draft'
 import {
   parsePromptHints,
+  composeEffectiveAgentRequest,
+  applyClarificationToPrompt,
   matchRecipeFridgeItems,
   computeExcludedRecipes,
   swapSingleDish,
   friendlyAgentError,
+  friendlyErrorMessage,
 } from '../../services/mealUi'
 import type { FriendlyAgentErrorInfo, QuickChip } from '../../services/mealUi'
 import { dishRole, stapleKind } from '@cooking-atlas/meal-engine'
 import type { MealConstraints } from '@cooking-atlas/meal-engine'
-import { formatShoppingQuantity } from '@cooking-atlas/shopping-engine'
+import { formatShoppingQuantity, isPossibleStockNote } from '@cooking-atlas/shopping-engine'
 import HeroStack from '../../components/HeroStack'
 import MenuTab from '../../components/MenuTab'
 import ConfirmMenuSheet from '../../components/ConfirmMenuSheet'
@@ -44,12 +47,23 @@ type Tab = 'home' | 'menu' | 'shop' | 'profile'
 type SheetKind = null | 'detail' | 'add' | 'browse' | 'review' | 'log' | 'staple'
 type Role = 'owner' | 'member'
 type CoverAction = 'keep' | 'replace' | 'clear'
+type MenuSource = 'none' | 'agent' | 'local' | 'manual'
+
+type AppliedSnapshot = {
+  text: string
+  summaryText: string
+  people: number
+  meal: 'lunch' | 'dinner'
+  stapleOff: boolean
+  stapleId: string | null
+  constraints: MealConstraints
+}
 
 const TAB_TITLES: Record<Tab, string> = {
   home: '我的料理图鉴',
   menu: '今晚吃什么',
-  shop: '采购清单',
-  profile: '家庭与我的',
+  shop: '买菜清单',
+  profile: '我的家庭',
 }
 const CATS = ['全部', '荤菜', '素菜', '汤羹', '主食', '家常菜', '甜品']
 const DEMO_ROLE_KEY = 'cooking-atlas-demo-role'
@@ -58,7 +72,7 @@ const amount = (q: number | null | undefined, u: string) =>
   q == null ? (u === '适量' ? '适量' : '待核对') : `${Number(q.toFixed(2))} ${u}`
 const isH5 = process.env.TARO_ENV === 'h5'
 const isAlipay = process.env.TARO_ENV === 'alipay'
-const STAPLE_SIDE_LABEL: Record<string, string> = { side: '配餐主食', meal: '一餐式主食' }
+const STAPLE_SIDE_LABEL: Record<string, string> = { side: '搭配菜肴的主食', meal: '可单独作为一餐' }
 /** 内联样式里的 rpx：H5 浏览器不认 rpx 单位，须经 pxTransform 换算（H5 → rem，小程序 → rpx） */
 const rpx = (n: number) => Taro.pxTransform(n)
 
@@ -88,6 +102,9 @@ export default function Index() {
   const [demoRole, setDemoRole] = useState<Role>(() =>
     (isDemoMode() ? String(Taro.getStorageSync(DEMO_ROLE_KEY) || 'owner') : 'owner') as Role)
 
+  const isMountedRef = useRef(true)
+  const activeRequestTaskRef = useRef<{ abort?: () => void } | null>(null)
+
   // 顶部轻提示条
   const [toast, setToast] = useState<{
     message: string
@@ -103,9 +120,12 @@ export default function Index() {
     actionLabel?: string,
     onAction?: () => void,
   ) => {
+    if (!isMountedRef.current) return
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ message, tone, actionLabel, onAction })
-    toastTimerRef.current = setTimeout(() => setToast(null), actionLabel ? 3200 : 2400)
+    toastTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setToast(null)
+    }, actionLabel ? 3400 : 2600)
   }
 
   // 图鉴：默认停在第一张有成品照的卡，避免首屏即缺图占位
@@ -119,8 +139,8 @@ export default function Index() {
   // 弹层
   const [sheet, setSheet] = useState<SheetKind>(null)
   const [detailRecipe, setDetailRecipe] = useState<Recipe | null>(null)
-  // 录入表单
-  const [importMode, setImportMode] = useState<'ai' | 'manual'>('ai')
+  // 添加与编辑表单
+  const [importMode, setImportMode] = useState<'ai' | 'manual'>(() => (isDemoMode() ? 'manual' : 'ai'))
   const [aiTitle, setAiTitle] = useState('')
   const [aiText, setAiText] = useState('')
   const [aiImageKey, setAiImageKey] = useState('')
@@ -136,7 +156,8 @@ export default function Index() {
   const [editId, setEditId] = useState('')
 
   // 点菜与双模式
-  const [menuMode, setMenuMode] = useState<'ai' | 'manual'>('ai')
+  const [menuMode, setMenuMode] = useState<'ai' | 'manual'>(() =>
+    (isDemoMode() && String(Taro.getStorageSync(DEMO_ROLE_KEY) || 'owner') === 'member') ? 'manual' : 'ai')
   const [people, setPeople] = useState(4)
   const [meal, setMeal] = useState<'lunch' | 'dinner'>('dinner')
   const [chosen, setChosen] = useState<string[]>([])
@@ -148,33 +169,32 @@ export default function Index() {
   const [stapleOff, setStapleOff] = useState(false)
   const [excludedIds, setExcludedIds] = useState<string[]>([])
   const [reasonMap, setReasonMap] = useState<Record<string, string>>({})
-  const [localResultActive, setLocalResultActive] = useState(false)
+  const [menuSource, setMenuSource] = useState<MenuSource>('none')
 
-  // 确认弹层 3 秒撤回条（index 记录原位置，撤回后放回原处而不是追加到末尾）
+  // 确认弹层撤回条（index 记录原位置，撤回后放回原处）
   const [undoDish, setUndoDish] = useState<{ id: string; title: string; portion: number; wasManual: boolean; wasStaple: boolean; index: number } | null>(null)
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // 录音 / 卡牌
   const [recording, setRecording] = useState(false)
   const [cardBusy, setCardBusy] = useState(false)
-  // 制作记录
+  // 做菜记录
   const [logDishIds, setLogDishIds] = useState<string[]>([])
   const [logRating, setLogRating] = useState(0)
   const [logNotes, setLogNotes] = useState('')
   // 试用码
   const [trialRequired, setTrialRequired] = useState(false)
   const [trialCode, setTrialCode] = useState('')
-  // 自然语言配餐智能体
+  // 搭配请求状态
   const [agentText, setAgentText] = useState('')
   const [agentBusy, setAgentBusy] = useState(false)
-  const [agentStage, setAgentStage] = useState(1)
   const [agentRun, setAgentRun] = useState<AgentRunResult | null>(null)
   const [agentErrorInfo, setAgentErrorInfo] = useState<FriendlyAgentErrorInfo | null>(null)
-  const [agentConstraints, setAgentConstraints] = useState<MealConstraints | null>(null)
+  const [appliedSnapshot, setAppliedSnapshot] = useState<AppliedSnapshot | null>(null)
+  const [pendingClarificationText, setPendingClarificationText] = useState<string | null>(null)
   const [editingPrompt, setEditingPrompt] = useState(false)
   const agentSeqRef = useRef(0)
-  const stageTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
-  // 加入空间
+  // 加入家庭
   const [joinCode, setJoinCode] = useState('')
 
   const refresh = () => setStore(repository.getStore())
@@ -184,18 +204,53 @@ export default function Index() {
   const heroSerial = String(((heroIdx % Math.max(recipes.length, 1)) + 1)).padStart(3, '0')
   const isSampleCover = (id: string) => isDemoMode() && (store.sampleCoverIds || []).includes(id)
   const demoProf = useMemo(() => demoProfile(), [])
+
   const promptHints = useMemo(
     () => parsePromptHints(agentText, recipes, isDemoMode() ? demoProf.pantry : []),
     [agentText, recipes, demoProf],
   )
-  const hardConstraints: MealConstraints = agentConstraints || {
-    restrictions: promptHints.restrictions,
-    maxMinutes: promptHints.maxMinutes,
-    staplePolicy: promptHints.stapleOff ? 'none' : undefined,
-  }
-  const noStaple = stapleOff || hardConstraints.staplePolicy === 'none'
-  const mealConstraints: MealConstraints = { ...hardConstraints, staplePolicy: noStaple ? 'none' : undefined }
+
+  const draftConstraints: MealConstraints = useMemo(() => {
+    const c: MealConstraints = { restrictions: promptHints.restrictions }
+    if (promptHints.maxMinutes !== undefined) c.maxMinutes = promptHints.maxMinutes
+    if (promptHints.vegetarian) c.vegetarian = true
+    if (promptHints.vegan) c.vegan = true
+    if (stapleOff) c.staplePolicy = 'none'
+    return c
+  }, [promptHints, stapleOff])
+
+  const viewingGeneratedMenu =
+    menuMode === 'ai' &&
+    !editingPrompt &&
+    !agentErrorInfo &&
+    (menuSource === 'agent' || menuSource === 'local') &&
+    chosen.length > 0 &&
+    !!appliedSnapshot
+
+  const activeConstraints: MealConstraints = useMemo(() => {
+    if (viewingGeneratedMenu && appliedSnapshot) {
+      const policy = stapleOff || appliedSnapshot.constraints.staplePolicy === 'none' ? 'none' : undefined
+      return policy
+        ? { ...appliedSnapshot.constraints, staplePolicy: policy }
+        : { ...appliedSnapshot.constraints, staplePolicy: undefined }
+    }
+    return draftConstraints
+  }, [viewingGeneratedMenu, appliedSnapshot, stapleOff, draftConstraints])
+
+  const noStaple = stapleOff || activeConstraints.staplePolicy === 'none'
   const menuBusy = busy || agentBusy
+  const hasUnresolvedClarification =
+    !!promptHints.unresolvedAllergen ||
+    (pendingClarificationText !== null && pendingClarificationText === agentText.trim())
+
+  const showResultInAi =
+    menuMode === 'ai' &&
+    !agentBusy &&
+    !agentErrorInfo &&
+    (menuSource === 'agent' || menuSource === 'local') &&
+    chosen.length > 0 &&
+    !editingPrompt
+  const showMenuActionBar = !agentBusy && (menuMode === 'manual' || showResultInAi)
 
   const switchTab = (next: Tab) => {
     setTab(next)
@@ -207,32 +262,52 @@ export default function Index() {
     } catch { /* ignore */ }
   }
 
-  const clearStageTimers = () => {
-    for (const t of stageTimersRef.current) clearTimeout(t)
-    stageTimersRef.current = []
+  const stopActiveAgentRequest = () => {
+    agentSeqRef.current += 1
+    activeRequestTaskRef.current?.abort?.()
+    activeRequestTaskRef.current = null
+    setAgentBusy(false)
   }
 
   const resetMealDraft = () => {
     setChosen([]); setPortions({}); setOrderNote(''); setManualPicks([]); setExcludedIds([])
-    setStapleId(null); setStapleOff(false); setReasonMap({}); setLocalResultActive(false)
-    setAgentConstraints(null); setAgentRun(null); setAgentErrorInfo(null); setEditingPrompt(false)
+    setStapleId(null); setStapleOff(false); setReasonMap({}); setMenuSource('none')
+    setAppliedSnapshot(null); setPendingClarificationText(null)
+    setAgentRun(null); setAgentErrorInfo(null); setEditingPrompt(false)
   }
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      agentSeqRef.current += 1
+      activeRequestTaskRef.current?.abort?.()
+      activeRequestTaskRef.current = null
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
+    }
+  }, [])
 
   /* ---------------- 会话 ---------------- */
   useEffect(() => {
     if (isDemoMode()) { setLoading(false); return }
     ensureSession()
       .then(async s => {
+        if (!isMountedRef.current) return
         setSession(s)
+        if (s.role === 'member') setMenuMode('manual')
         await repository.refresh(); refresh()
         if (s.role === 'owner') await repository.refreshRequests().catch(() => {})
         refresh()
       })
       .catch(e => {
+        if (!isMountedRef.current) return
         if (errText(e) === 'TRIAL_CODE_REQUIRED') { setTrialRequired(true); return }
-        notify('登录失败：' + errText(e), 'warn')
+        notify(friendlyErrorMessage(e, '暂时没连上家庭空间，请稍后再试'), 'warn')
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (isMountedRef.current) setLoading(false)
+      })
   }, [])
 
   /* 封面签名 URL 缓存 */
@@ -243,7 +318,7 @@ export default function Index() {
     Promise.all(missing.map(async r => {
       try { const url = await resolveImageUrl(r.coverKey!, getActiveSpaceId()); return [r.coverKey!, url] as const } catch { return null }
     })).then(pairs => {
-      if (cancelled) return
+      if (cancelled || !isMountedRef.current) return
       const next = { ...covers }
       for (const p of pairs) if (p) next[p[0]] = p[1]
       setCovers(next)
@@ -256,7 +331,6 @@ export default function Index() {
 
   /* ---------------- 图鉴 ---------------- */
   const favorites = useMemo(() => recipes.filter(r => store.favoriteIds.includes(r.id)), [recipes, store.favoriteIds])
-  // 首页小卡栏目：有收藏显示收藏，否则优先展示有成品照的两道
   const showcaseRecipes = useMemo(() => {
     if (favorites.length) return favorites.slice(0, 2)
     return [...recipes]
@@ -264,8 +338,10 @@ export default function Index() {
       .slice(0, 2)
   }, [recipes, favorites, covers])
   const pendingRequests = store.requests.filter(q => q.status === 'submitted' && (isDemoMode() || q.spaceId === session?.space.id))
-  const wishTitles = pendingRequests.flatMap(q => q.recipeIds)
-    .map(id => recipes.find(r => r.id === id)?.title).filter(Boolean) as string[]
+  const wishIds = [...new Set(pendingRequests.flatMap(q => q.recipeIds))]
+  const wishTitles = wishIds
+    .map(id => recipes.find(r => r.id === id)?.title)
+    .filter(Boolean) as string[]
 
   const openDetail = (r: Recipe) => { setDetailRecipe(r); setSheet('detail') }
 
@@ -273,71 +349,99 @@ export default function Index() {
     try {
       const fav = await repository.toggleFavorite(recipeId)
       refresh()
-      notify(fav ? '已加入收藏' : '已取消收藏', 'success')
-    } catch (e) { notify(errText(e), 'warn') }
+      notify(fav ? '已加入收藏' : '已移出收藏', 'success')
+    } catch (e) { notify(friendlyErrorMessage(e, '暂时没能保存收藏'), 'warn') }
   }
 
   const addManualPick = (id: string) => setManualPicks(p => p.includes(id) ? p : [...p, id])
 
+  const guardUnresolvedClarification = (): boolean => {
+    if (!hasUnresolvedClarification) return false
+    setAgentErrorInfo(
+      friendlyAgentError(
+        { code: 'AGENT_NEEDS_CLARIFICATION', detail: promptHints.unresolvedAllergen || '' },
+        agentText,
+      ),
+    )
+    setMenuMode('ai')
+    setEditingPrompt(false)
+    setSheet(null)
+    switchTab('menu')
+    notify('请先写明需要避开的具体食材', 'warn')
+    return true
+  }
+
   const canPickRecipe = (recipeId: string, constraints: MealConstraints) => {
     const violation = repository.recipeConstraintViolation(recipeId, constraints)
     if (!violation) return true
-    Taro.showModal({ title: '无法加入这道菜', content: violation, showCancel: false })
+    Taro.showModal({ title: '这道菜不太合适', content: violation, showCancel: false })
     return false
   }
 
   const pickToOrder = (r: Recipe) => {
-    if (menuBusy || !canPickRecipe(r.id, mealConstraints)) return
+    if (menuBusy || guardUnresolvedClarification() || !canPickRecipe(r.id, activeConstraints)) return
     if (!chosen.includes(r.id)) {
       setChosen(c => [...c, r.id])
       setPortions(p => ({ ...p, [r.id]: people }))
     }
     addManualPick(r.id)
     setExcludedIds(v => v.filter(id => id !== r.id))
+    if (menuSource === 'none') setMenuSource('manual')
     setMenuMode('manual')
     setSheet(null); switchTab('menu')
     notify(`已加入：${r.title}`, 'success')
   }
 
   const toggleBrowsePick = (r: Recipe) => {
-    if (menuBusy) return
+    if (menuBusy || guardUnresolvedClarification()) return
     if (chosen.includes(r.id)) {
       removeDish(r.id)
       return
     }
-    if (!canPickRecipe(r.id, mealConstraints)) return
+    if (!canPickRecipe(r.id, activeConstraints)) return
     setChosen(c => [...c, r.id])
     setPortions(p => ({ ...p, [r.id]: people }))
     addManualPick(r.id)
     setExcludedIds(v => v.filter(id => id !== r.id))
+    if (menuSource === 'none') setMenuSource('manual')
   }
 
   /* ---------------- 主食选择 ---------------- */
   const stapleRecipes = recipes.filter(r => dishRole(r) === 'staple')
-  const wishIds = [...new Set(pendingRequests.flatMap(q => q.recipeIds))]
-  const currentStaple = chosen.map(id => recipes.find(r => r.id === id)).filter(Boolean as any as (x: Recipe | undefined) => x is Recipe)
+  const currentStaple = chosen
+    .map(id => recipes.find(r => r.id === id))
+    .filter((x): x is Recipe => !!x)
     .find(r => dishRole(r) === 'staple')
-  const stapleLabel = noStaple ? '不安排' : currentStaple?.title || '自动'
+  const stapleLabel = noStaple ? '不吃主食' : currentStaple?.title || '帮我选'
+
+  const updateAppliedStaplePolicy = (policy: 'auto' | 'none') => {
+    setAppliedSnapshot(prev => prev
+      ? {
+          ...prev,
+          stapleOff: policy === 'none',
+          constraints: { ...prev.constraints, staplePolicy: policy },
+        }
+      : null)
+  }
 
   const pickStaple = (mode: 'auto' | 'off' | string) => {
     if (menuBusy) return
     const isStapleId = (id: string) => { const r = recipes.find(x => x.id === id); return !!r && dishRole(r) === 'staple' }
     const dropStaples = (ids: string[]) => ids.filter(id => !isStapleId(id))
     if (mode === 'auto') {
-      // 取消显式不安排限制并自动匹配一份可用主食
-      const clearedConstraints = agentConstraints ? { ...agentConstraints, staplePolicy: 'auto' as const } : null
-      if (clearedConstraints) setAgentConstraints(clearedConstraints)
+      updateAppliedStaplePolicy('auto')
       setStapleOff(false)
       setStapleId(null)
       const nextBase = chosen.filter(id => !isStapleId(id) || wishIds.includes(id))
       const hasStaple = nextBase.some(isStapleId)
       if (!hasStaple && (chosen.length > 0 || sheet === 'review')) {
-        const autoCandidate = stapleRecipes.find(r => !repository.recipeConstraintViolation(r.id, clearedConstraints || { restrictions: promptHints.restrictions }))
+        const autoConstraints: MealConstraints = { ...activeConstraints, staplePolicy: 'auto' }
+        const autoCandidate = stapleRecipes.find(r => !repository.recipeConstraintViolation(r.id, autoConstraints))
         if (autoCandidate) {
           setChosen([...nextBase, autoCandidate.id])
           setPortions(p => ({ ...p, [autoCandidate.id]: p[autoCandidate.id] || people }))
           setExcludedIds(v => v.filter(id => id !== autoCandidate.id))
-          setReasonMap(m => ({ ...m, [autoCandidate.id]: '配餐主食 · 自动搭配' }))
+          setReasonMap(m => ({ ...m, [autoCandidate.id]: '配餐主食' }))
         } else {
           setChosen(nextBase)
         }
@@ -346,23 +450,23 @@ export default function Index() {
       }
       setManualPicks(p => p.filter(id => !isStapleId(id) || wishIds.includes(id)))
     } else if (mode === 'off') {
+      updateAppliedStaplePolicy('none')
       setChosen(dropStaples)
       setManualPicks(dropStaples)
       setStapleId(null); setStapleOff(true)
       const wishStaples = wishIds.filter(isStapleId).map(id => recipes.find(x => x.id === id)?.title).filter(Boolean)
-      notify(wishStaples.length ? `已设为不安排主食（未纳入${wishStaples.join('、')}）` : '本餐不安排主食')
+      notify(wishStaples.length ? `这顿不吃主食（没加入${wishStaples.join('、')}）` : '这顿不吃主食')
     } else {
       const r = recipes.find(x => x.id === mode)
-      if (!r || !canPickRecipe(r.id, { ...hardConstraints, staplePolicy: 'auto' })) return
-      if (agentConstraints?.staplePolicy === 'none') {
-        setAgentConstraints({ ...agentConstraints, staplePolicy: 'auto' })
-      }
+      if (!r || !canPickRecipe(r.id, { ...activeConstraints, staplePolicy: 'auto' })) return
+      updateAppliedStaplePolicy('auto')
       setChosen(c => [...new Set([...dropStaples(c), r.id])])
       setManualPicks(p => [...new Set([...dropStaples(p), r.id])])
       setPortions(p => ({ ...p, [r.id]: p[r.id] || people }))
       setStapleId(r.id); setStapleOff(false)
       setExcludedIds(v => v.filter(id => id !== r.id))
-      setReasonMap(m => ({ ...m, [r.id]: '已指定主食' }))
+      setReasonMap(m => ({ ...m, [r.id]: '自己选的主食' }))
+      if (menuSource === 'none') setMenuSource('manual')
     }
     if (sheet === 'staple') {
       setSheet(returnToReview ? 'review' : null)
@@ -384,7 +488,9 @@ export default function Index() {
         wasStaple: stapleId === id,
         index: chosen.findIndex(x => x === id),
       })
-      undoTimerRef.current = setTimeout(() => setUndoDish(null), 3200)
+      undoTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) setUndoDish(null)
+      }, 3200)
     }
     setChosen(c => c.filter(x => x !== id))
     setManualPicks(p => p.filter(x => x !== id))
@@ -409,141 +515,227 @@ export default function Index() {
     setExcludedIds(v => v.filter(id => id !== item.id))
   }
 
-  /* ---------------- 自然语言配餐（状态 A/B/C/D） ---------------- */
+  /* ---------------- 搭配菜单（状态 A/B/C/D） ---------------- */
   const selectQuickChip = (chip: QuickChip) => {
     setAgentText(chip.prompt)
     setAgentErrorInfo(null)
+    setPendingClarificationText(null)
     if (chip.servings) {
       setPeople(chip.servings)
       setPortions(p => { const n = { ...p }; for (const k of Object.keys(n)) n[k] = chip.servings!; return n })
     }
     if (chip.meal) setMeal(chip.meal)
-    if (chip.stapleOff) setStapleOff(true)
-    else setStapleOff(false)
+    setStapleOff(!!chip.stapleOff)
+    if (chip.stapleOff) setStapleId(null)
   }
 
   const handleAgentTextChange = (value: string) => {
+    const prevHints = parsePromptHints(agentText, recipes, isDemoMode() ? demoProf.pantry : [])
+    const nextHints = parsePromptHints(value, recipes, isDemoMode() ? demoProf.pantry : [])
     setAgentText(value)
-    const hints = parsePromptHints(value, recipes, isDemoMode() ? demoProf.pantry : [])
-    if (hints.servings) setPeople(hints.servings)
-    if (hints.meal) setMeal(hints.meal)
-    if (hints.stapleOff !== undefined) setStapleOff(hints.stapleOff)
+    if (pendingClarificationText !== null && value.trim() !== pendingClarificationText) {
+      setPendingClarificationText(null)
+    }
+    if (nextHints.servings !== undefined && nextHints.servings !== prevHints.servings) {
+      setPeople(nextHints.servings)
+      setPortions(p => { const n = { ...p }; for (const k of Object.keys(n)) n[k] = nextHints.servings!; return n })
+    }
+    if (nextHints.meal !== undefined && nextHints.meal !== prevHints.meal) {
+      setMeal(nextHints.meal)
+    }
+    if (nextHints.stapleOff !== prevHints.stapleOff) {
+      setStapleOff(!!nextHints.stapleOff)
+      if (nextHints.stapleOff) setStapleId(null)
+    }
   }
 
-  const cancelAgent = () => {
-    agentSeqRef.current += 1
-    clearStageTimers()
-    setAgentBusy(false)
-    setAgentStage(1)
-    notify('已取消本次配餐')
+  const stopWaitingAgent = () => {
+    stopActiveAgentRequest()
+    notify('已停止等待，你可以改改想法或先自己选菜')
+  }
+
+  const discardDraftAndReturn = () => {
+    if (!appliedSnapshot) {
+      setEditingPrompt(false)
+      return
+    }
+    setAgentText(appliedSnapshot.text)
+    setPeople(appliedSnapshot.people)
+    setMeal(appliedSnapshot.meal)
+    setStapleOff(appliedSnapshot.stapleOff)
+    setStapleId(appliedSnapshot.stapleId)
+    setPortions(p => {
+      const next: Record<string, number> = {}
+      for (const id of chosen) next[id] = p[id] ?? appliedSnapshot.people
+      return next
+    })
+    setPendingClarificationText(null)
+    setAgentErrorInfo(null)
+    setEditingPrompt(false)
+  }
+
+  const handleEditPromptFromError = () => {
+    setAgentErrorInfo(null)
+    setEditingPrompt(true)
+  }
+
+  const handleReturnToLastMenu = () => {
+    if (agentErrorInfo?.isClarification) return
+    setAgentErrorInfo(null)
+    discardDraftAndReturn()
   }
 
   const runAgent = async (overrideText?: string) => {
     if (menuBusy) return
     const text = (overrideText ?? agentText).trim()
-    if (!text) { notify('请先说说人数、口味或忌口', 'warn'); return }
-    if (!recipes.length) { notify('图鉴还没有菜谱', 'warn'); return }
+    if (!text) { notify('先写点这顿想吃什么、几个人吃或忌口吧', 'warn'); return }
+    if (!recipes.length) { notify('图鉴里还没有菜谱，先加几道菜再来搭配', 'warn'); return }
+
+    const hintsForText = parsePromptHints(text, recipes, isDemoMode() ? demoProf.pantry : [])
+    if (hintsForText.unresolvedAllergen) {
+      setPendingClarificationText(text)
+      setAgentErrorInfo(
+        friendlyAgentError(
+          { code: 'AGENT_NEEDS_CLARIFICATION', detail: hintsForText.unresolvedAllergen },
+          text,
+        ),
+      )
+      setEditingPrompt(false)
+      return
+    }
+
+    const customStaple = stapleId ? recipes.find(r => r.id === stapleId) : undefined
+    const stapleMode: 'auto' | 'off' | 'custom' = stapleOff ? 'off' : customStaple ? 'custom' : 'auto'
+    const effectiveRequest = composeEffectiveAgentRequest(
+      text,
+      { people, meal, stapleMode, stapleTitle: customStaple?.title },
+      recipes,
+    )
 
     const seq = ++agentSeqRef.current
-    clearStageTimers()
     setAgentErrorInfo(null)
+    setPendingClarificationText(null)
     setEditingPrompt(false)
     setAgentBusy(true)
-    setAgentStage(1)
-
-    stageTimersRef.current.push(
-      setTimeout(() => { if (agentSeqRef.current === seq) setAgentStage(2) }, 2200),
-      setTimeout(() => { if (agentSeqRef.current === seq) setAgentStage(3) }, 5200),
-    )
 
     try {
       const run = await runFamilyAgentRequest({
-        request: text,
+        request: effectiveRequest,
         recipes,
         profile: isDemoMode() ? demoProf : spaceProfile(session?.space.name || '我的家庭', people),
         favoriteRecipeIds: store.favoriteIds,
         recentRecipeIds: store.cookingLogs.slice(0, 5).map(l => l.recipeId),
         pendingRequests: pendingRequests.map(q => ({ memberName: '家人', recipeIds: q.recipeIds, note: q.note })),
+        onTask: task => { activeRequestTaskRef.current = task },
       })
-      if (agentSeqRef.current !== seq) return
+      if (!isMountedRef.current || agentSeqRef.current !== seq) return
+      activeRequestTaskRef.current = null
       const proposal = run.proposal
       if (run.status === 'failed' || !proposal) {
-        setAgentErrorInfo(friendlyAgentError({ code: 'AGENT_EMPTY_RESPONSE', detail: run.reason || run.reply }))
+        setAgentErrorInfo(friendlyAgentError({ code: 'AGENT_EMPTY_RESPONSE', detail: run.reason || run.reply }, text))
         return
       }
-      const ids = [...new Set(proposal.items.map(i => i.recipeId))]
+      let ids = [...new Set(proposal.items.map(i => i.recipeId))]
       const constraints: MealConstraints = proposal.staplePolicy === 'none'
-        ? { ...proposal.constraints, staplePolicy: 'none' } : proposal.constraints
+        ? { ...proposal.constraints, staplePolicy: 'none' }
+        : proposal.constraints
+
+      if (stapleMode === 'custom' && customStaple && !repository.recipeConstraintViolation(customStaple.id, { ...constraints, staplePolicy: 'auto' })) {
+        if (!ids.includes(customStaple.id)) {
+          ids = [...ids.filter(id => {
+            const r = recipes.find(x => x.id === id)
+            return !r || dishRole(r) !== 'staple' || wishIds.includes(id)
+          }), customStaple.id]
+        }
+      }
+
       const violation = ids.map(id => repository.recipeConstraintViolation(id, constraints)).find(Boolean)
       if (!ids.length || violation) {
-        setAgentErrorInfo(friendlyAgentError({ code: 'AGENT_EMPTY_RESPONSE', detail: violation || '没有符合条件的可用菜谱' }))
+        setAgentErrorInfo(friendlyAgentError({ code: 'AGENT_EMPTY_RESPONSE', detail: violation || '图鉴里暂时没有符合条件的菜谱' }, text))
         return
       }
-      setAgentStage(3)
+
+      const resolvedStapleId = ids.find(id => {
+        const r = recipes.find(x => x.id === id)
+        return !!r && dishRole(r) === 'staple'
+      }) || null
+      const isFallbackRun = !!run.usedFallback || run.model.calls === 0
+      const reasonEntries = Object.fromEntries(proposal.items.map(i => [i.recipeId, i.reason]))
+      if (stapleMode === 'custom' && customStaple && ids.includes(customStaple.id)) {
+        reasonEntries[customStaple.id] = '自己选的主食'
+      }
+
       setAgentRun(run)
-      setLocalResultActive(true)
-      setAgentConstraints(proposal.constraints)
+      setMenuSource(isFallbackRun ? 'local' : 'agent')
       setMeal(proposal.mealType)
       setPeople(proposal.servings)
       setChosen(ids)
       setPortions(Object.fromEntries(ids.map(id => [id, proposal.servings])))
       setManualPicks(proposal.items.filter(i => i.reason === '响应家人点菜').map(i => i.recipeId))
       setExcludedIds([])
-      setStapleId(proposal.stapleRecipeId || null)
+      setStapleId(stapleMode === 'custom' && customStaple && ids.includes(customStaple.id) ? customStaple.id : (proposal.stapleRecipeId || null))
       setStapleOff(proposal.staplePolicy === 'none')
-      setReasonMap(Object.fromEntries(proposal.items.map(i => [i.recipeId, i.reason])))
-      notify(`已配好 ${ids.length} 项菜单`, 'success')
+      setReasonMap(reasonEntries)
+      setAppliedSnapshot({
+        text,
+        summaryText: text,
+        people: proposal.servings,
+        meal: proposal.mealType,
+        stapleOff: proposal.staplePolicy === 'none',
+        stapleId: stapleMode === 'custom' && customStaple && ids.includes(customStaple.id) ? customStaple.id : resolvedStapleId,
+        constraints,
+      })
+      notify(isFallbackRun ? `已按现有菜谱搭好 ${ids.length} 项` : `已经搭好 ${ids.length} 项菜单`, 'success')
     } catch (e) {
-      if (agentSeqRef.current !== seq) return
-      setAgentErrorInfo(friendlyAgentError(e))
+      if (!isMountedRef.current || agentSeqRef.current !== seq) return
+      activeRequestTaskRef.current = null
+      const info = friendlyAgentError(e, text)
+      if ((e as any)?.code === 'AGENT_NEEDS_CLARIFICATION') {
+        setPendingClarificationText(text)
+      }
+      setAgentErrorInfo(info)
     } finally {
-      clearStageTimers()
-      if (agentSeqRef.current === seq) setAgentBusy(false)
+      if (isMountedRef.current && agentSeqRef.current === seq) {
+        activeRequestTaskRef.current = null
+        setAgentBusy(false)
+      }
     }
   }
 
-  /** 本地规则引擎兜底配餐：不锁死流程，异常时一键出结果 */
+  /** 按现有菜谱基础搭配（仅非澄清异常时提供，严格使用用户最后明确选择） */
   const fallbackLocalRecommend = async () => {
-    const hints = parsePromptHints(agentText, recipes, isDemoMode() ? demoProf.pantry : [])
-    const targetServings = hints.servings ?? people
-    const targetMeal = hints.meal ?? meal
-    const targetNoStaple = hints.stapleOff ?? noStaple
+    if (guardUnresolvedClarification()) return
     const nextConstraints: MealConstraints = {
-      restrictions: hints.restrictions,
-      maxMinutes: hints.maxMinutes,
-      staplePolicy: targetNoStaple ? 'none' : undefined,
+      ...draftConstraints,
+      staplePolicy: stapleOff ? 'none' : undefined,
     }
     setAgentErrorInfo(null)
     setEditingPrompt(false)
-    setAgentConstraints(nextConstraints)
-    setPeople(targetServings)
-    setMeal(targetMeal)
-    setStapleOff(targetNoStaple)
-    await runLocalRecommend(targetServings, targetMeal, nextConstraints)
+    await runLocalRecommend(people, meal, nextConstraints)
   }
 
-  const applyClarification = (suggestion: string) => {
-    const base = agentText.trim()
-    const next = base ? `${base}，${suggestion}` : suggestion
+  const applyClarification = (choice: string) => {
+    const next = applyClarificationToPrompt(agentText, choice)
     setAgentText(next)
+    setPendingClarificationText(null)
     setAgentErrorInfo(null)
     runAgent(next)
   }
 
   const swapDish = (targetId: string) => {
-    if (menuBusy) return
+    if (menuBusy || guardUnresolvedClarification()) return
     const next = swapSingleDish({
       targetId,
       currentIds: chosen,
       recipes,
-      constraints: mealConstraints,
+      constraints: activeConstraints,
       excludedIds,
       favoriteIds: store.favoriteIds,
       recentIds: store.cookingLogs.slice(0, 5).map(l => l.recipeId),
       violationFn: (id, c) => repository.recipeConstraintViolation(id, c),
     })
     if (!next) {
-      notify('暂无同类型可替换菜品', 'warn')
+      notify('同类型的菜已经都看过了，暂时没有其他可换的', 'warn')
       return
     }
     setChosen(c => c.map(id => (id === targetId ? next.id : id)))
@@ -556,11 +748,11 @@ export default function Index() {
     })
     setManualPicks(p => [...p.filter(id => id !== targetId), next.id])
     setExcludedIds(v => [...new Set([...v.filter(id => id !== next.id), targetId])])
-    setReasonMap(m => ({ ...m, [next.id]: '同类换菜' }))
-    notify(`已换为「${next.title}」`, 'success')
+    setReasonMap(m => ({ ...m, [next.id]: '刚换的这道' }))
+    notify(`已经换成「${next.title}」`, 'success')
   }
 
-  /* ---------------- 录入 / 编辑 / 删除 ---------------- */
+  /* ---------------- 添加 / 编辑 / 删除菜谱 ---------------- */
   const openAdd = (r?: Recipe) => {
     if (r) {
       setEditId(r.id); setImportMode('manual')
@@ -570,7 +762,7 @@ export default function Index() {
       setMServings(String(r.servings || 2)); setMMinutes(String(r.cookingMinutes || 0)); setMCategory(r.category || '家常菜')
       setAiImageKey(''); setAiPreview(r.coverUrl || ''); setCoverAction('keep')
     } else {
-      setEditId(''); setImportMode('ai')
+      setEditId(''); setImportMode(isDemoMode() ? 'manual' : 'ai')
       setAiTitle(''); setAiText(''); setAiImageKey(''); setAiPreview('')
       setMTitle(''); setMDesc(''); setMIng(''); setMSteps(''); setMServings('2'); setMMinutes('15'); setMCategory('家常菜')
       setCoverAction('keep')
@@ -591,15 +783,14 @@ export default function Index() {
       if (isH5) {
         const photo = await choosePhotoH5()
         if (isDemoMode()) { setAiPreview(photo.dataUrl); setAiImageKey(''); setCoverAction('replace'); return }
-        Taro.showLoading({ title: '上传中' })
+        Taro.showLoading({ title: '正在上传照片' })
         const up = await uploadImageH5(photo.file, getActiveSpaceId())
         setAiPreview(photo.dataUrl); setAiImageKey(up.key); setCoverAction('replace')
-        Taro.hideLoading(); notify('照片已上传', 'success')
+        Taro.hideLoading(); notify('照片传好了', 'success')
         return
       }
       let local = ''
       let size = 0
-      // 支付宝端使用 chooseImage，微信端优先使用 chooseMedia
       if (isAlipay || typeof Taro.chooseMedia !== 'function') {
         const res = await Taro.chooseImage({ count: 1, sourceType: ['album', 'camera'], sizeType: ['compressed'] }) as any
         local = res.tempFilePaths?.[0] || res.apFilePaths?.[0] || ''
@@ -610,17 +801,18 @@ export default function Index() {
         size = res.tempFiles[0].size || 0
       }
       if (!local) return
-      if (size > 5 * 1024 * 1024) { notify('请选择 5 MB 内的图片', 'warn'); return }
+      if (size > 5 * 1024 * 1024) { notify('请选 5 MB 以内的照片', 'warn'); return }
       if (isDemoMode()) { setAiPreview(local); setAiImageKey(''); setCoverAction('replace'); return }
-      Taro.showLoading({ title: '上传中' })
+      Taro.showLoading({ title: '正在上传照片' })
       const up = await uploadImage(local, getActiveSpaceId())
       setAiPreview(local); setAiImageKey(up.key); setCoverAction('replace')
-      Taro.hideLoading(); notify('照片已上传', 'success')
+      Taro.hideLoading(); notify('照片传好了', 'success')
     } catch (e) {
       Taro.hideLoading()
       const msg = errText(e)
-      if (msg === 'PHOTO_INVALID') notify('请选 5MB 内 JPG/PNG/WebP', 'warn')
-      else if (msg !== 'NO_FILE' && !/cancel/i.test(msg)) notify('照片上传失败：' + msg, 'warn')
+      if (msg !== 'NO_FILE' && !/cancel/i.test(msg)) {
+        notify(friendlyErrorMessage(e, '照片没上传成功，可以换一张再试'), 'warn')
+      }
     }
   }
 
@@ -629,12 +821,12 @@ export default function Index() {
   const parseAI = async () => {
     if (isDemoMode()) {
       switchImportMode('manual')
-      notify('演示模式已转手动核对')
+      notify('可以直接在这里手写菜谱')
       return
     }
-    if (!aiTitle.trim() && !aiImageKey) { notify('请先写菜名或上传照片', 'warn'); return }
+    if (!aiTitle.trim() && !aiImageKey) { notify('先写一下菜名，或者上传一张照片', 'warn'); return }
     try {
-      Taro.showLoading({ title: 'AI 整理中' })
+      Taro.showLoading({ title: '正在整理菜谱' })
       const res = await apiRequest<{ draft: any }>('/api/ai/recipe-draft', 'POST', {
         spaceId: getActiveSpaceId(),
         text: (aiTitle ? `菜名：${aiTitle}\n` : '') + aiText,
@@ -649,20 +841,24 @@ export default function Index() {
       setMSteps(form.stepsText)
       setMDesc(form.note)
       setImportMode('manual')
-      Taro.hideLoading(); notify('草稿已生成，请核对', 'success')
+      Taro.hideLoading(); notify('草稿整理好了，核对一下就能保存', 'success')
     } catch (e) {
       Taro.hideLoading()
-      Taro.showModal({ title: 'AI 暂不可用', content: errText(e) + '（输入已保留，可切手动）', showCancel: false })
+      Taro.showModal({
+        title: '暂时没法自动整理',
+        content: '你写的内容都留着，可以先切到「直接手写」自己填好保存。',
+        showCancel: false,
+      })
     }
   }
 
   const saveRecipe = async () => {
-    if (!isOwner) { notify('仅掌勺者可录入', 'warn'); return }
-    if (!mTitle.trim()) { notify('请填写菜名', 'warn'); return }
+    if (!isOwner) { notify('只有掌勺者可以添加或修改菜谱', 'warn'); return }
+    if (!mTitle.trim()) { notify('请先写一下菜名', 'warn'); return }
     const ingredients = parseIngredients(mIng)
-    if (!ingredients.length) { notify('请至少填写一项食材', 'warn'); return }
+    if (!ingredients.length) { notify('请至少填一项食材', 'warn'); return }
     const servings = resolveServingsInput(mServings)
-    if (!servings) { notify('请补充原配方份数', 'warn'); return }
+    if (!servings) { notify('请填一下这份菜谱可做几人份', 'warn'); return }
     const steps = mSteps.split('\n').map(s => s.trim()).filter(Boolean).map(content => ({ content }))
     const payload = {
       title: mTitle.trim(),
@@ -683,16 +879,18 @@ export default function Index() {
       else await repository.createRecipe(payload as any)
       await repository.refresh(); refresh()
       setHeroIdx(0); setSheet(null); switchTab('home')
-      notify(editId ? '已更新这张卡' : '新卡已收进图鉴', 'success')
-    } catch (e) { notify('保存失败：' + errText(e), 'warn') } finally { setBusy(false) }
+      notify(editId ? '菜谱已经更新好了' : '新菜谱已收进图鉴', 'success')
+    } catch (e) {
+      notify(friendlyErrorMessage(e, '暂时没保存成功，请再试一次'), 'warn')
+    } finally { setBusy(false) }
   }
 
   const deleteCurrentRecipe = async () => {
     if (!editId || !isOwner) return
     const title = mTitle.trim() || '这道菜谱'
     const modal = await Taro.showModal({
-      title: '确认删除菜谱',
-      content: `删除「${title}」后将从图鉴和收藏中移除，已确认的历史采购快照不受影响。`,
+      title: '确认删掉这道菜谱？',
+      content: `删掉「${title}」后，图鉴和收藏里都会移出；之前已经确认的买菜清单不受影响。`,
       confirmText: '确认删除',
     })
     if (!modal.confirm) return
@@ -703,8 +901,10 @@ export default function Index() {
       setHeroIdx(0)
       setSheet(null)
       refresh()
-      notify(`已删除「${title}」`)
-    } catch (e) { notify('删除失败：' + errText(e), 'warn') } finally { setBusy(false) }
+      notify(`已经删掉「${title}」`)
+    } catch (e) {
+      notify(friendlyErrorMessage(e, '暂时没删掉，请再试一次'), 'warn')
+    } finally { setBusy(false) }
   }
 
   /* ---------------- 点菜 ---------------- */
@@ -726,13 +926,13 @@ export default function Index() {
   }
 
   const runLocalRecommend = async (overridePeople?: number, overrideMeal?: 'lunch' | 'dinner', overrideConstraints?: MealConstraints) => {
-    if (menuBusy) return
+    if (menuBusy || guardUnresolvedClarification()) return
     try {
       setBusy(true)
       const protect = computeProtect()
       const useServings = overridePeople ?? people
       const useMeal = overrideMeal ?? meal
-      const useConstraints = overrideConstraints ?? mealConstraints
+      const useConstraints = overrideConstraints ?? activeConstraints
       const rec = await repository.recommend({
         servings: useServings,
         mealType: useMeal,
@@ -745,17 +945,26 @@ export default function Index() {
       setChosen(ids)
       setPortions(Object.fromEntries(ids.map(id => [id, useServings])))
       setAgentRun(null)
-      setLocalResultActive(true)
+      setMenuSource('local')
       setReasonMap(Object.fromEntries(rec.items.map(x => [x.recipeId, x.reason])))
+      setAppliedSnapshot({
+        text: agentText,
+        summaryText: agentText.trim() || `${useServings}人${useMeal === 'dinner' ? '晚餐' : '午餐'}`,
+        people: useServings,
+        meal: useMeal,
+        stapleOff: useConstraints.staplePolicy === 'none',
+        stapleId,
+        constraints: useConstraints,
+      })
       refresh()
-      notify(`已搭好 ${rec.items.length} 项菜单`, 'success')
+      notify(`已经搭好 ${rec.items.length} 项菜单`, 'success')
     } catch (e) {
-      notify('推荐失败：' + errText(e), 'warn')
+      notify(friendlyErrorMessage(e, '暂时没能搭配出来，换个条件试试'), 'warn')
     } finally { setBusy(false) }
   }
 
   const reroll = async () => {
-    if (menuBusy) return
+    if (menuBusy || guardUnresolvedClarification()) return
     try {
       setBusy(true)
       const protect = computeProtect()
@@ -765,42 +974,55 @@ export default function Index() {
         protect,
         current: chosen,
         excludedIds,
-        constraints: mealConstraints,
+        constraints: activeConstraints,
         ...stapleIntent(),
       })
       const ids = rec.items.map(x => x.recipeId)
       setChosen(ids)
       setPortions(Object.fromEntries(ids.map(id => [id, people])))
       setAgentRun(null)
-      setLocalResultActive(true)
+      setMenuSource(menuMode === 'ai' ? 'local' : 'manual')
       setReasonMap(Object.fromEntries(rec.items.map(x => [x.recipeId, x.reason])))
-      if (!ids.length) notify('暂无符合本餐要求的菜', 'warn')
-      else if (rec.changed > 0) notify(`已换 ${rec.changed} 道，保留指定菜品`, 'success')
-      else notify('暂无更多同类可换菜品')
+      if (menuMode === 'ai') {
+        setAppliedSnapshot(prev => ({
+          text: prev?.text ?? agentText,
+          summaryText: prev?.summaryText ?? (agentText.trim() || `${people}人${meal === 'dinner' ? '晚餐' : '午餐'}`),
+          people,
+          meal,
+          stapleOff: noStaple,
+          stapleId,
+          constraints: activeConstraints,
+        }))
+      }
+      if (!ids.length) notify('图鉴里暂时没有符合条件的菜', 'warn')
+      else if (rec.changed > 0) notify(`换了 ${rec.changed} 道菜，保留了家人想吃和指定的菜`, 'success')
+      else notify('同类型的菜都在这里了，暂时没有更多可换的')
     } catch (e) {
-      notify('换桌失败：' + errText(e), 'warn')
+      notify(friendlyErrorMessage(e, '没能换一桌，请稍后再试'), 'warn')
     } finally { setBusy(false) }
   }
 
   const submitOrder = async () => {
     if (menuBusy) return
-    if (!isDemoMode() && !session) { notify('尚未登录', 'warn'); return }
-    if (!chosen.length) { notify('请先选择想吃的菜', 'warn'); return }
+    if (!isDemoMode() && !session) { notify('请先进入家庭图鉴', 'warn'); return }
+    if (!chosen.length) { notify('先挑几道想吃的菜吧', 'warn'); return }
     try {
       setBusy(true)
       await repository.submitMealRequest({ mealType: meal, servings: people, recipeIds: chosen, note: orderNote })
       resetMealDraft(); refresh()
-      notify('已提交点菜，等掌勺者确认', 'success')
-    } catch (e) { notify('提交失败：' + errText(e), 'warn') } finally { setBusy(false) }
+      notify('已经告诉掌勺者了，等确认后就会安排', 'success')
+    } catch (e) {
+      notify(friendlyErrorMessage(e, '没能发出去，请再试一次'), 'warn')
+    } finally { setBusy(false) }
   }
 
   const confirmPlan = async () => {
-    if (menuBusy) return
-    if (!isOwner) { notify('仅掌勺者可确认菜单', 'warn'); return }
-    if (!chosen.length) { notify('请先选菜', 'warn'); return }
+    if (menuBusy || guardUnresolvedClarification()) return
+    if (!isOwner) { notify('只有掌勺者可以确认最终菜单', 'warn'); return }
+    if (!chosen.length) { notify('请至少保留一道菜再确认', 'warn'); return }
     const prestock = (menuMode === 'ai' || agentText.trim().length > 0)
       ? { fridgeItems: promptHints.fridgeItems, pantryItems: promptHints.pantryItems }
-      : undefined
+      : (isDemoMode() ? { pantryItems: demoProf.pantry } : undefined)
     try {
       setBusy(true)
       const plan = await repository.confirmPlan({
@@ -809,7 +1031,7 @@ export default function Index() {
         servings: people,
         recipeIds: chosen,
         portions,
-        constraints: { ...mealConstraints, excludedRecipeIds: [...(mealConstraints.excludedRecipeIds || []), ...excludedIds] },
+        constraints: { ...activeConstraints, excludedRecipeIds: [...(activeConstraints.excludedRecipeIds || []), ...excludedIds] },
       })
       setSheet(null)
       switchTab('shop')
@@ -817,9 +1039,13 @@ export default function Index() {
       const list = await repository.generateShopping(plan.id, prestock)
       refresh()
       const neededCount = list.items.filter(i => i.status === 'needed').length
-      notify(`清单已生成（待购 ${neededCount} 项）`, 'success')
+      notify(`菜单已确认，列好 ${neededCount} 项要买的食材`, 'success')
     } catch (e) {
-      Taro.showModal({ title: '确认失败', content: String((e as { detail?: unknown })?.detail || errText(e)), showCancel: false })
+      Taro.showModal({
+        title: '还不能确认这桌菜单',
+        content: friendlyErrorMessage(e, '有些菜和家人的忌口或要求冲突，请检查后再确认'),
+        showCancel: false,
+      })
     } finally { setBusy(false) }
   }
 
@@ -832,99 +1058,106 @@ export default function Index() {
       setBusy(true)
       const list = await repository.generateShopping(planId)
       refresh()
-      notify(`清单已生成（待购 ${list.items.filter(i => i.status === 'needed').length} 项）`, 'success')
+      notify(`买菜清单准备好了（要买 ${list.items.filter(i => i.status === 'needed').length} 项）`, 'success')
     } catch (e) {
-      notify('生成失败：' + errText(e), 'warn')
+      notify(friendlyErrorMessage(e, '没能生成买菜清单，请再试一次'), 'warn')
     } finally { setBusy(false) }
   }
 
   const togglePurchased = async (item: ShoppingItem) => {
-    if (!isOwner) { notify('清单由掌勺者维护', 'warn'); return }
+    if (!isOwner) { notify('可以查看和复制清单；买齐勾选由掌勺者来操作', 'warn'); return }
     const next = item.status === 'purchased' ? 'needed' : 'purchased'
     try {
-      await repository.updateShoppingItem(item.id, { status: next, note: undefined })
+      await repository.updateShoppingItem(item.id, { status: next, note: next === 'needed' ? undefined : item.note })
       refresh()
-    } catch (e) { notify(errText(e), 'warn') }
+    } catch (e) { notify(friendlyErrorMessage(e, '状态没更新成功'), 'warn') }
   }
 
   const markHave = async (item: ShoppingItem) => {
-    if (!isOwner) { notify('清单由掌勺者维护', 'warn'); return }
+    if (!isOwner) { notify('可以查看和复制清单；库存核对由掌勺者来操作', 'warn'); return }
     try {
-      await repository.updateShoppingItem(item.id, { status: 'have', note: '家中已有' })
+      await repository.updateShoppingItem(item.id, { status: 'have', note: '家里有' })
       refresh()
-      notify(`「${item.name}」已标为家中已有`)
-    } catch (e) { notify(errText(e), 'warn') }
+      notify(`已把「${item.name}」标为家里有`)
+    } catch (e) { notify(friendlyErrorMessage(e, '没标成功，请再试一次'), 'warn') }
   }
 
   const undoReady = async (item: ShoppingItem) => {
-    if (!isOwner) { notify('清单由掌勺者维护', 'warn'); return }
+    if (!isOwner) { notify('只有掌勺者可以调整清单状态', 'warn'); return }
     try {
       await repository.updateShoppingItem(item.id, { status: 'needed', note: undefined })
       refresh()
-      notify(`已撤回「${item.name}」`)
-    } catch (e) { notify(errText(e), 'warn') }
+      notify(`已撤回「${item.name}」，重新放回待买`)
+    } catch (e) { notify(friendlyErrorMessage(e, '没撤回成功，请再试一次'), 'warn') }
   }
 
   const copyShopping = () => {
     if (!shopping) return
     const needed = shopping.items.filter(i => i.status === 'needed')
     if (!needed.length) {
-      notify('所有食材已备齐，无需复制')
+      notify('家里和采购的食材都齐了，不用复制')
       return
     }
-    const lines = needed.map(i => `${i.name} ${formatShoppingQuantity(i.quantity, i.unit)}`)
+    const lines = needed.map(i => {
+      const qty = formatShoppingQuantity(i.quantity, i.unit)
+      const hint = isPossibleStockNote(i.note) ? `（${i.note!.replace(' · 请核对够不够', '，核对够不够')}）` : ''
+      return `${i.name} ${qty}${hint}`
+    })
     Taro.setClipboardData({
       data: (plan ? plan.title + '\n' : '') + lines.join('\n'),
-      success: () => notify(`已复制 ${needed.length} 项待购清单`, 'success'),
+      success: () => notify(`已复制 ${needed.length} 项买菜清单`, 'success'),
     })
   }
 
-  /* ---------------- 语音 / 卡牌 / 记录 ---------------- */
+  /* ---------------- 语音 / 菜谱图片 / 做菜记录 ---------------- */
   const toggleRecord = async () => {
     if (isH5 || typeof Taro.getRecorderManager !== 'function') {
-      notify('当前端暂不支持录音，请用文字描述')
+      notify('暂时不能录音，可以直接打字输入')
       return
     }
-    if (isDemoMode()) { notify('演示模式暂不支持语音'); return }
-    if (!session) { notify('尚未登录', 'warn'); return }
+    if (isDemoMode()) { notify('演示版暂时不能录音，请直接打字输入'); return }
+    if (!session) { notify('请先进入家庭图鉴', 'warn'); return }
     if (recording || isRecording()) {
       try {
-        Taro.showLoading({ title: '转写中' })
+        Taro.showLoading({ title: '正在识别语音' })
         const { tempFilePath } = await stopRecording()
         setRecording(false)
         const text = await transcribeRecording(tempFilePath)
         setAiText(v => (v ? v + '\n' : '') + text)
-        Taro.hideLoading(); notify('已转写', 'success')
+        Taro.hideLoading(); notify('语音转成文字了', 'success')
       } catch (e) {
         Taro.hideLoading(); setRecording(false)
         const msg = errText(e)
-        if (msg.includes('STT_PROVIDER_NOT_CONFIGURED')) Taro.showModal({ title: '语音转写未配置', content: '请改用文字描述。', showCancel: false })
-        else notify('语音失败：' + msg, 'warn')
+        if (msg.includes('STT_PROVIDER_NOT_CONFIGURED')) {
+          Taro.showModal({ title: '暂时不能识别语音', content: '请改用文字输入做法。', showCancel: false })
+        } else {
+          notify(friendlyErrorMessage(e, '这次没听清，请改用文字输入'), 'warn')
+        }
       }
       return
     }
     try {
       const setting = await Taro.getSetting()
       if (setting.authSetting['scope.record'] === false) {
-        const modal = await Taro.showModal({ title: '需要麦克风权限', content: '语音描述需要录音权限，请在设置中开启。', confirmText: '去设置' })
+        const modal = await Taro.showModal({ title: '需要打开麦克风', content: '用语音描述菜谱需要麦克风权限，去设置里打开吗？', confirmText: '去设置' })
         if (modal.confirm) {
           const opened = await Taro.openSetting()
-          if (!opened.authSetting?.['scope.record']) { notify('未获得录音权限，请改用文字', 'warn'); return }
+          if (!opened.authSetting?.['scope.record']) { notify('没有打开麦克风权限，请改用文字输入', 'warn'); return }
         } else return
       }
-      startRecording(); setRecording(true); notify('录音中，再点一次结束')
-    } catch (e) { setRecording(false); notify('无法启动录音：' + errText(e), 'warn') }
+      startRecording(); setRecording(true); notify('正在听你说话，再点一次结束')
+    } catch (e) { setRecording(false); notify('暂时无法录音，请直接打字输入', 'warn') }
   }
 
   const exportCard = async (r: Recipe) => {
     if (cardBusy) return
     setCardBusy(true)
     try {
-      Taro.showLoading({ title: '生成菜谱卡' })
+      Taro.showLoading({ title: '正在生成菜谱图片' })
       if (isH5) {
         const coverUrl = r.coverKey ? (covers[r.coverKey] || await resolveImageUrl(r.coverKey).catch(() => '')) : (r.coverUrl || '')
         await exportCardH5(r, coverUrl || undefined)
-        Taro.hideLoading(); notify('PNG 已生成，请在浏览器下载查看', 'success')
+        Taro.hideLoading(); notify('菜谱图片已生成，已开始下载', 'success')
         return
       }
       const winInfo = Taro.getWindowInfo ? Taro.getWindowInfo() : Taro.getSystemInfoSync()
@@ -938,12 +1171,10 @@ export default function Index() {
       drawCard(ctx, r, layout, dpr, cover)
       const filePath = await exportCardImage(canvas, CARD_W, layout.height, dpr)
       await saveCardToAlbum(filePath)
-      Taro.hideLoading(); notify('菜谱卡已保存到相册', 'success')
+      Taro.hideLoading(); notify('菜谱图片已保存到相册', 'success')
     } catch (e) {
       Taro.hideLoading()
-      const msg = errText(e)
-      if (msg === 'ALBUM_PERMISSION_DENIED') notify('未获得相册权限', 'warn')
-      else notify('生成失败：' + msg, 'warn')
+      notify(friendlyErrorMessage(e, '图片没生成成功，请再试一次'), 'warn')
     } finally { setCardBusy(false) }
   }
 
@@ -956,7 +1187,7 @@ export default function Index() {
 
   const saveLog = async () => {
     if (!plan) return
-    if (!logDishIds.length) { notify('请勾选本次做过的菜', 'warn'); return }
+    if (!logDishIds.length) { notify('先勾出这次实际做了哪几道菜', 'warn'); return }
     try {
       setBusy(true)
       for (const recipeId of logDishIds) {
@@ -966,44 +1197,58 @@ export default function Index() {
         })
       }
       setLogNotes(''); setSheet(null); refresh()
-      notify(`已记录 ${logDishIds.length} 道菜的制作`, 'success')
-    } catch (e) { notify('保存失败：' + errText(e), 'warn') } finally { setBusy(false) }
+      notify(`记好啦，保存了 ${logDishIds.length} 道菜的做菜记录`, 'success')
+    } catch (e) {
+      notify(friendlyErrorMessage(e, '记录没保存成功，请再试一次'), 'warn')
+    } finally { setBusy(false) }
   }
 
-  /* ---------------- 空间 / 试用 ---------------- */
+  /* ---------------- 家庭空间 / 试用 ---------------- */
   const submitTrialCode = async () => {
-    if (!trialCode.trim()) { notify('请输入试用码', 'warn'); return }
+    if (!trialCode.trim()) { notify('请先输入试用码', 'warn'); return }
     try {
       setBusy(true); setLoading(true)
       await loginWithTrialCode(trialCode)
       const s = await ensureSession()
       setSession(s); setTrialRequired(false); setTrialCode('')
+      if (s.role === 'member') setMenuMode('manual')
       await repository.refresh(); refresh()
       if (s.role === 'owner') await repository.refreshRequests().catch(() => {})
-      refresh(); notify('已进入「' + s.space.name + '」', 'success')
+      refresh(); notify('欢迎来到「' + s.space.name + '」', 'success')
     } catch (e) {
       const msg = errText(e)
-      if (msg === 'TRIAL_LOGIN_DISABLED') Taro.showModal({ title: '试用入口未开启', content: '请配置应用密钥或联系管理员。', showCancel: false })
-      else if (msg === 'TRIAL_CODE_INVALID') notify('试用码不正确', 'warn')
-      else notify('登录失败：' + msg, 'warn')
+      if (msg === 'TRIAL_LOGIN_DISABLED') Taro.showModal({ title: '暂未开放试用码进入', content: '请联系家庭图鉴的创建人。', showCancel: false })
+      else notify(friendlyErrorMessage(e, '没能进入，请核对试用码再试'), 'warn')
     } finally { setBusy(false); setLoading(false) }
   }
 
   const joinSpace = async () => {
     if (menuBusy) return
-    if (!joinCode.trim()) { notify('请输入邀请码', 'warn'); return }
+    if (!joinCode.trim()) { notify('先输入家人发来的邀请码', 'warn'); return }
     try {
       setBusy(true)
       await joinSpaceByCode(joinCode)
       const s = await ensureSession()
       setSession(s); await repository.refresh(); refresh(); resetMealDraft()
-      setJoinCode(''); notify('已加入新空间', 'success')
-    } catch (e) { notify('加入失败：' + errText(e), 'warn') } finally { setBusy(false) }
+      if (s.role === 'member') setMenuMode('manual')
+      setJoinCode(''); notify('已经加入家人的图鉴', 'success')
+    } catch (e) {
+      notify(friendlyErrorMessage(e, '没能加入，请核对邀请码再试'), 'warn')
+    } finally { setBusy(false) }
   }
 
   const switchDemoRole = (role: Role) => {
+    if (role === demoRole) return
+    stopActiveAgentRequest()
     setDemoRole(role)
     Taro.setStorageSync(DEMO_ROLE_KEY, role)
+    resetMealDraft()
+    setMenuMode(role === 'owner' ? 'ai' : 'manual')
+    notify(
+      role === 'owner'
+        ? '已切换为「掌勺者」：可以搭配推荐、确认菜单和管理菜谱'
+        : '已切换为「家人」：可以挑想吃的菜并告诉掌勺者',
+    )
   }
 
   useShareAppMessage(() => ({
@@ -1030,23 +1275,23 @@ export default function Index() {
 
   const effectiveRestrictions = useMemo(() => {
     const family = isDemoMode() ? demoProf.restrictions.map(r => r.ingredient) : []
-    return [...new Set([...family, ...(mealConstraints.restrictions || [])])]
-  }, [demoProf, mealConstraints])
+    return [...new Set([...family, ...(activeConstraints.restrictions || [])])]
+  }, [demoProf, activeConstraints])
 
   const constraintSummary = [
-    effectiveRestrictions.length ? `避开${effectiveRestrictions.join('、')}` : '',
-    mealConstraints.maxMinutes !== undefined ? `单菜≤${mealConstraints.maxMinutes}分` : '',
-    mealConstraints.vegan ? '纯素' : mealConstraints.vegetarian ? '素食' : '',
-    noStaple ? '不安排主食' : '',
+    effectiveRestrictions.length ? `已避开${effectiveRestrictions.join('、')}` : '',
+    activeConstraints.maxMinutes !== undefined ? `每道菜预计不超过${activeConstraints.maxMinutes}分钟` : '',
+    activeConstraints.vegan ? '纯素' : activeConstraints.vegetarian ? '素食' : '',
+    noStaple ? '不吃主食' : '',
   ].filter(Boolean).join(' · ')
 
   const restrictionText = isDemoMode()
     ? demoProf.restrictions.map(r => `${r.memberName}忌${r.ingredient}`).join('、')
-    : (effectiveRestrictions.length ? `忌${effectiveRestrictions.join('、')}` : '')
+    : (effectiveRestrictions.length ? `需避开${effectiveRestrictions.join('、')}` : '')
 
   const excludedRecipes = useMemo(
-    () => computeExcludedRecipes(recipes, chosen, mealConstraints, excludedIds, (id, c) => repository.recipeConstraintViolation(id, c)),
-    [recipes, chosen, mealConstraints, excludedIds],
+    () => computeExcludedRecipes(recipes, chosen, activeConstraints, excludedIds, (id, c) => repository.recipeConstraintViolation(id, c)),
+    [recipes, chosen, activeConstraints, excludedIds],
   )
 
   const matchedFridgeInChosen = useMemo(() => {
@@ -1059,7 +1304,7 @@ export default function Index() {
 
   const parsedIngPreviewCount = useMemo(() => parseIngredients(mIng).length, [mIng])
 
-  return <View className={`page ${tab === 'menu' && !agentBusy ? 'has-actionbar' : ''}`}>
+  return <View className={`page ${tab === 'menu' && showMenuActionBar ? 'has-actionbar' : ''}`}>
     <TopToast
       message={toast?.message || ''}
       tone={toast?.tone}
@@ -1067,11 +1312,18 @@ export default function Index() {
       onAction={toast?.onAction}
     />
 
-    {/* ===== 顶部品牌 ===== */}
+    {/* ===== 顶部品牌与演示身份标识 ===== */}
     <View className='appbar'>
       <View className='brand'><Icon name='atlas' size={20} /><Text>料理图鉴</Text></View>
       <View className='appbar-right'>
-        {isDemoMode() && <Text className='demo-badge'>演示数据</Text>}
+        {isDemoMode() && (
+          <View
+            className={`demo-badge ${isOwner ? 'owner' : 'member'}`}
+            onClick={() => switchTab('profile')}
+          >
+            <Text>{isOwner ? '演示 · 掌勺者' : '演示 · 家人'}</Text>
+          </View>
+        )}
         <View className='iconbtn' onClick={() => { setBrowseMode('detail'); setReturnToReview(false); setSheet('browse') }}>
           <Icon name='search' size={18} />
         </View>
@@ -1087,13 +1339,13 @@ export default function Index() {
     {/* ===== 图鉴 ===== */}
     {tab === 'home' && (!recipes.length ? <View className='empty'>
       <Text className='h3'>还没有菜谱</Text>
-      <Text className='subtitle'>{isOwner ? '录入第一道菜，开始你的料理图鉴。' : '等掌勺者收录菜谱后，就可以点菜了。'}</Text>
-      {isOwner && <Button className='cta' onClick={() => openAdd()}>录入菜谱</Button>}
+      <Text className='subtitle'>{isOwner ? '先加一道拿手菜，建起家里的料理图鉴。' : '等掌勺者添加菜谱后，就能在这里点菜了。'}</Text>
+      {isOwner && <Button className='cta' onClick={() => openAdd()}>添加菜谱</Button>}
     </View> : <View>
       <View className='head-row' style={{ marginTop: rpx(10) }}>
         <View><Text className='h2'>我的料理图鉴</Text></View>
       </View>
-      <Text className='subtitle'>已收录 {recipes.length} 道菜 · 我的收藏 {favorites.length} 道</Text>
+      <Text className='subtitle'>共 {recipes.length} 道菜 · 已收藏 {favorites.length} 道</Text>
       {hero && <HeroStack
         recipe={recipeWithCover(hero)}
         serial={heroSerial}
@@ -1109,14 +1361,14 @@ export default function Index() {
       />}
       <View className='paired'>
         {isOwner
-          ? <Button className='cta' onClick={() => openAdd()}>录入菜谱</Button>
-          : <Button className='cta ghost' onClick={() => openDetail(recipeWithCover(hero!))}>查看菜谱</Button>}
+          ? <Button className='cta' onClick={() => openAdd()}>添加菜谱</Button>
+          : <Button className='cta ghost' onClick={() => openDetail(recipeWithCover(hero!))}>看看做法</Button>}
         <Button className='cta ghost' onClick={() => setHeroIdx(i => (i + 1) % recipes.length)}>
           下一张 <Icon name='next' size={15} />
         </Button>
       </View>
       <View className='section-head'>
-        <Text className='h3'>{favorites.length ? '我的收藏' : '已收录菜谱'}</Text>
+        <Text className='h3'>{favorites.length ? '我的收藏' : '家里常做的菜'}</Text>
         <Text className='textbtn' onClick={() => { setBrowseMode('detail'); setReturnToReview(false); setSheet('browse') }}>全部菜谱 ›</Text>
       </View>
       <View className='mini-grid'>
@@ -1131,17 +1383,21 @@ export default function Index() {
         ))}
       </View>
       <View className='family-note' onClick={() => switchTab('menu')}>
-        <Text>家人点菜：{wishTitles.length ? wishTitles.slice(0, 3).join('、') : '暂无'}</Text>
-        <Text className='textbtn'>去点菜 ›</Text>
+        <Text>
+          {wishTitles.length
+            ? `家人想吃：${wishTitles.slice(0, 3).join('、')}`
+            : isOwner ? '还没定今晚吃什么？去搭一桌' : '还没选今天想吃的菜？去挑几道'}
+        </Text>
+        <Text className='textbtn'>{wishTitles.length || !isOwner ? '去看看 ›' : '去搭配 ›'}</Text>
       </View>
     </View>)}
 
-    {/* ===== 点菜（双模式 + 4 状态 + 吸底待确认栏） ===== */}
+    {/* ===== 点菜 ===== */}
     {tab === 'menu' && (
       <MenuTab
         isOwner={isOwner}
         menuMode={menuMode}
-        onChangeMode={setMenuMode}
+        onChangeMode={m => { setAgentErrorInfo(null); setMenuMode(m) }}
         meal={meal}
         onChangeMeal={setMeal}
         people={people}
@@ -1157,22 +1413,26 @@ export default function Index() {
         fridgeItems={promptHints.fridgeItems}
         sampleCoverIds={store.sampleCoverIds || []}
         agentText={agentText}
+        appliedSummaryText={appliedSnapshot?.summaryText || ''}
         onChangeAgentText={handleAgentTextChange}
         onSelectQuickChip={selectQuickChip}
         agentBusy={agentBusy}
-        agentStage={agentStage}
-        onCancelAgent={cancelAgent}
+        onCancelAgent={stopWaitingAgent}
         onRunAgent={runAgent}
         agentRun={agentRun}
         agentErrorInfo={agentErrorInfo}
+        menuSource={menuSource}
         editingPrompt={editingPrompt}
-        onSetEditingPrompt={setEditingPrompt}
+        onStartEditPrompt={() => setEditingPrompt(true)}
+        onEditPromptFromError={handleEditPromptFromError}
+        onDiscardEdit={discardDraftAndReturn}
+        onReturnToLastMenu={handleReturnToLastMenu}
         onFallbackLocal={fallbackLocalRecommend}
         onApplyClarification={applyClarification}
-        localResultActive={localResultActive}
         constraintSummary={constraintSummary}
         excludedRecipes={excludedRecipes}
         reasonMap={reasonMap}
+        getRecipeViolation={id => repository.recipeConstraintViolation(id, activeConstraints)}
         onSwapDish={swapDish}
         onReroll={reroll}
         onRecommend={() => runLocalRecommend()}
@@ -1182,7 +1442,10 @@ export default function Index() {
         onOpenBrowseWish={() => { setMenuMode('manual') }}
         orderNote={orderNote}
         onChangeOrderNote={setOrderNote}
-        onConfirmOpen={() => setSheet('review')}
+        onConfirmOpen={() => {
+          if (guardUnresolvedClarification()) return
+          setSheet('review')
+        }}
         onSubmitOrder={submitOrder}
         busy={busy}
         restrictionText={restrictionText}
@@ -1209,24 +1472,26 @@ export default function Index() {
       />
     )}
 
-    {/* ===== 我的 ===== */}
+    {/* ===== 我的家庭 ===== */}
     {tab === 'profile' && <View>
       <View className='profile-hero'>
         <Text className='avatar'>{session?.user?.displayName?.[0] || '我'}</Text>
         <Text className='h2'>{session?.space?.name || (isDemoMode() ? demoProf.spaceName : '我的料理图鉴')}</Text>
-        <Text className='subtitle'>{isOwner ? '掌勺者 · 管理菜谱与确认菜单' : '家庭成员 · 浏览菜谱与点菜'}</Text>
+        <Text className='subtitle'>
+          {isOwner ? '掌勺者 · 负责管菜谱、定菜单和记买菜' : '家人 · 可以浏览菜谱、点想吃的菜和看清单'}
+        </Text>
         <View className='profile-stat'>
-          <View><Text className='stat-num'>{recipes.length}</Text><Text className='stat-sub'>已收录菜谱</Text></View>
+          <View><Text className='stat-num'>{recipes.length}</Text><Text className='stat-sub'>已收菜谱</Text></View>
           <View><Text className='stat-num'>{store.favoriteIds.length}</Text><Text className='stat-sub'>我的收藏</Text></View>
-          <View><Text className='stat-num'>{store.cookingLogs.length}</Text><Text className='stat-sub'>制作记录</Text></View>
+          <View><Text className='stat-num'>{store.cookingLogs.length}</Text><Text className='stat-sub'>做菜记录</Text></View>
         </View>
       </View>
 
-      {/* 家庭档案与忌口（透明展示 AI 所依据的家庭成员与忌口规则） */}
+      {/* 家庭成员与忌口 */}
       <View className='panel' style={{ marginTop: rpx(26) }}>
         <View className='panel-top'>
-          <Text>家庭档案与忌口</Text>
-          <Text className='mini'>{isDemoMode() ? '示例档案' : '空间约束'}</Text>
+          <Text>家庭成员与忌口</Text>
+          <Text className='mini'>{isDemoMode() ? '示例家庭' : '家庭规则'}</Text>
         </View>
         {isDemoMode() ? <View>
           <View className='chips' style={{ marginTop: rpx(6) }}>
@@ -1240,48 +1505,49 @@ export default function Index() {
             ))}
           </View>
           <Text className='mini'>{demoProf.tastes.join('；')}</Text>
-          <Text className='mini' style={{ marginTop: rpx(6) }}>家中常备：{demoProf.pantry.join('、')}</Text>
+          <Text className='mini' style={{ marginTop: rpx(6) }}>家里常备：{demoProf.pantry.join('、')}</Text>
         </View> : (
-          <Text className='mini'>当前空间由掌勺者维护菜谱与本餐忌口限制，点菜与配餐将自动校验冲突。</Text>
+          <Text className='mini'>当前图鉴由掌勺者维护菜谱和忌口限制，选菜和搭配时会自动检查。</Text>
         )}
       </View>
 
       {isDemoMode() && <View className='panel' style={{ marginTop: rpx(20) }}>
-        <View className='panel-top'><Text>演示角色</Text><Text className='mini'>仅演示模式可切换，非生产权限</Text></View>
+        <View className='panel-top'><Text>切换身份，体验不同功能</Text><Text className='mini'>演示功能</Text></View>
+        <Text className='mini'>切换后会清空还没提交的选菜草稿，避免混在一起。</Text>
         <View className='chips'>
-          <Text className={`chip ${demoRole === 'owner' ? 'on' : ''}`} onClick={() => switchDemoRole('owner')}>掌勺者</Text>
-          <Text className={`chip ${demoRole === 'member' ? 'on' : ''}`} onClick={() => switchDemoRole('member')}>家人</Text>
+          <Text className={`chip ${demoRole === 'owner' ? 'on' : ''}`} onClick={() => switchDemoRole('owner')}>掌勺者（定菜单）</Text>
+          <Text className={`chip ${demoRole === 'member' ? 'on' : ''}`} onClick={() => switchDemoRole('member')}>家人（点菜）</Text>
         </View>
       </View>}
 
       {session?.space.inviteCode && <View className='panel' style={{ marginTop: rpx(20) }}>
-        <View className='panel-top'><Text>邀请家人</Text></View>
-        <View className='recipe-row' onClick={() => Taro.setClipboardData({ data: session.space.inviteCode!, success: () => notify('邀请码已复制', 'success') })}>
-          <View className='copy'><Text className='row-title'>{session.space.inviteCode}</Text><Text className='row-sub'>点击复制邀请码</Text></View>
-          {!isH5 && <Button className='textbtn' openType='share'>分享</Button>}
+        <View className='panel-top'><Text>邀请家人一起看</Text></View>
+        <View className='recipe-row' onClick={() => Taro.setClipboardData({ data: session.space.inviteCode!, success: () => notify('邀请码已复制，发给家人就能加入', 'success') })}>
+          <View className='copy'><Text className='row-title'>{session.space.inviteCode}</Text><Text className='row-sub'>点一下复制邀请码</Text></View>
+          {!isH5 && <Button className='textbtn' openType='share'>发给家人</Button>}
         </View>
       </View>}
 
       <View className='panel' style={{ marginTop: rpx(20) }}>
-        <View className='panel-top'><Text>家庭制作记录</Text></View>
+        <View className='panel-top'><Text>做菜记录</Text></View>
         {store.cookingLogs.slice(0, 10).map(l => {
           const r = recipes.find(x => x.id === l.recipeId)
-          return <View className='recipe-row' key={l.id}>
-            <View className='copy'><Text className='row-title'>{r?.title || '已删除菜谱'}</Text><Text className='row-sub'>{l.notes ? l.notes : '未填写心得'} · {l.cookedAt.slice(0, 10)}</Text></View>
+          return <View className='recipe-row' key={l.id} onClick={() => r && openDetail(recipeWithCover(r))}>
+            <View className='copy'><Text className='row-title'>{r?.title || '已删掉的菜谱'}</Text><Text className='row-sub'>{l.notes ? l.notes : '还没写心得'} · {l.cookedAt.slice(0, 10)}</Text></View>
             {!!l.rating && <Text className='stars'>{'★'.repeat(l.rating)}</Text>}
           </View>
         })}
-        {!store.cookingLogs.length && <Text className='mini'>做完一顿饭，可以在采购页记录本次制作。</Text>}
+        {!store.cookingLogs.length && <Text className='mini'>做完一顿饭后，可以在「采购」页记下本次心得。</Text>}
       </View>
 
       {!isDemoMode() && <View className='panel' style={{ marginTop: rpx(20) }}>
-        <View className='panel-top'><Text>加入其他家庭空间</Text></View>
-        <Input className='field' placeholder='输入邀请码' value={joinCode} onInput={e => setJoinCode(e.detail.value)} />
-        <Button className='cta ghost' onClick={joinSpace} loading={busy}>加入家庭空间</Button>
+        <View className='panel-top'><Text>加入家人的图鉴</Text></View>
+        <Input className='field' placeholder='输入家人发来的邀请码' value={joinCode} onInput={e => setJoinCode(e.detail.value)} />
+        <Button className='cta ghost' onClick={joinSpace} loading={busy}>加入家人图鉴</Button>
       </View>}
     </View>}
 
-    {/* ===== 底部导航（带采购待购角标） ===== */}
+    {/* ===== 底部导航（带买菜待购角标） ===== */}
     <View className='tabbar'>
       {([['home', 'atlas', '图鉴'], ['menu', 'plate', '点菜'], ['shop', 'bag', '采购'], ['profile', 'apron', '我的']] as [Tab, string, string][]).map(([key, ic, title]) => (
         <View key={key} className={`nav ${tab === key ? 'on' : ''}`} onClick={() => switchTab(key)}>
@@ -1296,10 +1562,10 @@ export default function Index() {
       ))}
     </View>
 
-    {/* ===== 卡牌导出画布 ===== */}
+    {/* ===== 菜谱图片导出画布 ===== */}
     <Canvas type='2d' id='recipe-card' className='cardCanvas' />
 
-    {/* ===== 弹层：详情 ===== */}
+    {/* ===== 弹层：菜谱详情 ===== */}
     <Sheet open={sheet === 'detail'} label='菜谱详情' onClose={() => setSheet(null)}>
       {detailRecipe && <View>
         <View className='dish-large'>
@@ -1313,8 +1579,8 @@ export default function Index() {
         </View>
         <View className='detail-meta'>
           <Text className='pill'>{detailRecipe.category}</Text>
-          <Text className='pill'>{detailRecipe.cookingMinutes || '—'} 分钟</Text>
-          <Text className='pill'>原配方 {detailRecipe.servings || 2} 人份</Text>
+          <Text className='pill'>约 {detailRecipe.cookingMinutes || '—'} 分钟</Text>
+          <Text className='pill'>这份菜谱可做 {detailRecipe.servings || 2} 人份</Text>
         </View>
         {!!detailRecipe.description && <Text className='mini'>{detailRecipe.description}</Text>}
         <Text className='h3'>食材</Text>
@@ -1322,22 +1588,28 @@ export default function Index() {
           <Text>{i.name}</Text><Text className='q'>{amount(i.quantity, i.unit)}</Text>
         </View>)}
         <Text className='h3'>做法</Text>
-        {(detailRecipe.steps || []).map((s, i) => <View className='step-line' key={i}>
-          <Text className='n'>{i + 1}</Text><Text style={{ flex: 1 }}>{s.content}</Text>
-        </View>)}
+        {detailRecipe.steps?.length ? (
+          detailRecipe.steps.map((s, i) => <View className='step-line' key={i}>
+            <Text className='n'>{i + 1}</Text><Text style={{ flex: 1 }}>{s.content}</Text>
+          </View>)
+        ) : (
+          <Text className='mini'>还没写具体步骤，点下面可以随时补充。</Text>
+        )}
         <View className='paired'>
-          <Button className='cta' onClick={() => pickToOrder(detailRecipe)}>加入点菜 ＋</Button>
-          <Button className='cta ghost' onClick={() => exportCard(detailRecipe)} loading={cardBusy}>导出菜谱卡</Button>
+          <Button className='cta' onClick={() => pickToOrder(detailRecipe)}>
+            {isOwner ? '加入今晚菜单 ＋' : '我想吃这道 ＋'}
+          </Button>
+          <Button className='cta ghost' onClick={() => exportCard(detailRecipe)} loading={cardBusy}>保存菜谱图片</Button>
         </View>
         {isOwner && <Button className='linkline' onClick={() => openAdd(detailRecipe)}>编辑或删除菜谱 →</Button>}
       </View>}
     </Sheet>
 
-    {/* ===== 弹层：浏览图鉴 / 连续多选加菜 ===== */}
+    {/* ===== 弹层：浏览全部菜谱 / 加菜 ===== */}
     <Sheet
       open={sheet === 'browse'}
-      label={browseMode === 'pick' ? '加一道想吃的' : '全部菜谱'}
-      subtitle={browseMode === 'pick' ? '点击整行可连续多选，不关闭弹层' : `共收录 ${recipes.length} 道`}
+      label={browseMode === 'pick' ? '再挑一道菜' : '全部菜谱'}
+      subtitle={browseMode === 'pick' ? '点一下就能加入，选好后点下面完成' : `家里共收了 ${recipes.length} 道菜`}
       onClose={() => { setSheet(null); setReturnToReview(false) }}
       footer={browseMode === 'pick' ? (
         <Button className='cta' onClick={() => { setSheet(returnToReview ? 'review' : null); setReturnToReview(false) }}>
@@ -1345,14 +1617,15 @@ export default function Index() {
         </Button>
       ) : undefined}
     >
-      <Input className='field' placeholder='搜索菜名' value={browseQuery} onInput={e => setBrowseQuery(e.detail.value)} />
+      <Input className='field' placeholder='搜一下菜名' value={browseQuery} onInput={e => setBrowseQuery(e.detail.value)} />
       <View className='chips'>
         {CATS.map(c => <Text key={c} className={`chip ${browseCat === c ? 'on' : ''}`} onClick={() => setBrowseCat(c)}>{c}</Text>)}
       </View>
       {browseList.map(r => {
         const picked = chosen.includes(r.id)
+        const violation = browseMode === 'pick' ? repository.recipeConstraintViolation(r.id, activeConstraints) : undefined
         return <View
-          className={`recipe-row ${browseMode === 'pick' && picked ? 'picked' : ''}`}
+          className={`recipe-row ${browseMode === 'pick' && picked ? 'picked' : ''} ${violation ? 'muted-row' : ''}`}
           key={r.id}
           onClick={() => (browseMode === 'pick' ? toggleBrowsePick(r) : openDetail(recipeWithCover(r)))}
         >
@@ -1360,7 +1633,10 @@ export default function Index() {
             <Cover url={recipeWithCover(r).coverUrl} sample={isSampleCover(r.id)} size='sm' category={r.category} />
           </View>
           <View className='copy'>
-            <Text className='row-title'>{r.title}</Text>
+            <View className='row-title-left'>
+              <Text className='row-title'>{r.title}</Text>
+              {violation && <Text className='conflict-tag'>不可选</Text>}
+            </View>
             <Text className='row-sub'>{r.cookingMinutes || '—'} 分钟 · {r.category}</Text>
           </View>
           {browseMode === 'pick' ? (
@@ -1372,80 +1648,97 @@ export default function Index() {
           )}
         </View>
       })}
-      {!browseList.length && <Text className='mini'>没有匹配的菜，换个词试试。</Text>}
+      {!browseList.length && <Text className='mini'>没有找到匹配的菜，换个词试试看。</Text>}
     </Sheet>
 
     {/* ===== 弹层：主食选择 ===== */}
-    <Sheet open={sheet === 'staple'} label='这一餐的主食' subtitle='米饭、馒头配菜肴；汤面、炒饭是一餐主体' onClose={() => { setSheet(returnToReview ? 'review' : null); setReturnToReview(false) }}>
+    <Sheet open={sheet === 'staple'} label='这顿的主食' subtitle='米饭、馒头用来配菜；汤面、炒饭可单独作为一餐' onClose={() => { setSheet(returnToReview ? 'review' : null); setReturnToReview(false) }}>
       <View className='staple-option' onClick={() => pickStaple('auto')}>
-        <View className='copy'><Text className='row-title'>自动搭配</Text><Text className='row-sub'>推荐时从图鉴主食中选择</Text></View>
+        <View className='copy'><Text className='row-title'>帮我选主食</Text><Text className='row-sub'>搭配时从图鉴主食里自动挑一种</Text></View>
         <Text className={`radio ${!noStaple && !stapleId ? 'on' : ''}`} />
       </View>
       {stapleRecipes.map(r => <View className='staple-option' key={r.id} onClick={() => pickStaple(r.id)}>
         <View className='thumb'><Cover url={recipeWithCover(r).coverUrl} sample={isSampleCover(r.id)} size='sm' category={r.category} /></View>
         <View className='copy'>
-          <Text className='row-title'>{r.title}{wishIds.includes(r.id) ? ' · 家人点菜' : ''}</Text>
-          <Text className='row-sub'>{STAPLE_SIDE_LABEL[stapleKind(r)]} · 原配方 {r.servings} 人份</Text>
+          <Text className='row-title'>{r.title}{wishIds.includes(r.id) ? ' · 家人想吃' : ''}</Text>
+          <Text className='row-sub'>{STAPLE_SIDE_LABEL[stapleKind(r)]} · 这份菜谱可做 {r.servings} 人份</Text>
         </View>
         <Text className={`radio ${stapleId === r.id ? 'on' : ''}`} />
       </View>)}
       <View className='staple-option' onClick={() => pickStaple('off')}>
-        <View className='copy'><Text className='row-title'>本餐不安排主食</Text><Text className='row-sub'>推荐与采购不再补主食</Text></View>
+        <View className='copy'><Text className='row-title'>这顿不吃主食</Text><Text className='row-sub'>搭配菜单和买菜清单都不再加主食</Text></View>
         <Text className={`radio ${noStaple ? 'on' : ''}`} />
       </View>
-      {!stapleRecipes.length && <Text className='mini'>图鉴还没有主食菜谱，可先录入（分类选「主食」）。</Text>}
+      {!stapleRecipes.length && <Text className='mini'>图鉴里还没有主食菜谱，可以在「添加菜谱」里把分类选为「主食」。</Text>}
     </Sheet>
 
-    {/* ===== 弹层：录入 / 编辑 ===== */}
-    <Sheet open={sheet === 'add'} label={editId ? '编辑菜谱' : '录入菜谱'} subtitle='填写食材与做法，核对后保存' onClose={() => setSheet(null)}>
-      <View className='chips' style={{ marginTop: 0 }}>
-        <Text className={`chip ${importMode === 'ai' ? 'on' : ''}`} onClick={() => switchImportMode('ai')}>AI 帮我整理</Text>
-        <Text className={`chip ${importMode === 'manual' ? 'on' : ''}`} onClick={() => switchImportMode('manual')}>手动填写</Text>
-      </View>
-      {importMode === 'ai' ? <View>
-        <Text className='field-label'>菜名</Text>
-        <Input className='field' placeholder='例如：番茄炒蛋' value={aiTitle} onInput={e => setAiTitle(e.detail.value)} />
-        <Text className='field-label'>做法或语音描述</Text>
-        <Textarea className='field area' placeholder='说说你怎么做的：用了什么食材、怎么做的、有什么心得…' value={aiText} onInput={e => setAiText(e.detail.value)} />
-        <Button className='upload' onClick={chooseCover}><Icon name='camera' size={18} /> {aiPreview ? '已选成品照 · 重选' : '选择一张成品照'}</Button>
-        {aiPreview ? <Image className='upload-preview' src={aiPreview} mode='aspectFill' /> : null}
-        <Button className='cta ghost' style={recording ? { background: '#c9564a', color: '#fff' } : {}} onClick={toggleRecord}>
-          {recording ? '结束录音并转写' : '语音描述这道菜'}
-        </Button>
-        <Button className='cta' onClick={parseAI}>整理成草稿 →</Button>
-        <Text className='helper'>AI 只做整理，不补造用量；生成后请核对再保存。</Text>
-      </View> : <View>
+    {/* ===== 弹层：添加 / 编辑菜谱 ===== */}
+    <Sheet
+      open={sheet === 'add'}
+      label={editId ? '编辑菜谱' : '添加菜谱'}
+      subtitle='写好食材与做法，核对一下就能保存'
+      onClose={() => setSheet(null)}
+      footer={importMode === 'manual' ? (
+        <Button className='cta' onClick={saveRecipe} loading={busy}>{editId ? '保存修改' : '收进图鉴'}</Button>
+      ) : (!isDemoMode() ? (
+        <Button className='cta' onClick={parseAI} loading={busy}>帮我整理成菜谱 →</Button>
+      ) : undefined)}
+    >
+      {!editId && (
+        <View className='chips' style={{ marginTop: 0 }}>
+          <Text className={`chip ${importMode === 'manual' ? 'on' : ''}`} onClick={() => switchImportMode('manual')}>直接手写</Text>
+          <Text className={`chip ${importMode === 'ai' ? 'on' : ''}`} onClick={() => switchImportMode('ai')}>AI 帮我整理</Text>
+        </View>
+      )}
+      {importMode === 'ai' ? (
+        isDemoMode() ? <View className='tip'>
+          <Text className='state-card-title' style={{ marginBottom: rpx(8) }}>演示版可直接手写添加菜谱</Text>
+          <Text className='mini'>当前演示环境暂不支持拍照或语音自动整理菜谱，切回「直接手写」就能把新菜收进图鉴。</Text>
+          <Button className='cta' onClick={() => switchImportMode('manual')}>去手写菜谱 →</Button>
+        </View> : <View>
+          <Text className='field-label'>菜名</Text>
+          <Input className='field' placeholder='例如：番茄炒蛋' value={aiTitle} onInput={e => setAiTitle(e.detail.value)} />
+          <Text className='field-label'>说说怎么做的</Text>
+          <Textarea className='field area' placeholder='用了什么食材、怎么做、有什么火候小窍门…' value={aiText} onInput={e => setAiText(e.detail.value)} />
+          <Button className='upload' onClick={chooseCover}><Icon name='camera' size={18} /> {aiPreview ? '已选成品照 · 换一张' : '上传一张成品照（选填）'}</Button>
+          {aiPreview ? <Image className='upload-preview' src={aiPreview} mode='aspectFill' /> : null}
+          <Button className='cta ghost' style={recording ? { background: '#c9564a', color: '#fff' } : {}} onClick={toggleRecord}>
+            {recording ? '说完点这里结束' : '语音说说做法'}
+          </Button>
+          <Text className='helper'>只按你的描述来整理，不确定用量的地方会留给你核对。</Text>
+        </View>
+      ) : <View>
         <Text className='field-label'>菜名 *</Text>
         <Input className='field' placeholder='例如：番茄炒蛋' value={mTitle} onInput={e => setMTitle(e.detail.value)} />
         <View className='form-pair'>
           <View>
-            <Text className='field-label'>原配方份数（人份）*</Text>
+            <Text className='field-label'>这份菜谱做几人份 *</Text>
             <Input className='field' type='number' placeholder='2' value={mServings} onInput={e => setMServings(e.detail.value)} />
           </View>
           <View>
-            <Text className='field-label'>预计耗时（分钟）</Text>
+            <Text className='field-label'>大约做几分钟</Text>
             <Input className='field' type='number' placeholder='15' value={mMinutes} onInput={e => setMMinutes(e.detail.value)} />
           </View>
         </View>
         <Text className='field-label'>菜品分类</Text>
         <View className='chips'>{CATS.slice(1).map(c => <Text key={c} className={`chip ${mCategory === c ? 'on' : ''}`} onClick={() => setMCategory(c)}>{c}</Text>)}</View>
-        <Text className='field-label'>食材与用量 *（每行一项，支持冒号或空格）</Text>
+        <Text className='field-label'>需要哪些食材 *（每行一种，冒号或空格隔开）</Text>
         <Textarea className='field area' placeholder={'番茄：2个\n鸡蛋 3个\n盐：适量'} value={mIng} onInput={e => setMIng(e.detail.value)} />
-        <Text className='helper'>已识别 {parsedIngPreviewCount} 项食材；不清楚的用量写「适量」。</Text>
-        <Text className='field-label'>制作步骤（每行一步）</Text>
+        <Text className='helper'>已填 {parsedIngPreviewCount} 样食材；不清楚用量的写「适量」。</Text>
+        <Text className='field-label'>做法步骤（每行一步）</Text>
         <Textarea className='field area' placeholder={'番茄切块，鸡蛋打散\n热锅炒匀出锅'} value={mSteps} onInput={e => setMSteps(e.detail.value)} />
-        <Text className='field-label'>烹饪心得（可选）</Text>
-        <Textarea className='field area' placeholder='火候、口感或家人的喜好…' value={mDesc} onInput={e => setMDesc(e.detail.value)} />
-        <Button className='upload' onClick={chooseCover}><Icon name='camera' size={18} /> {aiPreview ? '已选成品照 · 重选' : '选择一张成品照'}</Button>
+        <Text className='field-label'>小贴士或心得（选填）</Text>
+        <Textarea className='field area' placeholder='火候、口感或者家人喜欢怎么吃…' value={mDesc} onInput={e => setMDesc(e.detail.value)} />
+        <Button className='upload' onClick={chooseCover}><Icon name='camera' size={18} /> {aiPreview ? '已选成品照 · 换一张' : '上传一张成品照（选填）'}</Button>
+        {!aiPreview && <Text className='helper'>没有照片也没关系，保存后会用暖色手绘图标展示。</Text>}
         {aiPreview ? <Image className='upload-preview' src={aiPreview} mode='aspectFill' /> : null}
-        {editId && aiPreview && coverAction === 'keep' && <Button className='linkline' onClick={clearCover}>移除现有成品照 →</Button>}
-        {coverAction === 'clear' && <Text className='helper'>保存后将移除原成品照。</Text>}
-        <Button className='cta' onClick={saveRecipe} loading={busy}>{editId ? '保存修改' : '保存菜谱'}</Button>
-        {editId && <Button className='cta danger' onClick={deleteCurrentRecipe} loading={busy}>删除这道菜谱</Button>}
+        {editId && aiPreview && coverAction === 'keep' && <Button className='linkline' onClick={clearCover}>移掉现有成品照 →</Button>}
+        {coverAction === 'clear' && <Text className='helper'>保存后会移掉原来的照片。</Text>}
+        {editId && <Button className='cta danger' onClick={deleteCurrentRecipe} loading={busy}>删掉这道菜谱</Button>}
       </View>}
     </Sheet>
 
-    {/* ===== 弹层：掌勺者确认菜单（半屏 78vh + 步进器 + 主食内联三态 + 3 秒撤回） ===== */}
+    {/* ===== 弹层：掌勺者确认菜单 ===== */}
     <ConfirmMenuSheet
       open={sheet === 'review'}
       meal={meal}
@@ -1469,8 +1762,14 @@ export default function Index() {
       onConfirmPlan={confirmPlan}
     />
 
-    {/* ===== 弹层：记录制作 ===== */}
-    <Sheet open={sheet === 'log'} label='记录本次制作' subtitle='勾选这次实际做过的菜；评分可选' onClose={() => setSheet(null)}>
+    {/* ===== 弹层：记一下这顿饭 ===== */}
+    <Sheet
+      open={sheet === 'log'}
+      label='记一下这顿饭'
+      subtitle='勾出实际做过的菜，留句心得以后好参考'
+      onClose={() => setSheet(null)}
+      footer={<Button className='cta' onClick={saveLog} loading={busy}>保存这顿记录</Button>}
+    >
       <View className='panel' style={{ padding: `${rpx(10)} ${rpx(24)}` }}>
         {plan?.items.map(i => {
           const id = i.recipeId!
@@ -1481,19 +1780,18 @@ export default function Index() {
             </View>
             <View className='copy'>
               <Text className='row-title'>{i.recipeTitle}</Text>
-              <Text className='row-sub'>计划 {i.plannedServings || plan.servings} 人份</Text>
+              <Text className='row-sub'>这次做了 {i.plannedServings || plan.servings} 人份</Text>
             </View>
           </View>
         })}
       </View>
       <View className='star-row'>
-        <Text className='mini' style={{ marginRight: rpx(16) }}>评分（可选）</Text>
+        <Text className='mini' style={{ marginRight: rpx(16) }}>打个分（选填）</Text>
         {[1, 2, 3, 4, 5].map(n => <Text key={n} className={`star ${logRating >= n ? 'on' : ''}`} onClick={() => setLogRating(v => v === n ? 0 : n)}>★</Text>)}
       </View>
-      <Textarea className='field area' placeholder='火候、调味、家人的评价……' value={logNotes} onInput={e => setLogNotes(e.detail.value)} />
-      <Button className='cta' onClick={saveLog} loading={busy}>保存制作记录</Button>
+      <Textarea className='field area' placeholder='火候怎么样、咸淡合适吗、家里人喜不喜欢……' value={logNotes} onInput={e => setLogNotes(e.detail.value)} />
     </Sheet>
 
-    {loading && <TopToast message='正在登录并加载家庭数据…' />}
+    {loading && <TopToast message='正在打开家庭图鉴…' />}
   </View>
 }

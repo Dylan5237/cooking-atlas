@@ -7,10 +7,10 @@ import { Cover } from './Cover'
 import Icon from './Icon'
 
 /**
- * 「确认本餐菜单」半屏弹层：
+ * 「确认这桌菜单」半屏弹层：
  * - 最大高度 78vh，头部与底部确认 CTA 固定
- * - 使用 -/+ 步进器替代数字输入框，数量为 1 时左钮变为删除图标并支持 3 秒撤回
- * - 主食行支持内联 [自动] / [指定] / [不安排] 三态切换
+ * - 使用 -/+ 步进器调整每道菜份量，数量为 1 时左钮变为删除图标并支持撤回
+ * - 主食行支持内联 [帮我选] / [自己选] / [不吃主食] 三态切换
  */
 export default function ConfirmMenuSheet({
   open,
@@ -61,22 +61,24 @@ export default function ConfirmMenuSheet({
   // 标签拆成多段文本：children 若是单个字符串，文字一变 React DOM（H5）会重写宿主 textContent，
   // 冲掉 Taro 按钮的内部节点，随后 loading 触发的重渲染就会报 insertBefore NotFoundError
   const ctaLabel: string[] = chosenRecipes.length > 0
-    ? ['确认 ', chosenComposition, '，生成采购清单 →']
+    ? ['确认这 ', chosenComposition, '，生成买菜清单 →']
     : ['请先保留至少一道菜']
+
+  const confirmDisabled = chosenRecipes.length === 0 || busy
 
   const footer = (
     <View>
       <View className='confirm-tip'>
         <Icon name='info' size={15} />
         <Text className='confirm-tip-text'>
-          确认后锁定菜谱快照
-          {matchedFridge.length ? `，并自动标记冰箱已有的${matchedFridge.join('、')}为「家中已有」` : '，按每道菜计划份数换算采购用量'}
+          确认后，按各道菜的份量生成买菜清单
+          {matchedFridge.length ? `；其中${matchedFridge.join('、')}会标注「请核对够不够」` : ''}
         </Text>
       </View>
       <Button
-        className='cta'
+        className={`cta ${confirmDisabled ? 'is-disabled' : ''}`}
         loading={busy}
-        disabled={chosenRecipes.length === 0 || busy}
+        {...(confirmDisabled ? { disabled: true } : {})}
         onClick={onConfirmPlan}
       >
         {ctaLabel}
@@ -86,8 +88,8 @@ export default function ConfirmMenuSheet({
 
   return <Sheet
     open={open}
-    label='确认本餐菜单'
-    subtitle={`${mealLabel} · 默认按 ${people} 人份换算`}
+    label='确认这桌菜单'
+    subtitle={`${mealLabel} · 默认按 ${people} 人份准备`}
     headerExtra={<Text className='textbtn' onClick={onAddMore}>＋ 加一道</Text>}
     maxHeight='78vh'
     footer={footer}
@@ -96,7 +98,7 @@ export default function ConfirmMenuSheet({
     {!!undoDishTitle && (
       <View className='undo-bar'>
         <Text>已移出「{undoDishTitle}」</Text>
-        <Text className='undo-action' onClick={onUndoRemove}>撤销</Text>
+        <Text className='undo-action' onClick={onUndoRemove}>撤回</Text>
       </View>
     )}
 
@@ -108,13 +110,13 @@ export default function ConfirmMenuSheet({
           <Cover url={r.coverUrl} sample={sampleCoverIds.includes(r.id)} size='sm' category={r.category} />
         </View>
         <View className='copy'>
-          <Text className='row-title'>{r.title}{isStaple ? '（配餐主食）' : ''}</Text>
-          <Text className='row-sub'>原配方 {r.servings || 2} 人份 · {r.cookingMinutes || '—'} 分钟</Text>
+          <Text className='row-title'>{r.title}{isStaple ? '（主食）' : ''}</Text>
+          <Text className='row-sub'>这份菜谱可做 {r.servings || 2} 人份 · 约 {r.cookingMinutes || '—'} 分钟</Text>
           {isStaple && (
             <View className='staple-inline'>
-              <Text className={`staple-pill ${stapleMode === 'auto' ? 'on' : ''}`} onClick={() => onPickStapleMode('auto')}>自动</Text>
-              <Text className={`staple-pill ${stapleMode === 'custom' ? 'on' : ''}`} onClick={onOpenStaplePicker}>指定</Text>
-              <Text className={`staple-pill ${stapleMode === 'off' ? 'on' : ''}`} onClick={() => onPickStapleMode('off')}>不安排</Text>
+              <Text className={`staple-pill ${stapleMode === 'auto' ? 'on' : ''}`} onClick={() => onPickStapleMode('auto')}>帮我选</Text>
+              <Text className={`staple-pill ${stapleMode === 'custom' ? 'on' : ''}`} onClick={onOpenStaplePicker}>自己选</Text>
+              <Text className={`staple-pill ${stapleMode === 'off' ? 'on' : ''}`} onClick={() => onPickStapleMode('off')}>不吃主食</Text>
             </View>
           )}
         </View>
@@ -125,7 +127,10 @@ export default function ConfirmMenuSheet({
           >
             {qty <= 1 ? <Icon name='trash' size={15} /> : <Text>−</Text>}
           </View>
-          <Text className='step-num'>{qty}</Text>
+          <View className='step-num-wrap'>
+            <Text className='step-num'>{qty}</Text>
+            <Text className='step-unit'>人份</Text>
+          </View>
           <View className='step-btn' onClick={() => onChangePortion(r.id, Math.min(20, qty + 1))}>
             <Text>＋</Text>
           </View>
@@ -136,20 +141,20 @@ export default function ConfirmMenuSheet({
     {!hasStapleInMenu && (
       <View className='confirm-staple-off'>
         <View className='copy'>
-          <Text className='row-title'>{noStaple ? '主食：本餐不安排' : '主食：尚未选择'}</Text>
-          <Text className='row-sub'>可随时切换主食安排</Text>
+          <Text className='row-title'>{noStaple ? '主食：这顿不吃主食' : '主食：还没选'}</Text>
+          <Text className='row-sub'>可以随时切换主食安排</Text>
         </View>
         <View className='staple-inline'>
-          <Text className={`staple-pill ${stapleMode === 'auto' ? 'on' : ''}`} onClick={() => onPickStapleMode('auto')}>自动</Text>
-          <Text className={`staple-pill ${stapleMode === 'custom' ? 'on' : ''}`} onClick={onOpenStaplePicker}>指定</Text>
-          <Text className={`staple-pill ${stapleMode === 'off' ? 'on' : ''}`} onClick={() => onPickStapleMode('off')}>不安排</Text>
+          <Text className={`staple-pill ${stapleMode === 'auto' ? 'on' : ''}`} onClick={() => onPickStapleMode('auto')}>帮我选</Text>
+          <Text className={`staple-pill ${stapleMode === 'custom' ? 'on' : ''}`} onClick={onOpenStaplePicker}>自己选</Text>
+          <Text className={`staple-pill ${stapleMode === 'off' ? 'on' : ''}`} onClick={() => onPickStapleMode('off')}>不吃主食</Text>
         </View>
       </View>
     )}
 
     {!chosenRecipes.length && (
       <View className='empty' style={{ padding: `${Taro.pxTransform(40)} ${Taro.pxTransform(12)}` }}>
-        <Text className='subtitle'>菜单已清空，可点上方「撤销」或「＋ 加一道」。</Text>
+        <Text className='subtitle'>菜单已经空了，可以点上方「撤回」或「＋ 加一道」。</Text>
       </View>
     )}
   </Sheet>

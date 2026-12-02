@@ -34,10 +34,9 @@ class AppErrorBoundary extends Component<PropsWithChildren, {failed: boolean; re
     if (!this.state.failed) return this.props.children
     const records = this.state.records.slice(-4)
     return createElement(View, {className: 'fatal'},
-      createElement(Text, {className: 'fatalTitle'}, '页面加载失败'),
-      ...records.map((r, i) => createElement(Text, {className: 'fatalMsg', key: i}, r.kind + ': ' + r.message)),
-      createElement(Text, {className: 'fatalHint'}, '完整错误已上报服务日志，可清除后重试。'),
-      createElement(Button, {className: 'fatalRetry', onClick: () => { clearDiagnostics(); Taro.reLaunch({url: '/pages/index/index'}) }}, '重试')
+      createElement(Text, {className: 'fatalTitle'}, '页面开了点小差'),
+      createElement(Text, {className: 'fatalHint'}, '别担心，家里的菜谱和做菜记录都安全留着，点下面重新打开试一下。'),
+      createElement(Button, {className: 'fatalRetry', onClick: () => { clearDiagnostics(); Taro.reLaunch({url: '/pages/index/index'}) }}, '重新打开页面')
     )
   }
 }

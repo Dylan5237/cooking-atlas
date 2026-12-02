@@ -13,11 +13,11 @@ const CATEGORY_VISUAL: Record<string, { icon: string; tone: string }> = {
 /**
  * 菜品照片渲染：
  * - 有图时优先显示真实成品照；sm 小缩略图（40×40）保持画面干净不叠字。
- * - 无图时按分类定制暖色线描插画：lg/md 带轻量「暂无成品照」印章（如实说明缺图），sm 仅居中图标，严禁放入任何文字。
+ * - 无图时按分类定制暖色线描插画：lg/md 带轻量自然印章（如实说明缺图），sm 仅居中图标，严禁放入任何文字。
  */
 export function Cover({
   url,
-  label = '暂无成品照',
+  label,
   sample = false,
   size = 'md',
   category = '家常菜',
@@ -40,8 +40,9 @@ export function Cover({
       <Icon name={visual.icon} size={22} />
     </View>
   }
-  return <View className={`no-photo ${size} tone-${visual.tone}`} aria-label={label}>
+  const displayLabel = label || (size === 'lg' ? '还没拍成品照' : '暂无照片')
+  return <View className={`no-photo ${size} tone-${visual.tone}`} aria-label={displayLabel}>
     <Icon name={visual.icon} size={size === 'lg' ? 48 : 30} />
-    <Text className='no-photo-stamp'>{label}</Text>
+    <Text className='no-photo-stamp'>{displayLabel}</Text>
   </View>
 }

@@ -10,7 +10,7 @@ const amount = (q: number | null | undefined, u: string) =>
 /**
  * 图鉴主卡叠卡组：
  * - 切卡时自动重置回正面（修复翻面残留）
- * - 支持左右滑切卡、正面直接点心形收藏、背面显式进详情
+ * - 支持左右滑切卡（并防止滑卡松手误触翻面）、正面直接点心形收藏、背面显式进详情
  */
 export default function HeroStack({
   recipe,
@@ -39,6 +39,7 @@ export default function HeroStack({
 }) {
   const [flipped, setFlipped] = useState(false)
   const startX = useRef<number | null>(null)
+  const didSwipeRef = useRef(false)
 
   useEffect(() => {
     setFlipped(false)
@@ -48,6 +49,7 @@ export default function HeroStack({
     <View
       className='stack'
       onTouchStart={e => {
+        didSwipeRef.current = false
         const touch = (e as any).touches?.[0]
         startX.current = touch?.clientX ?? touch?.pageX ?? null
       }}
@@ -57,15 +59,32 @@ export default function HeroStack({
         const endX = touch?.clientX ?? touch?.pageX
         if (typeof endX === 'number') {
           const dx = endX - startX.current
-          if (dx <= -45) onNext?.()
-          else if (dx >= 45) onPrev?.()
+          if (dx <= -45) {
+            didSwipeRef.current = true
+            onNext?.()
+          } else if (dx >= 45) {
+            didSwipeRef.current = true
+            onPrev?.()
+          }
         }
         startX.current = null
+        if (didSwipeRef.current) {
+          setTimeout(() => { didSwipeRef.current = false }, 260)
+        }
       }}
     >
       <View className='stack-base' />
       <View className='stack-base second' />
-      <View className={`hero-card ${flipped ? 'flipped' : ''}`} onClick={() => setFlipped(f => !f)}>
+      <View
+        className={`hero-card ${flipped ? 'flipped' : ''}`}
+        onClick={() => {
+          if (didSwipeRef.current) {
+            didSwipeRef.current = false
+            return
+          }
+          setFlipped(f => !f)
+        }}
+      >
         <View className='card-rotor'>
           {/* 正面 */}
           <View className='face front'>
@@ -92,19 +111,19 @@ export default function HeroStack({
             <Text className='card-title'>{recipe.title}</Text>
             <View className='card-foot'>
               <Text>{recipe.category} · {recipe.cookingMinutes || '—'} 分钟</Text>
-              <Text>{cooked ? `记录 ${cooked} 次` : '暂无制作记录'}</Text>
+              <Text>{cooked ? `做过 ${cooked} 次` : '还没做过'}</Text>
             </View>
           </View>
-          {/* 背面：配方摘要 + 显式详情入口 */}
+          {/* 背面：食材与做法摘要 + 显式详情入口 */}
           <View className='face back'>
-            <Text className='back-label'>配方摘要 · {recipe.servings || 2} 人份</Text>
+            <Text className='back-label'>食材与做法 · 可做 {recipe.servings || 2} 人份</Text>
             <Text className='back-title'>{recipe.title}</Text>
             <View className='back-ingredients'>
               {(recipe.ingredients || []).slice(0, 3).map((i, idx) => (
                 <Text key={idx}>{i.name} {amount(i.quantity, i.unit)}</Text>
               ))}
             </View>
-            <Text className='back-step'>{recipe.steps?.[0]?.content || '做法待补充'}</Text>
+            <Text className='back-step'>{recipe.steps?.[0]?.content || '还没写做法，点下方可以补充'}</Text>
             <View
               className='back-detail-btn'
               onClick={e => {
@@ -112,14 +131,14 @@ export default function HeroStack({
                 onDetail()
               }}
             >
-              <Text>查看完整步骤 ›</Text>
+              <Text>查看完整做法 ›</Text>
             </View>
           </View>
         </View>
       </View>
     </View>
     <View className='flip-hint' onClick={onDetail}>
-      <Text>轻点翻面看摘要 · 左右滑切换（{index + 1}/{total}）</Text>
+      <Text>轻点卡片看做法 · 左右滑切换（{index + 1}/{total}）</Text>
     </View>
   </View>
 }

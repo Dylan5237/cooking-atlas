@@ -2,15 +2,15 @@ import { useState } from 'react'
 import Taro from '@tarojs/taro'
 import { View, Text, Button } from '@tarojs/components'
 import type { MealPlan, Recipe, ShoppingItem, ShoppingList } from '@cooking-atlas/shared'
-import { classifyShoppingItem, formatShoppingQuantity } from '@cooking-atlas/shopping-engine'
+import { classifyShoppingItem, formatShoppingQuantity, isPossibleStockNote } from '@cooking-atlas/shopping-engine'
 import Icon from './Icon'
 
 /**
- * 「采购清单」页重构：
+ * 「买菜清单」页：
  * - 聚焦「还要买 N 项」与全宽进度条
- * - 拆分显性动作：点左侧/行切换 待购 ↔ 已购买，点右侧 [家有] 标为家中已有
- * - 区分「生鲜与主菜（置顶）」「常备调料核对（默认折叠）」「家中已有 & 已购买（沉底可撤销）」
- * - 应用 formatShoppingQuantity 向上取整/步进规则并透出共用菜品来源
+ * - 显性动作：点行/勾选盒切换 待买 ↔ 已买；点右侧 [家里有] 确认家里够用后标为已备齐
+ * - 冰箱或常备命中的未知用量食材留在待买列表，明确标注「家里可能有 · 请核对够不够」，不擅自排除
+ * - 区分「需要购买的食材（置顶）」「看看家里还有没有（调料默认折叠）」「已备齐（沉底可撤销）」
  */
 export default function ShoppingTab({
   plan,
@@ -42,23 +42,21 @@ export default function ShoppingTab({
   onOpenLog: () => void
 }) {
   const [showCondiments, setShowCondiments] = useState(false)
-  // 已备齐区默认折叠：首屏留给待购项与底部操作，需要撤销时再展开
   const [showReady, setShowReady] = useState(false)
 
   if (!plan || !shopping) {
     return <View className='empty'>
-      <Text className='h3'>还没有采购清单</Text>
+      <Text className='h3'>还没有买菜清单</Text>
       {plan?.status === 'confirmed' && isOwner ? (
         <Button className='cta' onClick={() => onGenerateShopping(plan.id)} loading={busy}>
-          生成采购清单
+          生成买菜清单
         </Button>
       ) : (
         <View>
-          {/* 家人没有确认权限：只说明清单由掌勺者生成，入口指向点菜 */}
           <Text className='subtitle'>
-            {isOwner ? '只有掌勺者确认过的菜单，' : '掌勺者确认菜单后，'}{'\n'}{isOwner ? '才会生成采购清单。' : '这里会出现采购清单。'}
+            {isOwner ? '掌勺者确认要做的菜单后，' : '掌勺者确认菜单后，'}{'\n'}{isOwner ? '这里就会自动生成买菜清单。' : '这里就会出现买菜清单。'}
           </Text>
-          <Button className='cta' onClick={onGoMenu}>{isOwner ? '去确认菜单 →' : '去点菜 →'}</Button>
+          <Button className='cta' onClick={onGoMenu}>{isOwner ? '去选菜搭配 →' : '去点菜 →'}</Button>
         </View>
       )}
     </View>
@@ -80,7 +78,7 @@ export default function ShoppingTab({
       .map(id => recipes.find(r => r.id === id)?.title)
       .filter(Boolean) as string[]
     if (!names.length) return ''
-    if (names.length === 1) return `用于 ${names[0]}`
+    if (names.length === 1) return `做 ${names[0]}`
     return `${names.slice(0, 2).join('、')}${names.length > 2 ? `等${names.length}道` : '共用'}`
   }
 
@@ -92,23 +90,29 @@ export default function ShoppingTab({
   const renderNeededRow = (item: ShoppingItem) => {
     const qtyText = formatShoppingQuantity(item.quantity, item.unit)
     const srcText = sourceLabel(item)
-    const needVerify = item.quantity === null && /待补充|待核对/.test(qtyText)
+    const needVerifyQty = item.quantity === null && /待补充|待核对/.test(qtyText)
+    const possibleStock = isPossibleStockNote(item.note)
     return <View key={item.id} className='shop-row'>
       <View className='check-hit' onClick={() => onTogglePurchased(item)}>
         <View className='check' />
       </View>
       <View className='name' onClick={() => onTogglePurchased(item)}>
         <Text className='shop-item-title'>{item.name}</Text>
-        {(srcText || needVerify) && (
+        {(srcText || needVerifyQty) && (
           <Text className='shop-item-sub'>
-            {[srcText, needVerify ? '需按实际用量核对' : ''].filter(Boolean).join(' · ')}
+            {[srcText, needVerifyQty ? '用量需按实际核对' : ''].filter(Boolean).join(' · ')}
           </Text>
+        )}
+        {possibleStock && (
+          <View className='stock-hint-pill'>
+            <Text>{item.note}</Text>
+          </View>
         )}
       </View>
       <Text className='qty'>{qtyText}</Text>
       {isOwner && (
         <View className='have-pill' onClick={() => onMarkHave(item)}>
-          <Text>家有</Text>
+          <Text>家里有</Text>
         </View>
       )}
     </View>
@@ -116,7 +120,7 @@ export default function ShoppingTab({
 
   return <View>
     <View className='head-row' style={{ marginTop: Taro.pxTransform(12) }}>
-      <Text className='h2'>采购清单</Text>
+      <Text className='h2'>买菜清单</Text>
       <Text className='pill'>{plan.servings}人{mealLabel}</Text>
     </View>
     <Text className='subtitle'>{plan.title} · {planComposition}</Text>
@@ -126,7 +130,7 @@ export default function ShoppingTab({
       <View className='shop-hero-inner'>
         <View className='shop-hero-top'>
           <Text className='shop-hero-main'>
-            {neededAll.length > 0 ? `还要买 ${neededAll.length} 项` : '全部已备齐'}
+            {neededAll.length > 0 ? `还要买 ${neededAll.length} 项` : '食材都备齐了'}
           </Text>
           <Text className='shop-hero-pct'>{percent}%</Text>
         </View>
@@ -134,28 +138,28 @@ export default function ShoppingTab({
           <View className='meter-fill' style={{ width: `${percent}%` }} />
         </View>
         <Text className='shop-hero-sub'>
-          共 {total} 项 · 已购 {purchasedCount} · 家中已有 {haveCount}
+          共 {total} 项 · 已买 {purchasedCount} · 家里有 {haveCount}
         </Text>
       </View>
     </View>
 
-    {/* 1. 生鲜与主菜（置顶） */}
+    {/* 1. 需要购买的食材（置顶） */}
     <View className='shop-head'>
-      <Text className='shop-head-title'>生鲜与主菜（待购 {freshNeeded.length} 项）</Text>
-      <Text>{isOwner ? '勾选即已买' : '只读清单'}</Text>
+      <Text className='shop-head-title'>需要购买的食材（{freshNeeded.length} 项）</Text>
+      <Text>{isOwner ? '点一下标为已买' : '可以查看和复制清单'}</Text>
     </View>
     <View className='shop-group'>
       {freshNeeded.length > 0
         ? freshNeeded.map(renderNeededRow)
-        : <View className='shop-done-empty'><Text>生鲜与主菜已全部备齐</Text></View>}
+        : <View className='shop-done-empty'><Text>要买的生鲜和主菜都齐了</Text></View>}
     </View>
 
-    {/* 2. 常备调料核对（默认折叠） */}
+    {/* 2. 看看家里还有没有（调料默认折叠） */}
     {condimentNeeded.length > 0 && (
       <View className='shop-fold-card'>
         <View className='shop-fold-head' onClick={() => setShowCondiments(v => !v)}>
           <Text className='shop-fold-title'>
-            {showCondiments ? '▾' : '▸'} 常备调料核对（待核对 {condimentNeeded.length} 项）
+            {showCondiments ? '▾' : '▸'} 看看家里还有没有（{condimentNeeded.length} 项调料）
           </Text>
           <Text className='textbtn'>{showCondiments ? '收起' : '展开'}</Text>
         </View>
@@ -170,12 +174,12 @@ export default function ShoppingTab({
       </View>
     )}
 
-    {/* 3. 家中已有 & 已购买（沉底归类，可一键撤销） */}
+    {/* 3. 已备齐（沉底归类，可一键撤销） */}
     {readyItems.length > 0 && (
       <View className='shop-ready-wrap'>
         <View className='shop-head' onClick={() => setShowReady(v => !v)}>
           <Text className='shop-head-title'>
-            {showReady ? '▾' : '▸'} 家中已有 & 已购买（{readyItems.length} 项）
+            {showReady ? '▾' : '▸'} 已备齐（{readyItems.length} 项）
           </Text>
           <Text className='textbtn'>{showReady ? '收起' : '展开'}</Text>
         </View>
@@ -183,7 +187,7 @@ export default function ShoppingTab({
           <View className='shop-group ready'>
             {readyItems.map(item => {
               const qtyText = formatShoppingQuantity(item.quantity, item.unit)
-              const tag = item.status === 'purchased' ? '已购买' : item.note === '冰箱已有' ? '冰箱已有' : '家中已有'
+              const tag = item.status === 'purchased' ? '已买' : '家里有'
               return <View key={item.id} className={`shop-row done ${item.status === 'purchased' ? 'bought' : ''}`}>
                 <View className='check-hit' onClick={() => isOwner && onUndoReady(item)}>
                   <View className='check done'>
@@ -192,7 +196,7 @@ export default function ShoppingTab({
                 </View>
                 <View className='name'>
                   <Text className='shop-item-title'>{item.name}</Text>
-                  <Text className={`ready-tag ${item.note === '冰箱已有' ? 'fridge' : ''}`}>{tag}</Text>
+                  <Text className='ready-tag'>{tag}</Text>
                 </View>
                 <Text className='qty'>{qtyText}</Text>
                 {isOwner && (
@@ -205,11 +209,11 @@ export default function ShoppingTab({
       </View>
     )}
 
-    {/* 底部操作：复制待购 + 制作记录闭环 */}
+    {/* 底部操作：复制清单 + 做菜记录闭环 */}
     <View className='shop-actions'>
       {neededAll.length > 0 && (
         <Button className='cta ghost' onClick={onCopyShopping}>
-          复制待购清单（{neededAll.length} 项）
+          复制买菜清单（{neededAll.length} 项）
         </Button>
       )}
       {isOwner ? (
@@ -217,10 +221,10 @@ export default function ShoppingTab({
           className={neededAll.length === 0 ? 'cta' : 'linkline'}
           onClick={onOpenLog}
         >
-          做完这顿了？去写制作记录 →
+          做完这顿了？记一下心得 →
         </Button>
       ) : (
-        <View className='tip'>这份清单由掌勺者维护；你可以复制待购项帮忙买菜。</View>
+        <View className='tip'>可以查看和复制清单；买齐或确认库存由掌勺者来勾选。</View>
       )}
     </View>
   </View>
