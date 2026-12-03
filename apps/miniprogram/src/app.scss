@@ -206,8 +206,9 @@ button::after { border: 0; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: max-height .34s cubic-bezier(.25, .8, .35, 1);
 }
+/* 仅可展开抽屉参与 max-height 过渡，避免软键盘/窗口变化时影响其他弹层 */
+.sheet.expandable { transition: max-height .34s cubic-bezier(.25, .8, .35, 1); }
 .sheet-head { padding: 18rpx 30rpx 14rpx; flex: none; border-bottom: 1rpx solid rgba(218, 227, 214, .55); }
 .grab { height: 8rpx; width: 68rpx; border-radius: 6rpx; background: #c7d4c0; margin: 0 auto 16rpx; }
 .close-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
@@ -216,11 +217,12 @@ button::after { border: 0; }
 .sheet-body {
   width: 100%;
   max-height: 58vh;
+  min-height: 0;
   box-sizing: border-box;
   padding: 18rpx 30rpx 28rpx;
-  transition: max-height .34s cubic-bezier(.25, .8, .35, 1);
 }
 /* 可展开抽屉：内容向上滚过一段后，抽屉与正文区一起平缓放大 */
+.sheet-body.expandable { transition: max-height .34s cubic-bezier(.25, .8, .35, 1); }
 .sheet-body.expanded { max-height: 82vh; }
 .sheet-footer {
   padding: 14rpx 30rpx calc(28rpx + env(safe-area-inset-bottom));

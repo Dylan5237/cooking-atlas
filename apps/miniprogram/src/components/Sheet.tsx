@@ -28,18 +28,20 @@ export default function Sheet({
   onClose: () => void
   children: ReactNode
 }) {
+  // 有 footer 的弹层不能展开：头部 + 82vh 正文 + footer 会超过 94vh 上限。
+  const canExpand = expandable && !footer
   const [expanded, setExpanded] = useState(false)
+  const isExpanded = canExpand && expanded
   useEffect(() => {
-    if (!open) setExpanded(false)
-  }, [open])
+    if (!open || !canExpand) setExpanded(false)
+  }, [open, canExpand])
   if (!open) return null
   const onBodyScroll = (e: any) => {
-    if (!expandable || expanded) return
-    if ((e.detail?.scrollTop ?? 0) > 48) setExpanded(true)
+    if ((e.detail?.scrollTop ?? 0) > 64) setExpanded(true)
   }
   return <View className='mask' onClick={e => { if ((e.target as any).className === 'mask') onClose() }}>
     <View className='mask-lock' catchMove onClick={onClose} />
-    <View className='sheet' style={{ maxHeight: expanded ? '94vh' : maxHeight }} onClick={e => e.stopPropagation()}>
+    <View className={`sheet${canExpand ? ' expandable' : ''}`} style={{ maxHeight: isExpanded ? '94vh' : maxHeight }} onClick={e => e.stopPropagation()}>
       <View className='sheet-head'>
         <View className='grab' />
         <View className='close-row'>
@@ -51,7 +53,7 @@ export default function Sheet({
           {headerExtra}
         </View>}
       </View>
-      <ScrollView className={`sheet-body${expanded ? ' expanded' : ''}`} scrollY onScroll={expandable ? onBodyScroll : undefined}>
+      <ScrollView className={`sheet-body${canExpand ? ' expandable' : ''}${isExpanded ? ' expanded' : ''}`} scrollY onScroll={canExpand && !isExpanded ? onBodyScroll : undefined}>
         {children}
       </ScrollView>
       {footer && <View className='sheet-footer'>{footer}</View>}
