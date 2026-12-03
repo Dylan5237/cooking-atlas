@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>吃什么呢 · 料理图鉴 / Cooking Atlas · 作品说明</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; color: #254b42; background: #fbf8ee; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .page { width: 210mm; height: 297mm; padding: 18mm 17mm; position: relative; background: #fbf8ee; }
+  @media print {
+    .page { height: 296.8mm; break-after: page; break-inside: avoid; }
+    .page:last-child { break-after: auto; }
+  }
+  .kicker { font-size: 10px; letter-spacing: 3px; color: #7f9386; }
+  h1 { font-family: "Songti SC", "Noto Serif SC", "SimSun", serif; font-size: 46px; line-height: 1.18; margin: 16px 0 12px; font-weight: 700; }
+  h2 { font-family: "Songti SC", "Noto Serif SC", "SimSun", serif; font-size: 26px; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 18px 0 8px; color: #2d604e; }
+  p, li { font-size: 14px; line-height: 1.8; color: #3c5a50; }
+  .lead { font-size: 15px; line-height: 1.9; color: #48634f; }
+  .muted { color: #7f9386; }
+  .accent { color: #c05f46; }
+  .green { color: #2d604e; }
+  .cover { display: flex; flex-direction: column; justify-content: space-between; background: radial-gradient(120% 80% at 10% 0%, #f2f7ec 0%, #fbf8ee 52%, #fdf1e6 100%); }
+  .cover-top { display: flex; justify-content: space-between; align-items: flex-start; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: #2d604e; color: #fffdf7; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+  .cover-main { display: grid; grid-template-columns: 1.08fr .92fr; gap: 26px; align-items: center; margin-top: 18px; }
+  .cover h1 { font-size: 44px; margin-top: 8px; }
+  .cover .sub { font-size: 19px; line-height: 1.8; color: #48634f; margin: 10px 0 22px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge { font-size: 10.5px; border: 1px solid #cfdcc5; background: rgba(255,253,247,.7); border-radius: 999px; padding: 6px 12px; color: #2d604e; }
+  .badge.hot { background: #f3d3bc; border-color: #e7bda5; color: #79533b; }
+  .phone { width: 100%; border-radius: 28px; border: 8px solid #254b42; overflow: hidden; box-shadow: 0 22px 40px -20px rgba(37,75,66,.45); background: #fffdf7; }
+  .phone img { width: 100%; display: block; }
+  .cover-bottom { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .stat { background: rgba(255,253,247,.75); border: 1px solid #dae3d6; border-radius: 14px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 20px; font-family: "Songti SC", serif; }
+  .stat span { font-size: 10px; color: #7f9386; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .card { background: #fffdf7; border: 1px solid #dae3d6; border-radius: 16px; padding: 14px 16px; }
+  .card.soft { background: #eef4e9; border-color: #cfdcc5; }
+  .card.warm { background: #fdf1e6; border-color: #ecd1bf; }
+  .card h4 { margin: 0 0 6px; font-size: 13px; }
+  .card p { margin: 0; font-size: 12.5px; line-height: 1.75; }
+  .flow { display: flex; align-items: stretch; gap: 6px; margin: 12px 0; }
+  .flow .step { flex: 1; background: #fffdf7; border: 1px solid #dae3d6; border-radius: 12px; padding: 10px 9px; text-align: center; }
+  .flow .step b { display: block; font-size: 11.5px; margin-bottom: 3px; }
+  .flow .step span { font-size: 9.5px; color: #7f9386; line-height: 1.5; display: block; }
+  .flow .arrow { align-self: center; color: #b36850; font-size: 16px; }
+  .tool { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; border-bottom: 1px dashed #dae3d6; }
+  .tool:last-child { border-bottom: 0; }
+  .tool code { font-size: 10.5px; background: #eef4e9; color: #2d604e; border-radius: 6px; padding: 3px 7px; white-space: nowrap; }
+  .tool p { margin: 0; font-size: 12px; line-height: 1.65; }
+  pre { background: #254b42; color: #f7f3e8; border-radius: 12px; padding: 12px 14px; font-size: 11px; line-height: 1.65; overflow: hidden; font-family: Consolas, "Courier New", monospace; }
+  .shot { border: 1px solid #dae3d6; border-radius: 14px; overflow: hidden; background: #fffdf7; }
+  .shot img { width: 100%; display: block; }
+  .shot .cap { font-size: 11px; color: #5d7465; padding: 6px 9px; background: #fffdf7; }
+  .shot-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); justify-content: center; align-items: start; gap: 16px; margin: 16px 0; }
+  .technical { grid-template-columns: 1.18fr 1fr; gap: 16px; }
+  .technical .shot-pair { gap: 8px; margin: 14px 0 0; }
+  .note { border-left: 3px solid #dd765d; background: #fdf1e6; border-radius: 0 10px 10px 0; padding: 10px 14px; font-size: 12.5px; line-height: 1.75; color: #6f4a36; }
+  .footer { position: absolute; left: 17mm; right: 17mm; bottom: 9mm; display: flex; justify-content: space-between; font-size: 9px; color: #9aa898; border-top: 1px solid #e3e9df; padding-top: 5px; }
+  .check { color: #2d604e; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  th, td { border-bottom: 1px solid #e3e9df; padding: 7px 8px; text-align: left; font-size: 12px; line-height: 1.6; vertical-align: top; }
+  th { color: #7f9386; font-weight: 600; background: #f4f7ef; }
+
+  h2 { font-size: 31px; margin: 10px 0 16px; }
+  h3 { margin-top: 22px; }
+  .quote { background: #2d604e; color: #fffaf0; padding: 21px 24px; border-radius: 16px; font-family: "SimSun", serif; font-size: 23px; line-height: 1.65; margin: 20px 0; }
+  .note { margin-top: 16px; }
+  .shot-pair { grid-template-columns: repeat(2, minmax(0, 214px)); }
+  .shot-pair.wide { grid-template-columns: repeat(2, minmax(0, 238px)); }
+  .kicker { color: #657965; }
+  .tool { padding: 13px 0; }
+  .cover-bottom { margin-bottom: 9px; }
+  a { color: #2d604e; }
+  .state { display: grid; grid-template-columns: 105px 1fr; gap: 20px; border-top: 1px solid #d8dfcb; padding: 15px 0; }
+  .state b { color: #2d604e; font-size: 17px; }
+  .state p { margin: 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<section class="page cover">
+  <div class="cover-top">
+    <div class="brand"><div class="brand-mark">料</div> 吃什么呢 · 料理图鉴 / Cooking Atlas</div>
+    <div class="kicker">千问 AI Arena · 支付宝｜智能体涌现奖</div>
+  </div>
+  <div class="cover-main">
+    <div>
+      <div class="kicker">家庭料理智能体</div>
+      <h1>今晚吃什么？<br>从图鉴里配一桌</h1>
+      <div class="sub">说出人数、忌口和冰箱里的食材，看一眼推荐菜单，按家人的饭量确认。买什么、买多少，清单会一起算好。</div>
+      <div class="badges"><span class="badge hot">支付宝小程序体验版 0.1.5</span><span class="badge">独立检测入口 1.0.0</span></div>
+    </div>
+    <div class="phone"><img src="assets/h5-atlas-final.png" alt="样例图鉴的圆弧轮盘"></div>
+  </div>
+  <div class="cover-bottom">
+    <div class="stat"><b>14 道</b><span>随包样例菜谱</span></div>
+    <div class="stat"><b>4 人</b><span>演示家庭</span></div>
+    <div class="stat"><b>6 个</b><span>独立检测可用的业务工具</span></div>
+  </div>
+  <div class="footer"><span>吃什么呢 · 料理图鉴 / Cooking Atlas</span><span>01 / 06</span></div>
+</section>
+
+<section class="page">
+  <div class="kicker">家庭晚餐 / 一次实际推荐</div>
+  <h2>一句晚餐需求，哪些条件生效了？</h2>
+  <p class="lead">掌勺的人要兼顾家人的忌口、饭量和现有食材。下面这句话来自本次演示，输入中的用餐要求可以直接和结果卡片核对。</p>
+  <div class="quote">“今晚 4 个人，清淡一点，孩子不能吃辣也不能碰花生，冰箱里有番茄、鸡蛋和青菜，希望每道菜半小时左右能做好。”</div>
+  <div class="state"><b>人数与餐次</b><p>结果摘要显示「4人晚餐」。确认抽屉以 4 人份起算，掌勺者可以逐道调整。</p></div>
+  <div class="state"><b>食材限制</b><p>实际生效的条件栏列出「避开花生、辣椒」。点开「已帮你避开…道菜」可核对排除原因。遇到无法识别的过敏原，界面会先请用户补充具体食材。</p></div>
+  <div class="state"><b>单菜用时</b><p>本次按单道菜不超过 30 分钟筛选。番茄炒蛋标注 15 分钟、清蒸鲈鱼 25 分钟。整桌上菜时间还取决于备料、炉灶和下锅顺序。</p></div>
+  <div class="state"><b>冰箱与口味</b><p>番茄炒蛋标出「冰箱可能有：番茄、鸡蛋」。用户仍需核对数量。「清淡一点」是输入中的偏好；结果摘要只列出实际生效的条件。</p></div>
+  <div class="note">本例推荐了番茄炒蛋、蒜蓉西兰花、清蒸鲈鱼、凉拌黄瓜和米饭。四张界面图与演示视频采自 0.1.5 对应源码的本地 H5，推荐由本机 Magpie 服务完成。</div>
+  <div class="footer"><span>吃什么呢 · 料理图鉴 / Cooking Atlas</span><span>02 / 06</span></div>
+</section>
+
+<section class="page">
+  <div class="kicker">产品体验 / 四个页面</div>
+  <h2>从图鉴选菜，到记下实际做过的菜</h2>
+  <div class="two">
+    <div class="card soft"><h4>菜谱图鉴 · 图鉴</h4><p>五槽圆弧轮盘可左右滑动或点「下一张」。点中心菜谱翻看食材与做法，爱心用于收藏，卡面单列做菜记录次数。</p></div>
+    <div class="card soft"><h4>今日点菜 · 点菜</h4><p>在「帮我搭配」说出想法，点「帮我推荐一桌 →」。先看生效条件，再看菜单。需要时可换一道、换主食或展开推荐过程。</p></div>
+  </div>
+  <div class="shot-pair">
+    <div class="shot"><img src="assets/h5-atlas-final.png" alt="五槽圆弧轮盘"><div class="cap">图鉴首页 · 中心菜谱可翻面</div></div>
+    <div class="shot"><img src="assets/agent-result.png" alt="四人晚餐推荐"><div class="cap">今日点菜 · 本次推荐与生效条件</div></div>
+  </div>
+  <div class="note">点「去确认菜单 →」打开「确认这桌菜单」。逐道核对人份，再从「帮我选」「自己选」「不吃主食」中确定主食安排。</div>
+  <div class="two" style="margin-top:14px">
+    <div class="card"><h4>买菜清单 · 采购</h4><p>确认后按需准备食材。核对库存后可点「家里有」，买到的食材点勾选框；两类都会进入「已备齐」。</p></div>
+    <div class="card"><h4>我的家庭 · 我的</h4><p>在买菜清单底部点「做完这顿了？记一下心得 →」，选择实际做过的菜并保存。「我的家庭」可回看做菜记录。</p></div>
+  </div>
+  <div class="footer"><span>吃什么呢 · 料理图鉴 / Cooking Atlas</span><span>03 / 06</span></div>
+</section>
+
+<section class="page">
+  <div class="kicker">技术实现 / 模型与业务规则</div>
+  <h2>模型调用工具，规则核对每一道菜</h2>
+  <p class="lead">模型根据用餐需求读取家庭档案、检索图鉴、提出菜单。菜谱是否存在、忌口是否命中、食材如何按份数换算，都由可单独测试的本地引擎判断。</p>
+  <div class="card">
+    <div class="tool"><code>get_family_profile</code><p>读取样例家庭的人数、口味、忌口与常备食材，为提案补足上下文。</p></div>
+    <div class="tool"><code>search_recipes</code><p>按关键词、食材、分类或时长检索图鉴，候选来自现有菜谱。</p></div>
+    <div class="tool"><code>get_recipe_detail</code><p>读取具体菜谱的原料、份数与步骤，供需要细查时使用。</p></div>
+    <div class="tool"><code>propose_menu</code><p>把用餐条件交给配餐引擎。引擎按已识别的食材限制和单菜时长筛选，返回候选及提醒。</p></div>
+    <div class="tool"><code>confirm_menu</code><p>独立检测从已有候选生成确认快照，拒绝不符合约束的选项。</p></div>
+    <div class="tool"><code>build_shopping_list</code><p>按确认快照与计划人份计算食材，同名同单位合并。普通烹饪用水自动剔除。</p></div>
+  </div>
+  <h3>同一套引擎，两种确认方式</h3>
+  <div class="two">
+    <div class="card soft"><h4>小程序由掌勺者确认</h4><p>在线服务返回候选菜单；掌勺者在确认抽屉调整份数，点击确认后，小程序才调用业务逻辑生成买菜清单。</p></div>
+    <div class="card warm"><h4>独立检测自动完成</h4><p>指令授权使用随包样例时，检测入口完成提案、确认和清单生成，记录模型调用及工具轨迹。全过程仅处理样例数据。</p></div>
+  </div>
+  <div class="note">无法识别的过敏原需要澄清。已识别的条件按图鉴标注与已知别名检查；处理具体用餐需求时，仍应核对菜谱和实际食材。</div>
+  <div class="footer"><span>吃什么呢 · 料理图鉴 / Cooking Atlas</span><span>04 / 06</span></div>
+</section>
+
+<section class="page">
+  <div class="kicker">赛事检测 / 命令与验证记录</div>
+  <h2>如何复查一次完整执行</h2>
+  <p class="lead">解压 <code>agent.zip</code>，在根目录运行单文件入口。将官网《任务说明》完整指令作为一个参数传入，入口会读取随包样例；具体业务输入则直接用于配餐。</p>
+  <pre>node agent.js --version
+# 1.0.0
+
+node agent.js --prompt "$OFFICIAL_PROMPT"
+# OFFICIAL_PROMPT 为官网完整指令，可从 arena/README.md 复制</pre>
+  <table>
+    <tr><th style="width:23%">检查项</th><th>在哪里查看</th></tr>
+    <tr><td>业务输入</td><td><code>data/demo-request.json</code> 提供示例需求，另附 14 道菜谱及 4 人家庭档案。自动检测无需操作小程序。</td></tr>
+    <tr><td>模型配置</td><td>平台通过环境变量注入模型凭据与服务地址。默认模型为 <code>qwen-plus</code>。</td></tr>
+    <tr><td>结果</td><td><code>result.json</code> 记录实际需求、候选菜、确认快照、采购食材、模型用量及工具轨迹。日志写入 <code>AGENT_LOG_DIR</code>。</td></tr>
+    <tr><td>成功条件</td><td>须取得模型调用、有效提案、确认菜单及非空清单。依赖本地兜底、缺少凭据或无法完成流程时记录原因并以非零状态退出。</td></tr>
+  </table>
+  <h3>官方环境的既有验证</h3>
+  <div class="card soft"><p>在主办方的 Linux/amd64、Node 22.16.0 与 Squid 域名白名单环境中，已用 <code>qwen-plus</code> 验证过真实工具调用。该次执行完成菜单确认与买菜清单生成，退出码为 0，<code>usedFallback=false</code>。</p></div>
+  <p>固定提交、对应包的 SHA-256、模型用量和日志摘要可在 <a href="https://github.com/Dylan5237/cooking-atlas/pull/9">PR #9 的验证记录</a> 中逐项核对。当前材料中的 Magpie 截图和录屏是另一次本地交互。</p>
+  <div class="footer"><span>吃什么呢 · 料理图鉴 / Cooking Atlas</span><span>05 / 06</span></div>
+</section>
+
+<section class="page">
+  <div class="kicker">交付与体验 / 评审访问</div>
+  <h2>打开体验版，也可直接运行随包工程</h2>
+  <div class="card warm"><h4>体验状态</h4><p>支付宝小程序「吃什么呢」体验版 <b>0.1.5</b> 已上传，并完成手机支付宝真机体验确认。请求域名为 <b>https://cooking.hithot.com.cn</b>。目前未办理正式提审与上架。</p></div>
+  <p>评审可通过赛事提交信息联系参赛者开通成员权限并获取体验码，或用支付宝开发者工具打开内包 <code>miniprogram/</code>。访问方式见作品包根目录 <code>link.md</code>。公网 H5 暂为较早版本。</p>
+  <div class="shot-pair wide">
+    <div class="shot"><img src="assets/agent-error.png" alt="在线推荐未开启"><div class="cap">缺少模型配置时，界面提供重试与基础搭配</div></div>
+    <div class="shot"><img src="assets/h5-shopping.png" alt="买菜清单与库存提示"><div class="cap">常备库存仍需核对，勾选后才计入已备齐</div></div>
+  </div>
+  <div class="two">
+    <div class="card soft"><h4>样例家庭数据</h4><p>体验构建开启演示模式。菜谱、成员、偏好和库存均取自样例；模型凭据仅由服务端在运行时读取。</p></div>
+    <div class="card"><h4>演示额度</h4><p>公网演示按来源限流，模型请求前预扣预算，用量有效时再结算。达到限额会提示用户稍后再试。</p></div>
+  </div>
+  <div class="footer"><span>吃什么呢 · 料理图鉴 / Cooking Atlas</span><span>06 / 06</span></div>
+</section>
+
+</body>
+</html>

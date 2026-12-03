@@ -1,0 +1,33 @@
+// 暖色卡牌 · 设计 token
+// 奶油底 / 森林绿文字 / 鼠尾草面板 / 高对比陶土橘主按钮
+$page: #fbf8ee;
+$surface: #fffdf7;
+$ink: #254b42;
+$muted: #5a7062;
+$subtle: #73877a;
+$green: #2d604e;
+$sage: #dcead9;
+$soft: #edf0e4;
+$line: #dae3d6;
+$accent: #c95b42;
+$on-accent: #fffdf7;
+$peach: #f3d3bc;
+$rice: #f3ead2;
+$danger: #a94438;
+$warn-bg: #fdf3dc;
+$warn-ink: #8a5a18;
+$warn-line: #e9d29c;
+$badge-red: #d9534f;
+
+$radius-card: 40rpx;
+$radius-panel: 34rpx;
+$radius-control: 999rpx;
+$space-page: 36rpx;
+
+$shadow-card: 0 24rpx 44rpx -26rpx rgba(37, 75, 66, 0.35);
+$shadow: 0 28rpx 64rpx -36rpx rgba(37, 75, 66, 0.32);
+
+@mixin serif-title {
+  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-weight: 600;
+}

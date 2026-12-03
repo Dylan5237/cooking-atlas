@@ -1,0 +1,322 @@
+@import './styles/tokens.scss';
+
+/* 页面底色/文字/字体 token：page 覆盖小程序宿主，.taro_page 覆盖 H5 页面容器 */
+page,
+.taro_page {
+  background: $page;
+  color: $ink;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif;
+  font-size: 28rpx;
+}
+
+body .taro_router > .taro_page,
+body .taro_router > .taro_page_active {
+  background: $page;
+}
+
+html,
+body {
+  margin: 0;
+  background: $page;
+}
+
+/* Taro H5 表单内核默认 display:inline，统一按块级渲染 */
+taro-input-core,
+taro-textarea-core {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+}
+/* H5 表单内核的原生控件不继承字体与颜色（textarea 默认是等宽/衬线黑字、白底、可拖拽缩放）：统一跟随外层 .field */
+body .taro-textarea { font: inherit; color: inherit; background: transparent; resize: none; }
+body .weui-input { font-family: inherit; }
+
+/* H5 桌面：页面与弹层的系统滚动条改为细滚动条（小程序无 body 选择器，不受影响） */
+body .taro_page::-webkit-scrollbar,
+body .sheet-body::-webkit-scrollbar { width: 8PX; height: 8PX; }
+body .taro_page::-webkit-scrollbar-thumb,
+body .sheet-body::-webkit-scrollbar-thumb { background: #c7d4c0; border-radius: 999PX; }
+body .taro_page::-webkit-scrollbar-track,
+body .sheet-body::-webkit-scrollbar-track { background: transparent; }
+
+/* 支付宝默认 button 样式清零（避免默认边框和固定高度干扰） */
+button {
+  border: 0;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  line-height: inherit;
+  background: transparent;
+  color: inherit;
+}
+button::after { border: 0; }
+
+/* 桌面浏览器打开 H5 时居中限宽（宽度与 index.html 的根字号脚本一致）。
+   页面容器是 .taro_page（绝对定位滚动容器）；body 前缀提高特异性，压过页面样式里的基础定位。遮罩保持全屏，只让 .sheet 居中。 */
+@media (min-width: 640PX) {
+  body .taro_router > .taro_page { left: 0; right: 0; max-width: 560PX; margin: 0 auto; box-shadow: 0 0 0 1PX $line, 0 0 60rpx rgba(37, 75, 66, .12); }
+  body .tabbar,
+  body .actionbar { left: 50%; right: auto; width: 100%; max-width: 560PX; transform: translateX(-50%); }
+  body .sheet { max-width: 560PX; margin: 0 auto; }
+}
+
+/* 白屏诊断错误页 */
+.fatal { padding: 48rpx 32rpx; min-height: 100vh; box-sizing: border-box; background: #fff5f4; }
+.fatalTitle { display: block; font-size: 40rpx; font-weight: 700; color: #b42318; margin-bottom: 32rpx; }
+.fatalMsg { display: block; font-size: 24rpx; color: #7a271a; background: #fee4e2; padding: 16rpx; border-radius: 12rpx; margin-bottom: 16rpx; word-break: break-all; }
+.fatalHint { display: block; font-size: 24rpx; color: #667085; margin: 24rpx 0; }
+.fatalRetry { background: #b42318; color: #fff; border-radius: 12rpx; font-size: 28rpx; padding: 16rpx 32rpx; }
+
+/* ===== 通用暖色卡牌基础 ===== */
+.kicker { display: block; font-size: 22rpx; letter-spacing: 3rpx; color: $muted; }
+.h2 { display: block; font-size: 48rpx; line-height: 1.35; @include serif-title; color: $ink; }
+.h3 { display: block; font-size: 30rpx; @include serif-title; margin: 26rpx 0 16rpx; color: $ink; }
+.subtitle { display: block; font-size: 24rpx; color: $muted; line-height: 1.65; margin-top: 8rpx; }
+.pill { display: inline-flex; align-items: center; gap: 6rpx; background: $sage; color: $green; border-radius: $radius-control; padding: 8rpx 20rpx; font-size: 22rpx; line-height: 1.3; }
+.pill.warm { background: $peach; color: #79533b; }
+.panel { background: $surface; border: 1rpx solid $line; border-radius: $radius-panel; padding: 24rpx; }
+.panel-top { display: flex; justify-content: space-between; align-items: center; font-size: 28rpx; font-weight: 600; margin-bottom: 14rpx; gap: 12rpx; }
+.mini { display: block; font-size: 22rpx; color: $muted; line-height: 1.7; }
+.helper { display: block; font-size: 22rpx; color: $subtle; line-height: 1.7; margin-top: 12rpx; }
+.tip { font-size: 24rpx; color: $muted; background: $soft; border-radius: 20rpx; padding: 18rpx 22rpx; line-height: 1.7; margin-top: 16rpx; }
+.head-row { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; }
+
+/* 按钮体系：高对比主 CTA / 描边次级按钮 / 幽灵文字链 */
+.cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  width: 100%;
+  height: auto;
+  min-height: 88rpx;
+  background: $accent;
+  color: $on-accent;
+  border: 0;
+  border-radius: $radius-control;
+  padding: 22rpx 28rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  margin: 20rpx 0;
+  box-sizing: border-box;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: opacity 160ms ease, transform 120ms ease, background-color 160ms ease;
+}
+.cta:active:not(.is-disabled) { transform: scale(.985); }
+.cta.ghost { background: $surface; color: $green; border: 2rpx solid $line; }
+.cta.green { background: $green; color: #fffdf7; }
+.cta.danger { background: #fbebe6; color: $danger; border: 2rpx solid #ecc9bd; }
+.cta.is-disabled, .cta[disabled]:not([disabled="false"]) { opacity: .45; cursor: not-allowed; }
+
+.textbtn {
+  background: transparent;
+  border: 0;
+  height: auto;
+  color: $green;
+  font-size: 24rpx;
+  font-weight: 600;
+  padding: 12rpx 10rpx;
+  min-height: 56rpx;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  flex: none;
+  cursor: pointer;
+}
+
+.linkline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  border: 0;
+  height: auto;
+  color: $muted;
+  font-size: 26rpx;
+  padding: 24rpx 6rpx;
+  width: 100%;
+  border-bottom: 1rpx solid rgba(218, 227, 214, .5);
+  cursor: pointer;
+}
+
+.iconbtn {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  background: $surface;
+  border: 1rpx solid $line;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30rpx;
+  color: $muted;
+  flex: none;
+  cursor: pointer;
+}
+
+.chips { display: flex; gap: 14rpx; flex-wrap: wrap; margin: 18rpx 0; }
+.chip {
+  background: $soft;
+  color: $muted;
+  border-radius: $radius-control;
+  font-size: 24rpx;
+  padding: 14rpx 24rpx;
+  border: 0;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 120ms ease;
+}
+.chip:active { transform: scale(.96); }
+.chip.on { background: $green; color: $surface; font-weight: 600; }
+
+/* 表单 */
+.field-label { display: block; font-size: 24rpx; font-weight: 600; color: $ink; margin-top: 20rpx; }
+.field {
+  width: 100%;
+  border: 1rpx solid #cad6bf;
+  border-radius: 22rpx;
+  background: $surface;
+  height: 88rpx;
+  padding: 0 22rpx;
+  line-height: 88rpx;
+  font-size: 28rpx;
+  box-sizing: border-box;
+  margin-top: 10rpx;
+  color: $ink;
+}
+/* 原生 textarea 不能沿用单行 input 的固定高度和内边距，否则占位文字会被裁切。 */
+.field.area {
+  height: auto;
+  min-height: 186rpx;
+  padding: 20rpx 22rpx;
+  line-height: 1.65;
+}
+.field.area .taro-textarea { min-height: 146rpx; height: 100%; line-height: 1.65; }
+.form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20rpx; }
+
+/* 底部弹层：遮罩锁滚动层 + 固定头尾 + 中部 ScrollView */
+.mask {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(23, 57, 44, .36);
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+.mask.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 42;
+}
+.mask-lock { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+.sheet {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-height: 84vh;
+  background: $page;
+  border-radius: 44rpx 44rpx 0 0;
+  box-sizing: border-box;
+  box-shadow: 0 -20rpx 70rpx rgba(37, 75, 66, .14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  will-change: transform;
+  transform: translate3d(0, 100%, 0);
+  transition: transform 300ms cubic-bezier(.22, 1, .36, 1);
+}
+.mask.is-open .sheet {
+  transform: translate3d(0, 0, 0);
+}
+/* 可展开抽屉：固定 92vh 高度，纯 GPU translate3d(0, 18vh, 0) <-> translate3d(0, 0, 0) 展开收起，零重排无卡顿 */
+.sheet.expandable {
+  height: 92vh;
+  max-height: 92vh;
+  transition: transform 320ms cubic-bezier(.22, 1, .36, 1);
+}
+.mask.is-open .sheet.expandable {
+  transform: translate3d(0, 18vh, 0);
+}
+.mask.is-open .sheet.expandable.expanded {
+  transform: translate3d(0, 0, 0);
+}
+.sheet-head { padding: 18rpx 30rpx 14rpx; flex: none; border-bottom: 1rpx solid rgba(218, 227, 214, .55); }
+.grab { height: 8rpx; width: 68rpx; border-radius: 6rpx; background: #c7d4c0; margin: 0 auto 16rpx; }
+.sheet.expandable .grab { cursor: pointer; }
+.close-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
+.sheet-title { font-size: 36rpx; @include serif-title; color: $ink; flex: 1; min-width: 0; }
+.sheet-sub-row { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-top: 6rpx; font-size: 24rpx; color: $muted; }
+.sheet-body {
+  width: 100%;
+  max-height: 58vh;
+  min-height: 0;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.sheet-body-inner {
+  padding: 18rpx 30rpx 28rpx;
+  box-sizing: border-box;
+}
+/* 可展开抽屉正文：flex:1 + 恒定 92vh 最小内高，展开瞬间零尺寸抖动且始终满足 trap-scroll 溢出 */
+.sheet-body.expandable {
+  flex: 1;
+  height: 0;
+  min-height: 0;
+  max-height: none;
+}
+.sheet-body.expandable .sheet-body-inner {
+  min-height: 92vh;
+  padding-bottom: calc(44rpx + env(safe-area-inset-bottom));
+}
+.sheet-footer {
+  padding: 14rpx 30rpx calc(28rpx + env(safe-area-inset-bottom));
+  background: $page;
+  border-top: 1rpx solid $line;
+  flex: none;
+}
+.sheet-footer .cta { margin: 12rpx 0 0; }
+
+/* 顶部吸顶轻提示条：窄屏自动最多两行折行，不截断关键引导 */
+.top-toast {
+  position: fixed;
+  top: 24rpx;
+  left: 50%;
+  transform: translate(-50%, -18rpx) scale(.97);
+  opacity: 0;
+  pointer-events: none;
+  max-width: 90%;
+  background: rgba(37, 75, 66, .95);
+  color: #fffdf7;
+  padding: 16rpx 28rpx;
+  border-radius: 32rpx;
+  font-size: 24rpx;
+  line-height: 1.45;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18rpx;
+  box-shadow: 0 12rpx 32rpx -12rpx rgba(37, 75, 66, .38);
+  box-sizing: border-box;
+  white-space: normal;
+  transition: opacity 200ms ease, transform 220ms cubic-bezier(.22, 1, .36, 1);
+}
+.top-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  pointer-events: auto;
+}
+.top-toast.success { background: #2d604e; }
+.top-toast.warn { background: $warn-bg; color: $warn-ink; border: 1rpx solid $warn-line; }
+.top-toast-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.top-toast-action { color: $peach; font-weight: 700; flex: none; padding: 4rpx 8rpx; cursor: pointer; }
+.top-toast.warn .top-toast-action { color: $accent; }
