@@ -1682,7 +1682,7 @@ export default function Index() {
     <Canvas type='2d' id='recipe-card' className='cardCanvas' />
 
     {/* ===== 弹层：菜谱详情 ===== */}
-    <Sheet open={sheet === 'detail'} label='菜谱详情' onClose={() => setSheet(null)}>
+    <Sheet open={sheet === 'detail'} label='菜谱详情' expandable onClose={() => setSheet(null)}>
       {detailRecipe && <View>
         <View className='dish-large'>
           <Cover url={detailRecipe.coverUrl} sample={detailRecipe.id ? isSampleCover(detailRecipe.id) : false} size='lg' category={detailRecipe.category} />
