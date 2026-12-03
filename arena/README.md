@@ -19,7 +19,7 @@
 
 ## 从源码构建
 
-在仓库根目录执行。支付宝构建读取环境变量或 `apps/miniprogram/.env` 的 `TARO_APP_AGENT_API_URL`。制作体验版时填入参赛小程序已配置的 HTTPS 域名，并在该域名部署同一版本的演示后端。H5 参赛构建使用同源的 `/api/agent`。
+在仓库根目录执行。支付宝构建读取环境变量或 `apps/miniprogram/.env` 的 `TARO_APP_AGENT_API_URL`。重编 `dist-alipay/` 时设置 `TARO_APP_AGENT_API_URL=https://cooking.hithot.com.cn`。`build:alipay` 会启用 `TARO_APP_DEMO_MODE=true`。H5 参赛构建使用同源的 `/api/agent`。
 
 ```sh
 npm ci
@@ -43,7 +43,7 @@ node arena/build-package.mjs
 ```sh
 docker compose build agent
 docker compose run --rm agent node agent.js --version
-docker compose run --rm agent node agent.js --prompt "请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。"
+docker compose run --rm agent node agent.js --prompt "请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。必要条件不满足时，请记录原因并结束执行。本次执行不得触发真实下单、支付、对外发送消息等业务操作。"
 docker compose down
 ```
 
@@ -51,7 +51,8 @@ docker compose down
 
 ## 演示入口和额度
 
-- [HTTPS 网页演示](https://printable-indicate-subsection-claire.trycloudflare.com/) 通过 Cloudflare Quick Tunnel 提供，隧道重启后 URL 可能变化。
+- [主 HTTPS 网页演示](https://cooking.hithot.com.cn/) 与支付宝体验版共用演示后端。公网 H5 前端仍运行较早版本，待统一同步决策。最新 0.1.5 交互可在支付宝体验版、随包工程和演示视频中查看。
+- [备用 HTTPS 网页演示](https://printable-indicate-subsection-claire.trycloudflare.com/) 通过 Cloudflare Quick Tunnel 提供，隧道重启后 URL 可能变化。
 - [HTTP 网页演示](http://atlas-arena.43.139.159.100.nip.io/) 通过 Nginx 提供，部分代理会返回 503。
 - 参赛演示的 Node 服务在 `127.0.0.1:8093` 监听。普通 HTTP 入口由 Nginx 覆盖客户端地址。Quick Tunnel 保留原地址，连接专用 Nginx 入口 `127.0.0.1:8091`，该入口读取 Cloudflare 设置的来访地址。两条 Nginx 路径均使用 `127.0.0.2` 连接应用。部署脚本从已验证的作品包取出服务和 H5，核对哈希后更新服务目录的 `current` 链接。密钥和用量账本保存在版本目录之外。
 - CVM 上的 Tailscale Funnel 8443 直连应用，按隧道来源共享限额。关闭 8443 会撤下入口。恢复早期 8090 服务需重新设置原映射。
@@ -61,6 +62,6 @@ docker compose down
 
 ## 支付宝体验与赛事提交
 
-当前尚未绑定参赛 AppID、配置支付宝 HTTPS 请求域名或生成体验码。随包提供支付宝工程及辅助 H5 演示。参赛者配置域名、构建并上传体验版后，应由有评审访问权限的独立账号扫码走通配餐、确认与采购，然后将体验入口放入 `arena/materials/link.md` 并重新打包。
+支付宝小程序「吃什么呢」体验版 `0.1.5` 已上传，并已通过手机支付宝真机体验确认，未办理正式提审与上架。体验版的 HTTPS 请求域名为 `https://cooking.hithot.com.cn`，构建开启 `TARO_APP_DEMO_MODE=true`，仅使用 14 道样例菜谱和 4 人样例家庭数据。评审可通过赛事提交信息联系参赛者开通体验权限，也可用支付宝开发者工具打开随包工程。具体步骤见 [体验说明](materials/link.md)。
 
 赛事入口为千问 AI Arena 的“任务台 → 我的作品 → 提交作品”，上传文件为 `.arena-out/product.zip`。

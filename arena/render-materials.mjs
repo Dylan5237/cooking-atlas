@@ -30,7 +30,7 @@ try {
   }))
   if (overflow !== -1) throw new Error(`作品说明第 ${overflow + 1} 页正文超出页脚上方空间`)
 
-  await cover.screenshot({path: join(materials, 'cover.png')})
+  await cover.screenshot({path: join(materials, 'cover.png'), scale: 'css'})
   await description.pdf({path: join(materials, 'description.pdf'), preferCSSPageSize: true, printBackground: true})
 } finally {
   await browser.close()

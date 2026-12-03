@@ -25,7 +25,11 @@ const REQUIRED_AGENT_FILES = [
   'agent.json', 'agent.js', 'package.json', 'data/demo-recipes.json', 'data/demo-profile.json', 'data/demo-request.json',
   'miniprogram/mini.project.json', 'miniprogram/app.json', 'miniprogram/source/package.json', 'miniprogram/source/package-lock.json',
 ]
-const FORBIDDEN_PATTERNS = [/sk-[A-Za-z0-9]{16,}/, /DASHSCOPE_API_KEY\s*=\s*[^\s#]+/, /BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY/]
+const FORBIDDEN_PATTERNS = [
+  /sk-[A-Za-z0-9]{16,}/, /DASHSCOPE_API_KEY\s*=\s*[^\s#]+/, /BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY/,
+  /qr\.alipay\.com\/s4x/i, /mobilecodec\.alipay\.com\/show\.htm/i,
+  /202100\d{10}/, // 拦截这一号段的支付宝 AppID，避免把参赛标识写进源码。
+]
 
 async function walk(dir) {
   const out = []
@@ -146,7 +150,7 @@ async function prepareMiniprogram() {
   ].join('\n'), 'utf8')
 
   await writeFile(join(mpDir, 'README.md'), [
-    '# 料理图鉴 · 支付宝小程序工程',
+    '# 吃什么呢 · 料理图鉴 / Cooking Atlas',
     '',
     '- 根目录：已构建的支付宝小程序（`mini.project.json`、`app.json`、`app.acss`、`pages/`），可直接用支付宝开发者工具打开。',
     '- `source/`：完整 Taro + React + TypeScript 源码、npm 锁文件及随包业务引擎。',
@@ -154,14 +158,15 @@ async function prepareMiniprogram() {
     '',
     '## 体验与发布状态',
     '',
-    '尚未关联参赛者的支付宝小程序 AppID、配置支付宝请求域名或生成体验码。',
-    '按 `source/README.md` 配置域名并重新构建，关联 AppID 后可在支付宝开发者工具中上传体验版。',
-    '浏览器备用演示入口见 product.zip 根目录 `link.md`。',
+    '支付宝小程序「吃什么呢」体验版 0.1.5 已上传并通过手机支付宝真机体验确认，未办理正式提审与上架。',
+    '可直接用支付宝开发者工具打开本目录。预构建工程使用 https://cooking.hithot.com.cn，只加载样例家庭数据，端上不含模型密钥。',
+    '如需重编，在 `source/` 按 README 配置 HTTPS 请求域名并构建，在开发者工具中关联自己的 AppID。',
+    '评审体验权限、体验码获取方式及浏览器辅助入口见 `product.zip` 根目录的 `link.md`。',
     '',
     '## 智能体调用链',
     '',
-    '小程序「点菜」页输入一句话 → `POST {TARO_APP_AGENT_API_URL}/api/agent` → 千问模型工具调用',
-    '（检索图鉴 / 读取家庭档案 / 本地配餐引擎 / 用户确认后生成采购清单）。',
+    '「今日点菜」通过 `POST {TARO_APP_AGENT_API_URL}/api/agent` 获取候选菜单，模型可调用档案、检索和配餐工具。',
+    '用户在「确认这桌菜单」调整人份与主食后，小程序按确认快照生成买菜清单。',
     '小程序端不持有模型密钥。',
     '',
   ].join('\n'), 'utf8')
@@ -191,11 +196,9 @@ async function writeAgentReadme() {
 async function scanSecrets(files) {
   for (const file of files) {
     if (/\.(png|jpg|jpeg|webp|gif|ico|woff2?|ttf|zip|mp4|pdf)$/i.test(file)) continue
-    if ((await stat(file)).size > 2 * 1024 * 1024) continue
-    const text = await readFile(file, 'utf8').catch(() => '')
-    for (const pattern of FORBIDDEN_PATTERNS) {
-      const match = text.match(pattern)
-      if (match) throw new Error(`疑似密钥写入交付物：${relative(agentDir, file)} -> ${match[0].slice(0, 12)}…`)
+    const text = await readFile(file, 'utf8')
+    if (FORBIDDEN_PATTERNS.some(pattern => pattern.test(text))) {
+      throw new Error(`交付物包含疑似密钥或受限支付宝标识：${relative(outRoot, file)}`)
     }
   }
 }
@@ -253,6 +256,7 @@ async function main() {
   }
 
   const productFiles = await walk(productDir)
+  await scanSecrets(productFiles)
   const productBytes = (await Promise.all(productFiles.map(f => stat(f).then(s => s.size)))).reduce((a, b) => a + b, 0)
   if (productBytes > 200 * 1024 * 1024) throw new Error('product 目录超过 200MB')
   await zipDir(productDir, join(outRoot, 'product.zip'))

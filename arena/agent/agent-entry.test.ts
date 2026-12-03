@@ -12,6 +12,7 @@ import {describe, expect, it} from 'vitest'
 const project = fileURLToPath(new URL('../../', import.meta.url))
 const runCommand = promisify(execFile)
 const officialPrompt = '请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。'
+const fullOfficialPrompt = officialPrompt + '必要条件不满足时，请记录原因并结束执行。本次执行不得触发真实下单、支付、对外发送消息等业务操作。'
 const assistantText: LlmMessage = {role: 'assistant', content: '菜单和采购清单已生成。'}
 
 function call(name: string, args: Record<string, unknown>): LlmMessage {
@@ -64,6 +65,22 @@ async function runFixture(messages: LlmMessage[], prompt = officialPrompt) {
 }
 
 describe('正式检测入口', () => {
+  it.each([
+    ['官网完整指令', fullOfficialPrompt],
+    ['官网补充声明', fullOfficialPrompt + '请将执行结果留存备查。'],
+  ])('%s 使用随包样例完成配餐、确认和采购', async (_, prompt) => {
+    const demo = JSON.parse(readFileSync(join(project, 'arena/agent/data/demo-request.json'), 'utf8'))
+    const {exitCode, calls, result} = await runFixture([call('propose_menu', {servings: 4, mealType: 'dinner'})], prompt)
+    expect(exitCode).toBe(0)
+    expect(calls).toBeGreaterThan(0)
+    expect(result).toMatchObject({
+      prompt, status: 'ok', input: {request: demo.request}, usedFallback: false,
+      confirmedPlan: {status: 'confirmed'},
+    })
+    expect(result.menu.items.length).toBeGreaterThan(0)
+    expect(result.shoppingList.items.length).toBeGreaterThan(0)
+  }, 30_000)
+
   it('模型只返回文本时写入带兜底原因的失败结果并返回非零', async () => {
     const {exitCode, calls, result} = await runFixture([assistantText])
     expect(exitCode).toBe(1)

@@ -13,9 +13,11 @@ import type {FamilyAgentData, FamilyProfile} from '@cooking-atlas/family-agent'
 import type {Recipe} from '@cooking-atlas/shared'
 
 const VERSION_FALLBACK = '1.0.0'
+const OFFICIAL_PROMPT = '请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。'
 const GENERIC_PROMPTS = [
   '请执行一次完整的家庭配餐业务处理流程',
-  '请基于你已配置的角色和能力，使用代码包中预置的业务样例，执行所提交智能体支持的一次完整业务处理流程，并展示处理结果。处理过程中，请使用平台提供的模型服务配置，完成至少一次真实模型调用。如果处理需要额外的业务参数或素材，请使用代码包中为本次测试准备的示例数据，不等待用户继续输入或操作小程序页面。',
+  OFFICIAL_PROMPT,
+  OFFICIAL_PROMPT + '必要条件不满足时，请记录原因并结束执行。本次执行不得触发真实下单、支付、对外发送消息等业务操作。',
 ]
 
 type AgentManifest = {runtime: string; version: string}
@@ -74,7 +76,12 @@ function makeLogger(file: string) {
 function pickRequest(prompt: string, fallback: string): string {
   const text = prompt.trim()
   const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').replace(/[。.!]+$/, '')
-  return !text || GENERIC_PROMPTS.some(instruction => normalize(instruction) === normalize(text)) ? fallback : text
+  const normalizedText = normalize(text)
+  const isGeneric = GENERIC_PROMPTS.some(instruction => {
+    const template = normalize(instruction)
+    return normalizedText === template || (template.length >= 40 && normalizedText.startsWith(template))
+  })
+  return !text || isGeneric ? fallback : text
 }
 
 function modelEndpoint(): string {
