@@ -7,155 +7,115 @@ import Icon from './Icon'
 const amount = (q: number | null | undefined, u: string) =>
   q == null ? (u === '适量' ? '适量' : '待核对') : `${Number(q.toFixed(2))} ${u}`
 
-type CardPhase = 'idle' | 'dragging' | 'leaving-next' | 'leaving-prev' | 'entering' | 'settling'
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
+
+function wheelCardStyle(p: number, slot: number) {
+  const angleDeg = p * 13
+  const rad = (angleDeg * Math.PI) / 180
+  const txPct = Math.sin(rad) * 235
+  const tyPct = (1 - Math.cos(rad)) * 270
+  const scale = Math.max(0.74, 1 - Math.abs(p) * 0.12)
+  const absP = Math.abs(p)
+  const opacity = absP <= 1 ? 1 - absP * 0.1 : Math.max(0, 0.9 * (1 - (absP - 1) / 0.85))
+  const zIndex = Math.round(30 - absP * 10)
+  return {
+    transform: `translate3d(${txPct.toFixed(2)}%, ${tyPct.toFixed(2)}%, 0) rotate(${angleDeg.toFixed(2)}deg) scale(${scale.toFixed(3)})`,
+    opacity: Number(opacity.toFixed(3)),
+    zIndex,
+    pointerEvents: Math.abs(slot) <= 1 ? ('auto' as const) : ('none' as const),
+  }
+}
 
 /**
- * 图鉴主卡叠卡组：
- * - 支持横向跟手拖曳（带方向锁定，不干扰纵向页面滚动）
- * - 切卡时先滑出视野再无闪回切到下一张正面并轻弹落位，按钮切卡复用同一套动效
- * - 防止滑卡松手误触翻面，支持正面直接点心形收藏、背面显式进详情
+ * 图鉴轮盘叠卡组：
+ * - 以圆弧轮盘展示当前卡与左右相邻真实菜谱（key 绑定无界 absIdx，转动时平滑沿弧过渡，不消失）
+ * - 支持横向跟手转动（带 x/y 轴锁，不阻断页面纵向滚动）、点两侧卡或点「下一张」同源转动
+ * - 转动时离中卡片一边退去一边翻回正面，点中央卡片正面可翻转看摘要，点收藏心形直接收藏
  */
 export default function HeroStack({
-  recipe,
-  serial,
-  index,
-  total,
-  cooked,
-  favorite = false,
-  sample = false,
-  switchTrigger,
+  recipes,
+  wheelIndex,
+  favoriteIds,
+  sampleCoverIds,
+  cookedCountMap,
   onDetail,
   onNext,
   onPrev,
   onToggleFavorite,
 }: {
-  recipe: Recipe
-  serial: string
-  index: number
-  total: number
-  cooked: number
-  favorite?: boolean
-  sample?: boolean
-  switchTrigger?: { seq: number; dir: 'next' | 'prev' }
-  onDetail: () => void
-  onNext?: () => void
-  onPrev?: () => void
-  onToggleFavorite?: () => void
+  recipes: Recipe[]
+  wheelIndex: number
+  favoriteIds: string[]
+  sampleCoverIds: string[]
+  cookedCountMap: Record<string, number>
+  onDetail: (recipe: Recipe) => void
+  onNext: () => void
+  onPrev: () => void
+  onToggleFavorite?: (recipeId: string) => void
 }) {
-  const [flipped, setFlipped] = useState(false)
-  const [suppressFlipAnim, setSuppressFlipAnim] = useState(false)
-  const [phase, setPhase] = useState<CardPhase>('idle')
+  const total = recipes.length
+  const [flippedAbsIdx, setFlippedAbsIdx] = useState<number | null>(null)
+  const [dragging, setDragging] = useState(false)
   const [dragX, setDragX] = useState(0)
 
-  const phaseRef = useRef<CardPhase>('idle')
-  phaseRef.current = phase
-  const onNextRef = useRef(onNext)
-  onNextRef.current = onNext
-  const onPrevRef = useRef(onPrev)
-  onPrevRef.current = onPrev
-
+  const draggingRef = useRef(false)
+  draggingRef.current = dragging
   const startPosRef = useRef<{ x: number; y: number } | null>(null)
   const lockAxisRef = useRef<null | 'x' | 'y'>(null)
   const lastDragXRef = useRef(0)
   const didSwipeRef = useRef(false)
-  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
-  const lastSeqRef = useRef(0)
+  const swipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const clearTimers = () => {
-    for (const t of timersRef.current) clearTimeout(t)
-    timersRef.current = []
-  }
+  useEffect(() => () => {
+    if (swipeTimerRef.current) clearTimeout(swipeTimerRef.current)
+  }, [])
 
-  const schedule = (fn: () => void, ms: number) => {
-    const id = setTimeout(() => {
-      timersRef.current = timersRef.current.filter(x => x !== id)
-      fn()
-    }, ms)
-    timersRef.current.push(id)
-  }
-
-  useEffect(() => () => clearTimers(), [])
-
-  const triggerSwitch = (dir: 'next' | 'prev') => {
-    const cur = phaseRef.current
-    if (cur === 'leaving-next' || cur === 'leaving-prev' || cur === 'entering' || total <= 1) return
-    clearTimers()
-    didSwipeRef.current = true
-    setPhase(dir === 'next' ? 'leaving-next' : 'leaving-prev')
-    schedule(() => {
-      setSuppressFlipAnim(true)
-      setFlipped(false)
-      setDragX(0)
-      lastDragXRef.current = 0
-      if (dir === 'next') onNextRef.current?.()
-      else onPrevRef.current?.()
-      setPhase('entering')
-      schedule(() => {
-        setPhase('settling')
-        schedule(() => {
-          setPhase('idle')
-          setSuppressFlipAnim(false)
-          didSwipeRef.current = false
-        }, 230)
-      }, 30)
-    }, 170)
-  }
-
+  // 轮盘转动后清空翻面状态：旧卡在转向侧位时顺带翻回正面，新中心卡正面朝上
   useEffect(() => {
-    if (!switchTrigger || switchTrigger.seq === lastSeqRef.current) return
-    lastSeqRef.current = switchTrigger.seq
-    triggerSwitch(switchTrigger.dir)
-  }, [switchTrigger])
+    setFlippedAbsIdx(null)
+  }, [wheelIndex])
 
-  // 外部直接变更菜谱（如新增/删除复位第 0 张）时重置回正面
-  useEffect(() => {
-    if (phaseRef.current === 'idle') {
-      setFlipped(false)
-    }
-  }, [recipe.id])
+  if (!total) return null
+
+  const slots = total === 1 ? [0] : [-2, -1, 0, 1, 2]
+  const centerNorm = ((wheelIndex % total) + total) % total
+  const centerRecipe = recipes[centerNorm]
+  const dragProgress = dragging ? dragX / 190 : 0
+
+  const scheduleClearSwipe = () => {
+    if (swipeTimerRef.current) clearTimeout(swipeTimerRef.current)
+    swipeTimerRef.current = setTimeout(() => {
+      swipeTimerRef.current = null
+      didSwipeRef.current = false
+    }, 240)
+  }
 
   const finishDrag = () => {
     const finalDx = lastDragXRef.current
-    const wasDragging = phaseRef.current === 'dragging' || didSwipeRef.current
+    const swiped = draggingRef.current || didSwipeRef.current
     startPosRef.current = null
     lockAxisRef.current = null
-    if (!wasDragging) return
-
-    if (finalDx <= -52 && total > 1) {
-      triggerSwitch('next')
-      return
-    }
-    if (finalDx >= 52 && total > 1) {
-      triggerSwitch('prev')
-      return
-    }
-    setDragX(0)
     lastDragXRef.current = 0
-    setPhase('settling')
-    schedule(() => setPhase('idle'), 230)
-    schedule(() => {
-      didSwipeRef.current = false
-    }, 260)
+    setDragging(false)
+    setDragX(0)
+    if (!swiped) return
+
+    if (total > 1 && finalDx <= -42) {
+      onNext()
+    } else if (total > 1 && finalDx >= 42) {
+      onPrev()
+    }
+    scheduleClearSwipe()
   }
-
-  const dragStyle = phase === 'dragging'
-    ? {
-        transform: `translate3d(${dragX}px, ${Math.round(Math.abs(dragX) * 0.06)}px, 0) rotate(${((flipped ? -0.5 : -2.5) + dragX * 0.045).toFixed(2)}deg)`,
-        opacity: Number(Math.max(0.76, 1 - Math.abs(dragX) / 420).toFixed(2)),
-      }
-    : undefined
-
-  const stackActive =
-    (phase === 'dragging' && Math.abs(dragX) > 10) ||
-    phase === 'leaving-next' ||
-    phase === 'leaving-prev'
 
   return <View>
     <View
-      className={`stack${stackActive ? ' is-active' : ''}`}
+      className='stack'
       onTouchStart={e => {
-        const cur = phaseRef.current
-        if (cur === 'leaving-next' || cur === 'leaving-prev' || cur === 'entering') return
+        if (swipeTimerRef.current) {
+          clearTimeout(swipeTimerRef.current)
+          swipeTimerRef.current = null
+        }
         didSwipeRef.current = false
         lockAxisRef.current = null
         lastDragXRef.current = 0
@@ -180,83 +140,108 @@ export default function HeroStack({
         if (lockAxisRef.current !== 'x') return
         didSwipeRef.current = true
         if (typeof (e as any).preventDefault === 'function') (e as any).preventDefault()
-        const clamped = Math.max(-180, Math.min(180, dx))
-        if (Math.abs(clamped - lastDragXRef.current) >= 3) {
+        const limit = total > 1 ? 200 : 60
+        const clamped = clamp(dx, -limit, limit)
+        if (Math.abs(clamped - lastDragXRef.current) >= 4) {
           lastDragXRef.current = clamped
           setDragX(clamped)
-          if (phaseRef.current !== 'dragging') setPhase('dragging')
+          if (!draggingRef.current) setDragging(true)
         }
       }}
       onTouchEnd={finishDrag}
       onTouchCancel={finishDrag}
     >
-      <View className='stack-base' />
-      <View className='stack-base second' />
-      <View
-        className={`hero-card${flipped ? ' flipped' : ''}${suppressFlipAnim ? ' no-flip-anim' : ''}${phase !== 'idle' ? ` is-${phase}` : ''}`}
-        style={dragStyle}
-        onClick={() => {
-          if (didSwipeRef.current || phaseRef.current !== 'idle') {
-            didSwipeRef.current = false
-            return
-          }
-          setFlipped(f => !f)
-        }}
-      >
-        <View className='card-rotor'>
-          {/* 正面 */}
-          <View className='face front'>
-            <View className='card-top'>
-              <Text className='ct-label'>我的菜谱</Text>
-              <View className='card-top-right'>
-                <Text className='ct-no'>NO. {serial}</Text>
-                {onToggleFavorite && (
-                  <View
-                    className='card-fav'
-                    onClick={e => {
-                      e.stopPropagation()
-                      onToggleFavorite()
-                    }}
-                  >
-                    <Icon name={favorite ? 'heart-on' : 'heart'} size={18} />
-                  </View>
-                )}
+      {slots.map(slot => {
+        const absIdx = wheelIndex + slot
+        const norm = ((absIdx % total) + total) % total
+        const r = recipes[norm]
+        const serial = String(norm + 1).padStart(3, '0')
+        const isCenter = slot === 0
+        const isFlipped = flippedAbsIdx === absIdx
+        const favorite = favoriteIds.includes(r.id)
+        const sample = sampleCoverIds.includes(r.id)
+        const cooked = cookedCountMap[r.id] || 0
+        const p = slot + dragProgress
+        const sideCls = slot < 0 ? ' is-left' : slot > 0 ? ' is-right' : ' is-center'
+
+        return <View
+          key={absIdx}
+          className={`wheel-card${sideCls}${dragging ? ' is-dragging' : ''}${isFlipped ? ' flipped' : ''}`}
+          style={wheelCardStyle(p, slot)}
+          onClick={() => {
+            if (didSwipeRef.current) {
+              didSwipeRef.current = false
+              return
+            }
+            if (slot < 0) {
+              onPrev()
+            } else if (slot > 0) {
+              onNext()
+            } else {
+              setFlippedAbsIdx(prev => (prev === absIdx ? null : absIdx))
+            }
+          }}
+        >
+          <View className='card-rotor'>
+            {/* 正面 */}
+            <View className='face front'>
+              <View className='card-top'>
+                <Text className='ct-label'>我的菜谱</Text>
+                <View className='card-top-right'>
+                  <Text className='ct-no'>NO. {serial}</Text>
+                  {onToggleFavorite && (
+                    <View
+                      className='card-fav'
+                      onClick={e => {
+                        if (!isCenter) return
+                        e.stopPropagation()
+                        onToggleFavorite(r.id)
+                      }}
+                    >
+                      <Icon name={favorite ? 'heart-on' : 'heart'} size={18} />
+                    </View>
+                  )}
+                </View>
+              </View>
+              <View className='card-food'>
+                <Cover url={r.coverUrl} sample={sample} size='lg' category={r.category} />
+              </View>
+              <Text className='card-title'>{r.title}</Text>
+              <View className='card-foot'>
+                <Text>{r.category} · {r.cookingMinutes || '—'} 分钟</Text>
+                <Text>{cooked ? `已记录 ${cooked} 次` : '还没记录过'}</Text>
               </View>
             </View>
-            <View className='card-food'>
-              <Cover url={recipe.coverUrl} sample={sample} size='lg' category={recipe.category} />
-            </View>
-            <Text className='card-title'>{recipe.title}</Text>
-            <View className='card-foot'>
-              <Text>{recipe.category} · {recipe.cookingMinutes || '—'} 分钟</Text>
-              <Text>{cooked ? `已记录 ${cooked} 次` : '还没记录过'}</Text>
-            </View>
-          </View>
-          {/* 背面：食材与做法摘要 + 显式详情入口 */}
-          <View className='face back'>
-            <Text className='back-label'>食材与做法 · 可做 {recipe.servings || 2} 人份</Text>
-            <Text className='back-title'>{recipe.title}</Text>
-            <View className='back-ingredients'>
-              {(recipe.ingredients || []).slice(0, 3).map((i, idx) => (
-                <Text key={idx}>{i.name} {amount(i.quantity, i.unit)}</Text>
-              ))}
-            </View>
-            <Text className='back-step'>{recipe.steps?.[0]?.content || '还没写做法，点下方可以补充'}</Text>
-            <View
-              className='back-detail-btn'
-              onClick={e => {
-                e.stopPropagation()
-                onDetail()
-              }}
-            >
-              <Text>查看完整做法 ›</Text>
+            {/* 背面：仅中心卡/翻转过渡卡渲染详细背面 */}
+            <View className='face back'>
+              {(isCenter || isFlipped) && (
+                <>
+                  <Text className='back-label'>食材与做法 · 可做 {r.servings || 2} 人份</Text>
+                  <Text className='back-title'>{r.title}</Text>
+                  <View className='back-ingredients'>
+                    {(r.ingredients || []).slice(0, 3).map((i, idx) => (
+                      <Text key={idx}>{i.name} {amount(i.quantity, i.unit)}</Text>
+                    ))}
+                  </View>
+                  <Text className='back-step'>{r.steps?.[0]?.content || '还没写做法，点下方可以补充'}</Text>
+                  <View
+                    className='back-detail-btn'
+                    onClick={e => {
+                      e.stopPropagation()
+                      onDetail(r)
+                    }}
+                  >
+                    <Text>查看完整做法 ›</Text>
+                  </View>
+                </>
+              )}
             </View>
           </View>
         </View>
-      </View>
+      })}
     </View>
-    <View className='flip-hint' onClick={onDetail}>
-      <Text>轻点卡片看做法 · 左右滑切换（{index + 1}/{total}）</Text>
+    <View className='flip-hint' onClick={() => onDetail(centerRecipe)}>
+      <Text>轻点卡片看做法 · 左右滑或点两侧转动（{centerNorm + 1}/{total}）</Text>
     </View>
   </View>
 }

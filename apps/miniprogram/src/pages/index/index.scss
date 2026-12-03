@@ -40,35 +40,47 @@ $tabbar-h: 112rpx;
   background: rgba(255, 253, 247, .75);
 }
 
-/* ===== 图鉴叠卡 ===== */
-.stack { height: 620rpx; position: relative; display: flex; align-items: center; justify-content: center; margin: 14rpx 0 0; perspective: 2200rpx; }
-.stack-base { position: absolute; width: 472rpx; height: 540rpx; border: 1rpx solid #bdc9b3; border-radius: $radius-card; background: $sage; transform: translate(-22rpx, 6rpx) rotate(-8deg); box-shadow: $shadow-card; transition: transform 240ms cubic-bezier(.22, 1, .36, 1); }
-.stack-base.second { background: $peach; transform: translate(24rpx, 8rpx) rotate(7deg); }
-.stack.is-active .stack-base:not(.second) { transform: translate(-10rpx, 2rpx) rotate(-4deg) scale(1.02); }
-.stack.is-active .stack-base.second { transform: translate(14rpx, 4rpx) rotate(4deg) scale(1.01); }
-.hero-card { position: relative; width: 492rpx; height: 570rpx; border-radius: $radius-card; background: transparent; transform: rotate(-2.5deg); transition: transform 230ms cubic-bezier(.22, 1, .36, 1), opacity 200ms ease; will-change: transform, opacity; cursor: pointer; }
-.hero-card.flipped { transform: rotate(-0.5deg); }
-.hero-card.is-dragging { transition: none; }
-.hero-card.is-leaving-next { transform: translate3d(-120%, 24rpx, 0) rotate(-14deg); opacity: 0; transition: transform 170ms ease-out, opacity 170ms ease-out; pointer-events: none; }
-.hero-card.is-leaving-prev { transform: translate3d(120%, 24rpx, 0) rotate(14deg); opacity: 0; transition: transform 170ms ease-out, opacity 170ms ease-out; pointer-events: none; }
-.hero-card.is-entering { transform: translate3d(0, 20rpx, 0) scale(.95) rotate(-2.5deg); opacity: 0; transition: none; pointer-events: none; }
-.hero-card.is-settling { transform: translate3d(0, 0, 0) scale(1) rotate(-2.5deg); opacity: 1; transition: transform 220ms cubic-bezier(.22, 1, .36, 1), opacity 200ms ease; }
+/* ===== 图鉴轮盘叠卡 ===== */
+.stack {
+  height: 636rpx;
+  position: relative;
+  margin: 10rpx (-$space-page) 0;
+  overflow: hidden;
+  perspective: 2200rpx;
+}
+.wheel-card {
+  position: absolute;
+  top: 26rpx;
+  left: 50%;
+  width: 456rpx;
+  height: 548rpx;
+  margin-left: -228rpx;
+  border-radius: $radius-card;
+  background: transparent;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  transition: transform 360ms cubic-bezier(.22, 1, .36, 1), opacity 280ms ease;
+  cursor: pointer;
+}
+.wheel-card.is-dragging { transition: none; }
 .card-rotor { width: 100%; height: 100%; -webkit-transform-style: preserve-3d; transform-style: preserve-3d; transition: transform 380ms cubic-bezier(.22, 1, .36, 1); }
-.hero-card.no-flip-anim .card-rotor { transition: none; }
-.hero-card.flipped .card-rotor { transform: rotateY(180deg); }
+.wheel-card.flipped .card-rotor { transform: rotateY(180deg); }
 .face { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 1rpx solid #bcc8b0; border-radius: $radius-card; color: $ink; box-shadow: $shadow-card; -webkit-backface-visibility: hidden; backface-visibility: hidden; overflow: hidden; box-sizing: border-box; }
-.face.front { background: $rice; z-index: 2; transform: rotateY(0deg); }
-.face.back { transform: rotateY(180deg); padding: 32rpx; background: $surface; display: flex; flex-direction: column; pointer-events: none; z-index: 1; }
-.hero-card.flipped .face.front { pointer-events: none; z-index: 1; }
-.hero-card.flipped .face.back { pointer-events: auto; z-index: 3; }
+.face.front { background: $rice; z-index: 2; transform: rotateY(0deg); transition: background-color 300ms ease, box-shadow 300ms ease; }
+.wheel-card.is-left .face.front { background: #e8efe2; box-shadow: 0 12rpx 28rpx -16rpx rgba(37, 75, 66, .28); }
+.wheel-card.is-right .face.front { background: #f6e7d6; box-shadow: 0 12rpx 28rpx -16rpx rgba(37, 75, 66, .28); }
+.face.back { transform: rotateY(180deg); padding: 30rpx; background: $surface; display: flex; flex-direction: column; pointer-events: none; z-index: 1; }
+.wheel-card.flipped .face.front { pointer-events: none; z-index: 1; }
+.wheel-card.flipped .face.back { pointer-events: auto; z-index: 3; }
+.wheel-card:not(.is-center) .card-fav { pointer-events: none; opacity: .75; }
 .ct-label { font-size: 22rpx; letter-spacing: 2rpx; color: $muted; }
-.card-top { position: absolute; top: 28rpx; left: 32rpx; right: 32rpx; display: flex; justify-content: space-between; align-items: center; border-bottom: 1rpx solid rgba(168, 185, 152, .4); padding-bottom: 14rpx; z-index: 2; }
+.card-top { position: absolute; top: 26rpx; left: 28rpx; right: 28rpx; display: flex; justify-content: space-between; align-items: center; border-bottom: 1rpx solid rgba(168, 185, 152, .4); padding-bottom: 14rpx; z-index: 2; }
 .card-top-right { display: flex; align-items: center; gap: 12rpx; }
 .ct-no { font-size: 22rpx; font-weight: 700; color: $green; }
 .card-fav { width: 52rpx; height: 52rpx; border-radius: 50%; background: rgba(255, 253, 247, .85); display: flex; align-items: center; justify-content: center; cursor: pointer; }
-.card-food { position: absolute; top: 96rpx; left: 28rpx; width: 436rpx; height: 300rpx; border-radius: 18rpx; overflow: hidden; background: $soft; }
-.card-title { position: absolute; left: 32rpx; right: 32rpx; bottom: 84rpx; font-size: 42rpx; @include serif-title; color: $ink; z-index: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card-foot { position: absolute; left: 32rpx; right: 32rpx; bottom: 24rpx; border-top: 1rpx solid rgba(168, 185, 152, .5); display: flex; justify-content: space-between; padding-top: 14rpx; font-size: 22rpx; color: $muted; z-index: 2; }
+.card-food { position: absolute; top: 92rpx; left: 24rpx; right: 24rpx; height: 282rpx; border-radius: 18rpx; overflow: hidden; background: $soft; }
+.card-title { position: absolute; left: 28rpx; right: 28rpx; bottom: 82rpx; font-size: 40rpx; @include serif-title; color: $ink; z-index: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-foot { position: absolute; left: 28rpx; right: 28rpx; bottom: 24rpx; border-top: 1rpx solid rgba(168, 185, 152, .5); display: flex; justify-content: space-between; padding-top: 14rpx; font-size: 22rpx; color: $muted; z-index: 2; }
 .back-label { font-size: 20rpx; letter-spacing: 2rpx; color: $muted; }
 .back-title { display: block; font-size: 38rpx; @include serif-title; margin: 14rpx 0 8rpx; color: $ink; }
 .back-ingredients { display: flex; flex-direction: column; gap: 8rpx; margin: 12rpx 0; font-size: 24rpx; color: $muted; }

@@ -206,6 +206,7 @@ button::after { border: 0; }
   z-index: 40;
   display: flex;
   align-items: flex-end;
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
   transition: opacity 220ms ease;
@@ -228,20 +229,24 @@ button::after { border: 0; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  will-change: transform;
   transform: translate3d(0, 100%, 0);
-  transition: transform 280ms cubic-bezier(.22, 1, .36, 1);
+  transition: transform 300ms cubic-bezier(.22, 1, .36, 1);
 }
 .mask.is-open .sheet {
   transform: translate3d(0, 0, 0);
 }
-/* 仅可展开抽屉使用显式 height 过渡，确保正文 ScrollView 在 92vh 下仍维持明确可滚动容器高度 */
+/* 可展开抽屉：固定 92vh 高度，纯 GPU translate3d(0, 18vh, 0) <-> translate3d(0, 0, 0) 展开收起，零重排无卡顿 */
 .sheet.expandable {
-  height: 74vh;
-  max-height: 94vh;
-  transition: transform 280ms cubic-bezier(.22, 1, .36, 1), height 320ms cubic-bezier(.22, 1, .36, 1);
-}
-.sheet.expandable.expanded {
   height: 92vh;
+  max-height: 92vh;
+  transition: transform 320ms cubic-bezier(.22, 1, .36, 1);
+}
+.mask.is-open .sheet.expandable {
+  transform: translate3d(0, 18vh, 0);
+}
+.mask.is-open .sheet.expandable.expanded {
+  transform: translate3d(0, 0, 0);
 }
 .sheet-head { padding: 18rpx 30rpx 14rpx; flex: none; border-bottom: 1rpx solid rgba(218, 227, 214, .55); }
 .grab { height: 8rpx; width: 68rpx; border-radius: 6rpx; background: #c7d4c0; margin: 0 auto 16rpx; }
@@ -261,7 +266,7 @@ button::after { border: 0; }
   padding: 18rpx 30rpx 28rpx;
   box-sizing: border-box;
 }
-/* 可展开抽屉：flex:1 + 略高于视口的最小内容高度，保证 trap-scroll 在短菜谱展开后也始终生效 */
+/* 可展开抽屉正文：flex:1 + 恒定 92vh 最小内高，展开瞬间零尺寸抖动且始终满足 trap-scroll 溢出 */
 .sheet-body.expandable {
   flex: 1;
   height: 0;
@@ -269,11 +274,8 @@ button::after { border: 0; }
   max-height: none;
 }
 .sheet-body.expandable .sheet-body-inner {
-  min-height: 70vh;
-  padding-bottom: calc(36rpx + env(safe-area-inset-bottom));
-}
-.sheet-body.expandable.expanded .sheet-body-inner {
-  min-height: 88vh;
+  min-height: 92vh;
+  padding-bottom: calc(44rpx + env(safe-area-inset-bottom));
 }
 .sheet-footer {
   padding: 14rpx 30rpx calc(28rpx + env(safe-area-inset-bottom));

@@ -178,8 +178,7 @@ export default function Index() {
   const [undoDish, setUndoDish] = useState<{ id: string; title: string; portion: number; wasManual: boolean; wasStaple: boolean; index: number } | null>(null)
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // 图鉴切卡动画触发与换一道高亮反馈
-  const [heroSwitch, setHeroSwitch] = useState<{ seq: number; dir: 'next' | 'prev' } | undefined>(undefined)
+  // 换一道高亮反馈
   const [justSwappedId, setJustSwappedId] = useState('')
   const swapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -209,8 +208,8 @@ export default function Index() {
   const refresh = () => setStore(repository.getStore())
   const isOwner = isDemoMode() ? demoRole === 'owner' : session?.role === 'owner'
   const recipes = store.recipes
-  const hero = recipes.length ? recipes[heroIdx % recipes.length] : null
-  const heroSerial = String(((heroIdx % Math.max(recipes.length, 1)) + 1)).padStart(3, '0')
+  const normHeroIdx = recipes.length ? ((heroIdx % recipes.length) + recipes.length) % recipes.length : 0
+  const hero = recipes.length ? recipes[normHeroIdx] : null
   const isSampleCover = (id: string) => isDemoMode() && (store.sampleCoverIds || []).includes(id)
   const demoProf = useMemo(() => demoProfile(), [])
 
@@ -374,6 +373,15 @@ export default function Index() {
 
   const recipeWithCover = (r: Recipe): Recipe =>
     r.coverKey && covers[r.coverKey] ? { ...r, coverUrl: covers[r.coverKey] } : r
+
+  const recipesWithCovers = useMemo(() => recipes.map(recipeWithCover), [recipes, covers])
+  const cookedCountMap = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const l of store.cookingLogs) {
+      map[l.recipeId] = (map[l.recipeId] || 0) + 1
+    }
+    return map
+  }, [store.cookingLogs])
 
   /* ---------------- 图鉴 ---------------- */
   const favorites = useMemo(() => recipes.filter(r => store.favoriteIds.includes(r.id)), [recipes, store.favoriteIds])
@@ -1398,7 +1406,6 @@ export default function Index() {
     (browseCat === '全部' || r.category === browseCat) && r.title.includes(browseQuery))
 
   const shopNeededCount = shopping ? shopping.items.filter(i => i.status === 'needed').length : 0
-  const heroCooked = hero ? store.cookingLogs.filter(l => l.recipeId === hero.id).length : 0
   const chosenComposition = compositionText(chosenRecipes.map(r => ({ id: r.id, title: r.title, category: r.category })))
   const planComposition = plan ? compositionText(
     plan.items.map(i => ({ id: i.recipeId, title: i.recipeTitle })),
@@ -1477,18 +1484,15 @@ export default function Index() {
       </View>
       <Text className='subtitle'>共 {recipes.length} 道菜 · 已收藏 {favorites.length} 道</Text>
       {hero && <HeroStack
-        recipe={recipeWithCover(hero)}
-        serial={heroSerial}
-        index={heroIdx % recipes.length}
-        total={recipes.length}
-        cooked={heroCooked}
-        favorite={store.favoriteIds.includes(hero.id)}
-        sample={isSampleCover(hero.id)}
-        switchTrigger={heroSwitch}
-        onDetail={() => openDetail(recipeWithCover(hero))}
-        onNext={() => setHeroIdx(i => (i + 1) % recipes.length)}
-        onPrev={() => setHeroIdx(i => (i - 1 + recipes.length) % recipes.length)}
-        onToggleFavorite={() => toggleFavorite(hero.id)}
+        recipes={recipesWithCovers}
+        wheelIndex={heroIdx}
+        favoriteIds={store.favoriteIds}
+        sampleCoverIds={isDemoMode() ? (store.sampleCoverIds || []) : []}
+        cookedCountMap={cookedCountMap}
+        onDetail={r => openDetail(r)}
+        onNext={() => setHeroIdx(i => i + 1)}
+        onPrev={() => setHeroIdx(i => i - 1)}
+        onToggleFavorite={id => toggleFavorite(id)}
       />}
       <View className='paired'>
         {isOwner
@@ -1497,9 +1501,7 @@ export default function Index() {
         <Button
           className='cta ghost'
           onClick={() => {
-            if (recipes.length > 1) {
-              setHeroSwitch(prev => ({ seq: (prev?.seq || 0) + 1, dir: 'next' }))
-            }
+            if (recipes.length > 1) setHeroIdx(i => i + 1)
           }}
         >
           下一张 <Icon name='next' size={15} />

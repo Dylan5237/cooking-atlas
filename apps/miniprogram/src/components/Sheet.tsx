@@ -54,12 +54,40 @@ export default function Sheet({
 
   const mountedRef = useRef(mounted)
   mountedRef.current = mounted
+  const expandedRef = useRef(expanded)
+  expandedRef.current = expanded
+  const prevOpenRef = useRef(open)
+  const prevResetKeyRef = useRef(resetKey)
   const enterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const headTouchYRef = useRef<number | null>(null)
 
   const isExpanded = canExpand && expanded
+
+  const setExpandState = (next: boolean) => {
+    expandedRef.current = next
+    setExpanded(next)
+  }
+
+  const resetBodyScroll = () => {
+    if (scrollTimerRef.current) {
+      clearTimeout(scrollTimerRef.current)
+      scrollTimerRef.current = null
+    }
+    setScrollTop(1)
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null
+      setScrollTop(0)
+    }, 16)
+  }
+
+  useEffect(() => () => {
+    if (scrollTimerRef.current) {
+      clearTimeout(scrollTimerRef.current)
+      scrollTimerRef.current = null
+    }
+  }, [])
 
   // H5 背景页滚动锁定：引用计数避免连续切换弹层时闪烁解锁
   useEffect(() => {
@@ -94,7 +122,7 @@ export default function Sheet({
         exitTimerRef.current = setTimeout(() => {
           exitTimerRef.current = null
           setMounted(false)
-          setExpanded(false)
+          setExpandState(false)
         }, 260)
       }
     }
@@ -110,32 +138,27 @@ export default function Sheet({
     }
   }, [open])
 
-  // 重开弹层或切换对象时复位展开态与滚动位置
+  // 已挂载态重开弹层或切换对象时复位展开态与滚动位置；全新挂载不触发无意义 setScrollTop
   useEffect(() => {
-    if (!canExpand) setExpanded(false)
+    const wasOpen = prevOpenRef.current
+    const resetChanged = prevResetKeyRef.current !== resetKey
+    prevOpenRef.current = open
+    prevResetKeyRef.current = resetKey
+
+    if (!canExpand) setExpandState(false)
     if (!open) return
-    setExpanded(false)
-    if (scrollTimerRef.current) {
-      clearTimeout(scrollTimerRef.current)
-      scrollTimerRef.current = null
-    }
-    setScrollTop(1)
-    scrollTimerRef.current = setTimeout(() => {
-      scrollTimerRef.current = null
-      setScrollTop(0)
-    }, 16)
-    return () => {
-      if (scrollTimerRef.current) {
-        clearTimeout(scrollTimerRef.current)
-        scrollTimerRef.current = null
-      }
+    setExpandState(false)
+    if (mountedRef.current && (!wasOpen || resetChanged)) {
+      resetBodyScroll()
     }
   }, [open, resetKey, canExpand])
 
   if (!mounted) return null
 
   const onBodyScroll = (e: any) => {
-    if ((e.detail?.scrollTop ?? 0) > 64) setExpanded(true)
+    if (!expandedRef.current && (e.detail?.scrollTop ?? 0) > 24) {
+      setExpandState(true)
+    }
   }
 
   return <View
@@ -173,15 +196,30 @@ export default function Sheet({
           if (typeof endY !== 'number') return
           const dy = endY - startY
           if (dy > 40) {
-            if (isExpanded) setExpanded(false)
-            else if (open) onClose()
-          } else if (dy < -36 && canExpand && !isExpanded) {
-            setExpanded(true)
+            if (expandedRef.current) {
+              setExpandState(false)
+              resetBodyScroll()
+            } else if (open) {
+              onClose()
+            }
+          } else if (dy < -36 && canExpand && !expandedRef.current) {
+            setExpandState(true)
           }
         }}
         onTouchCancel={() => { headTouchYRef.current = null }}
       >
-        <View className='grab' onClick={() => { if (canExpand) setExpanded(v => !v) }} />
+        <View
+          className='grab'
+          onClick={() => {
+            if (!canExpand) return
+            if (expandedRef.current) {
+              setExpandState(false)
+              resetBodyScroll()
+            } else {
+              setExpandState(true)
+            }
+          }}
+        />
         <View className='close-row'>
           <Text className='sheet-title'>{label}</Text>
           <View className='iconbtn' onClick={() => { if (open) onClose() }}><Icon name='close' size={18} /></View>
