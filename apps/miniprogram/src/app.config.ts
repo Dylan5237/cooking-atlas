@@ -1,1 +1,1 @@
-export default {pages:['pages/index/index'],window:{navigationBarTitleText:'我的料理图鉴',navigationBarBackgroundColor:'#FBF8EE',navigationBarTextStyle:'black',backgroundColor:'#FBF8EE'}}
+export default {pages:['pages/index/index'],window:{navigationBarTitleText:'吃什么呢',navigationBarBackgroundColor:'#FBF8EE',navigationBarTextStyle:'black',backgroundColor:'#FBF8EE'}}

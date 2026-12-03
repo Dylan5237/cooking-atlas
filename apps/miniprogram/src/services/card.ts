@@ -110,7 +110,7 @@ export function drawCard(ctx:CardCtx,recipe:Parameters<typeof layoutCard>[0],lay
  ctx.strokeStyle=palette.line;ctx.lineWidth=1
  ctx.beginPath();ctx.moveTo(PAD,y);ctx.lineTo(CARD_W-PAD,y);ctx.stroke()
  ctx.fillStyle=palette.muted;ctx.font='22px sans-serif'
- ctx.fillText('我的料理图鉴',PAD,y+24)
+ ctx.fillText('吃什么呢',PAD,y+24)
 }
 
 /** H5 导出：离屏 Canvas 全量合成（食材/步骤不截断）→ toBlob → 浏览器下载 */

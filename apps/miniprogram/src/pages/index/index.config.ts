@@ -1,1 +1,1 @@
-export default {navigationBarTitleText:'我的料理图鉴',enablePullDownRefresh:false}
+export default {navigationBarTitleText:'吃什么呢',enablePullDownRefresh:false}

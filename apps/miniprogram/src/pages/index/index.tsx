@@ -61,7 +61,7 @@ type AppliedSnapshot = {
 }
 
 const TAB_TITLES: Record<Tab, string> = {
-  home: '我的料理图鉴',
+  home: '吃什么呢',
   menu: '今晚吃什么',
   shop: '买菜清单',
   profile: '我的家庭',
@@ -1366,12 +1366,12 @@ export default function Index() {
   }
 
   useShareAppMessage(() => ({
-    title: detailRecipe ? `「${detailRecipe.title}」· 我的料理图鉴` : '我的料理图鉴',
+    title: detailRecipe ? `「${detailRecipe.title}」· 吃什么呢` : '吃什么呢',
     path: '/pages/index/index',
     imageUrl: detailRecipe?.coverKey ? (covers[detailRecipe.coverKey] || undefined) : (detailRecipe?.coverUrl || undefined),
   }))
   useShareTimeline(() => ({
-    title: detailRecipe ? `「${detailRecipe.title}」· 我的料理图鉴` : '我的料理图鉴',
+    title: detailRecipe ? `「${detailRecipe.title}」· 吃什么呢` : '吃什么呢',
     query: '',
   }))
 
@@ -1427,7 +1427,7 @@ export default function Index() {
 
     {/* ===== 顶部品牌与演示身份标识 ===== */}
     <View className='appbar'>
-      <View className='brand'><Icon name='atlas' size={20} /><Text>料理图鉴</Text></View>
+      <View className='brand'><Icon name='atlas' size={20} /><Text>吃什么呢</Text></View>
       <View className='appbar-right'>
         {isDemoMode() && (
           <View
@@ -1452,11 +1452,11 @@ export default function Index() {
     {/* ===== 图鉴 ===== */}
     {tab === 'home' && (!recipes.length ? <View className='empty'>
       <Text className='h3'>还没有菜谱</Text>
-      <Text className='subtitle'>{isOwner ? '先加一道拿手菜，建起家里的料理图鉴。' : '等掌勺者添加菜谱后，就能在这里点菜了。'}</Text>
+      <Text className='subtitle'>{isOwner ? '先加一道拿手菜，建起家里的菜谱。' : '等掌勺者添加菜谱后，就能在这里点菜了。'}</Text>
       {isOwner && <Button className='cta' onClick={() => openAdd()}>添加菜谱</Button>}
     </View> : <View>
       <View className='head-row' style={{ marginTop: rpx(10) }}>
-        <View><Text className='h2'>我的料理图鉴</Text></View>
+        <View><Text className='h2'>吃什么呢</Text></View>
       </View>
       <Text className='subtitle'>共 {recipes.length} 道菜 · 已收藏 {favorites.length} 道</Text>
       {hero && <HeroStack
@@ -1592,7 +1592,7 @@ export default function Index() {
     {tab === 'profile' && <View>
       <View className='profile-hero'>
         <Text className='avatar'>{session?.user?.displayName?.[0] || '我'}</Text>
-        <Text className='h2'>{session?.space?.name || (isDemoMode() ? demoProf.spaceName : '我的料理图鉴')}</Text>
+        <Text className='h2'>{session?.space?.name || (isDemoMode() ? demoProf.spaceName : '吃什么呢')}</Text>
         <Text className='subtitle'>
           {isOwner ? '掌勺者 · 负责管菜谱、定菜单和记买菜' : '家人 · 可以浏览菜谱、点想吃的菜和看清单'}
         </Text>
