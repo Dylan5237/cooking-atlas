@@ -184,7 +184,7 @@ export default function MenuTab({
     <View className='member-note-box'>
       <Input
         className='field'
-        placeholder='想对做饭的人说什么：比如少辣、想喝汤…'
+        placeholder='想对掌勺的人说点什么…'
         value={orderNote}
         onInput={e => onChangeOrderNote(e.detail.value)}
       />

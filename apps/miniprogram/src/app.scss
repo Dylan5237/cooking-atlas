@@ -173,14 +173,21 @@ button::after { border: 0; }
   border: 1rpx solid #cad6bf;
   border-radius: 22rpx;
   background: $surface;
-  padding: 20rpx 22rpx;
-  line-height: 1.65;
+  height: 88rpx;
+  padding: 0 22rpx;
+  line-height: 88rpx;
   font-size: 28rpx;
   box-sizing: border-box;
   margin-top: 10rpx;
   color: $ink;
 }
-.field.area { min-height: 186rpx; }
+/* 原生 textarea 不能沿用单行 input 的固定高度和内边距，否则占位文字会被裁切。 */
+.field.area {
+  height: auto;
+  min-height: 186rpx;
+  padding: 20rpx 22rpx;
+  line-height: 1.65;
+}
 .field.area .taro-textarea { min-height: 146rpx; height: 100%; line-height: 1.65; }
 .form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20rpx; }
 
