@@ -7,6 +7,12 @@ const sharedSources = [
   path.resolve(__dirname, '../vendor'),
 ]
 const agentApiUrl = process.env.TARO_APP_AGENT_API_URL?.trim() || ''
+// Windows 下 webpack 的 resource 路径可能使用大写盘符，而 path.resolve 保留当前工作目录的盘符大小写；
+// 用归一化后的前缀匹配，避免构建结果依赖从哪个盘符大小写的 shell 启动。
+const sharedSourceMatchers = sharedSources.map(dir => {
+  const prefix = dir.replace(/\\/g, '/').toLowerCase()
+  return (filename: string) => filename.replace(/\\/g, '/').toLowerCase().startsWith(prefix)
+})
 
 if (process.env.TARO_ENV === 'alipay' && agentApiUrl &&
     (!URL.canParse(agentApiUrl) || new URL(agentApiUrl).protocol !== 'https:')) {
@@ -37,10 +43,10 @@ export default defineConfig({
     router: { mode: 'hash' },
     esnextModules: ['@cooking-atlas'],
     devServer: { port: 10086, client: { overlay: { errors: true, warnings: false } } },
-    compile: { include: sharedSources },
+    compile: { include: sharedSourceMatchers },
   },
   mini: {
     postcss: { pxtransform: { enable: true } },
-    compile: { include: sharedSources },
+    compile: { include: sharedSourceMatchers },
   }
 })

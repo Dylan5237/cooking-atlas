@@ -80,6 +80,15 @@ function cleanTarget(raw: string, members: string[]): string {
     .trim()
 }
 
+// 支付宝官方编译器的解析器不支持正则后行断言（lookbehind），
+// 用占位符先标记分隔位置再切分，保住“菜名中间的和/与/及/或才算分隔”的原语义。
+function splitTargetList(raw: string): string[] {
+  return raw
+    .replace(/以及|或者/g, '\u0000')
+    .replace(/([\p{L}\p{N}])[和与及或]([\p{L}\p{N}])/gu, '$1\u0000$2')
+    .split(/[、/\u0000]/)
+}
+
 function mealTargets(clause: string): {raw: string; required: boolean} | undefined {
   const explicitAllergen = clause.match(/(?:过敏原|忌口)\s*(?:是|为|有|包括|[:：])\s*(.*)|(?:过敏|忌口)\s*\(([^)]+)\)/)
   if (explicitAllergen) return {raw: explicitAllergen[1] ?? explicitAllergen[2], required: true}
@@ -114,7 +123,7 @@ export function interpretMealRequest(request: string, data: FamilyAgentData) {
     if (PROFILE_REFERENCE.test(clause) && restrictions.size && /(?:按|遵守|参考|考虑|见|看).*(?:档案)|(?:过敏|忌口).*(?:档案)/.test(clause)) continue
     const targets = mealTargets(clause)
     if (!targets) continue
-    const targetList = targets.raw.split(/(?:以及|或者|、|\/|(?<=[\p{L}\p{N}])[和与及或](?=[\p{L}\p{N}]))/u).map(item => cleanTarget(item, members))
+    const targetList = splitTargetList(targets.raw).map(item => cleanTarget(item, members))
     for (const target of targetList) {
       if (WITHOUT_DIET.test(target)) {
         if (target.startsWith('主食')) noStaple = true

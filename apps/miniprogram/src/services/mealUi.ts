@@ -120,6 +120,15 @@ function cleanConstraintTarget(raw: string): string {
     .trim()
 }
 
+// 支付宝官方编译器的解析器不支持正则后行断言（lookbehind），
+// 用占位符先标记分隔位置再切分，保住“菜名中间的和/与/及/或才算分隔”的原语义。
+function splitTargetList(raw: string): string[] {
+  return raw
+    .replace(/以及|或者/g, '\u0000')
+    .replace(/([\p{L}\p{N}])[和与及或]([\p{L}\p{N}])/gu, '$1\u0000$2')
+    .split(/[、/\u0000]/)
+}
+
 function extractClauseTargets(clause: string): { raw: string; strictRequired: boolean } | undefined {
   const explicit = clause.match(/(?:过敏原|忌口)\s*(?:是|为|有|包括|[:：])\s*(.*)|(?:过敏|忌口|不耐受)\s*[（(]([^）)]+)[）)]/)
   if (explicit) return { raw: explicit[1] ?? explicit[2], strictRequired: true }
@@ -218,9 +227,7 @@ export function parsePromptHints(text: string, recipes: Recipe[], profilePantry:
     if (/(?:家庭|家里|现有)?档案/.test(clause) && /(?:按|遵守|参考|考虑|见|看).*(?:档案)|(?:过敏|忌口).*(?:档案)/.test(clause)) continue
     const targets = extractClauseTargets(clause)
     if (!targets) continue
-    const parts = targets.raw
-      .split(/(?:以及|或者|、|\/|(?<=[\p{L}\p{N}])[和与及或](?=[\p{L}\p{N}]))/u)
-      .map(cleanConstraintTarget)
+    const parts = splitTargetList(targets.raw).map(cleanConstraintTarget)
 
     for (const target of parts) {
       if (!target) {
