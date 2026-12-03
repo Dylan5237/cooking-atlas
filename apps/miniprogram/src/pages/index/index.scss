@@ -6,6 +6,7 @@ $tabbar-h: 112rpx;
 
 .page { padding: 16rpx $space-page calc(#{$tabbar-h} + 68rpx + env(safe-area-inset-bottom)); }
 .page.has-actionbar { padding-bottom: calc(#{$tabbar-h} + 178rpx + env(safe-area-inset-bottom)); }
+.tab-pane { animation: fadeOnly 180ms ease-out; }
 
 .appbar { height: 76rpx; display: flex; align-items: center; justify-content: space-between; padding: 0 4rpx; }
 .brand { display: flex; align-items: center; gap: 10rpx; font-size: 28rpx; font-weight: 600; color: $ink; }
@@ -41,14 +42,22 @@ $tabbar-h: 112rpx;
 
 /* ===== 图鉴叠卡 ===== */
 .stack { height: 620rpx; position: relative; display: flex; align-items: center; justify-content: center; margin: 14rpx 0 0; perspective: 2200rpx; }
-.stack-base { position: absolute; width: 472rpx; height: 540rpx; border: 1rpx solid #bdc9b3; border-radius: $radius-card; background: $sage; transform: translate(-22rpx, 6rpx) rotate(-8deg); box-shadow: $shadow-card; }
+.stack-base { position: absolute; width: 472rpx; height: 540rpx; border: 1rpx solid #bdc9b3; border-radius: $radius-card; background: $sage; transform: translate(-22rpx, 6rpx) rotate(-8deg); box-shadow: $shadow-card; transition: transform 240ms cubic-bezier(.22, 1, .36, 1); }
 .stack-base.second { background: $peach; transform: translate(24rpx, 8rpx) rotate(7deg); }
-.hero-card { position: relative; width: 492rpx; height: 570rpx; border-radius: $radius-card; background: transparent; transform: rotate(-2.5deg); transition: transform 220ms; cursor: pointer; }
+.stack.is-active .stack-base:not(.second) { transform: translate(-10rpx, 2rpx) rotate(-4deg) scale(1.02); }
+.stack.is-active .stack-base.second { transform: translate(14rpx, 4rpx) rotate(4deg) scale(1.01); }
+.hero-card { position: relative; width: 492rpx; height: 570rpx; border-radius: $radius-card; background: transparent; transform: rotate(-2.5deg); transition: transform 230ms cubic-bezier(.22, 1, .36, 1), opacity 200ms ease; will-change: transform, opacity; cursor: pointer; }
 .hero-card.flipped { transform: rotate(-0.5deg); }
-.card-rotor { width: 100%; height: 100%; transform-style: preserve-3d; transition: transform 380ms; }
+.hero-card.is-dragging { transition: none; }
+.hero-card.is-leaving-next { transform: translate3d(-120%, 24rpx, 0) rotate(-14deg); opacity: 0; transition: transform 170ms ease-out, opacity 170ms ease-out; pointer-events: none; }
+.hero-card.is-leaving-prev { transform: translate3d(120%, 24rpx, 0) rotate(14deg); opacity: 0; transition: transform 170ms ease-out, opacity 170ms ease-out; pointer-events: none; }
+.hero-card.is-entering { transform: translate3d(0, 20rpx, 0) scale(.95) rotate(-2.5deg); opacity: 0; transition: none; pointer-events: none; }
+.hero-card.is-settling { transform: translate3d(0, 0, 0) scale(1) rotate(-2.5deg); opacity: 1; transition: transform 220ms cubic-bezier(.22, 1, .36, 1), opacity 200ms ease; }
+.card-rotor { width: 100%; height: 100%; -webkit-transform-style: preserve-3d; transform-style: preserve-3d; transition: transform 380ms cubic-bezier(.22, 1, .36, 1); }
+.hero-card.no-flip-anim .card-rotor { transition: none; }
 .hero-card.flipped .card-rotor { transform: rotateY(180deg); }
-.face { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 1rpx solid #bcc8b0; border-radius: $radius-card; color: $ink; box-shadow: $shadow-card; backface-visibility: hidden; overflow: hidden; box-sizing: border-box; }
-.face.front { background: $rice; z-index: 2; }
+.face { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 1rpx solid #bcc8b0; border-radius: $radius-card; color: $ink; box-shadow: $shadow-card; -webkit-backface-visibility: hidden; backface-visibility: hidden; overflow: hidden; box-sizing: border-box; }
+.face.front { background: $rice; z-index: 2; transform: rotateY(0deg); }
 .face.back { transform: rotateY(180deg); padding: 32rpx; background: $surface; display: flex; flex-direction: column; pointer-events: none; z-index: 1; }
 .hero-card.flipped .face.front { pointer-events: none; z-index: 1; }
 .hero-card.flipped .face.back { pointer-events: auto; z-index: 3; }
@@ -87,7 +96,7 @@ $tabbar-h: 112rpx;
 .menu-header { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-top: 8rpx; }
 .menu-title { font-size: 46rpx; line-height: 1.25; }
 .mode-switch { display: flex; background: $soft; border: 1rpx solid $line; border-radius: 999rpx; padding: 4rpx; gap: 4rpx; flex: none; }
-.mode-btn { display: flex; align-items: center; gap: 6rpx; padding: 10rpx 20rpx; border-radius: 999rpx; font-size: 22rpx; color: $muted; line-height: 1.3; cursor: pointer; }
+.mode-btn { display: flex; align-items: center; gap: 6rpx; padding: 10rpx 20rpx; border-radius: 999rpx; font-size: 22rpx; color: $muted; line-height: 1.3; cursor: pointer; transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease; }
 .mode-btn.on { background: $surface; color: $green; font-weight: 700; box-shadow: 0 4rpx 12rpx -6rpx rgba(37, 75, 66, .35); }
 
 .agent-panel { margin-top: 20rpx; background: $surface; border: 1rpx solid $line; border-radius: 30rpx; padding: 22rpx; }
@@ -98,7 +107,7 @@ $tabbar-h: 112rpx;
 .chip-scroll { width: 100%; white-space: nowrap; margin-top: 10rpx; scrollbar-width: none; }
 .chip-scroll::-webkit-scrollbar { display: none; }
 .chip-scroll-inner { display: inline-flex; gap: 12rpx; padding-bottom: 4rpx; }
-.quick-chip { display: inline-flex; align-items: center; background: $soft; color: $green; border: 1rpx solid $line; border-radius: 999rpx; font-size: 22rpx; padding: 12rpx 22rpx; flex: none; cursor: pointer; }
+.quick-chip { display: inline-flex; align-items: center; background: $soft; color: $green; border: 1rpx solid $line; border-radius: 999rpx; font-size: 22rpx; padding: 12rpx 22rpx; flex: none; cursor: pointer; transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease; }
 .agent-family-guard { display: block; margin-top: 16rpx; padding-top: 12rpx; border-top: 1rpx dashed $line; font-size: 22rpx; color: $muted; line-height: 1.5; }
 
 /* 紧凑单行约束条（适配 360px 窄屏不挤压） */
@@ -131,6 +140,29 @@ $tabbar-h: 112rpx;
   0%, 100% { opacity: 1; }
   50% { opacity: .4; }
 }
+@keyframes softEnter {
+  from { opacity: 0; transform: translateY(10rpx); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes softDropIn {
+  from { opacity: 0; transform: translateY(-10rpx); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeOnly {
+  from { opacity: .55; }
+  to { opacity: 1; }
+}
+@keyframes swapFlash {
+  0% { background: rgba(220, 234, 217, .78); transform: translateX(10rpx); }
+  45% { background: rgba(220, 234, 217, .4); transform: translateX(0); }
+  100% { background: transparent; transform: translateX(0); }
+}
+@keyframes countBump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.05); color: $green; }
+  100% { transform: scale(1); }
+}
+.soft-enter { animation: softEnter 220ms cubic-bezier(.22, 1, .36, 1); }
 
 .skeleton-card { margin-top: 16rpx; background: $surface; border: 1rpx solid $line; border-radius: 28rpx; padding: 20rpx 24rpx; }
 .skeleton-row { display: flex; align-items: center; gap: 18rpx; padding: 16rpx 0; border-bottom: 1rpx solid $line; }
@@ -151,16 +183,16 @@ $tabbar-h: 112rpx;
 .row-title-left { display: flex; align-items: center; gap: 10rpx; min-width: 0; flex-wrap: wrap; }
 .row-time { font-size: 22rpx; color: $muted; flex: none; }
 .fridge-pill { display: inline-flex; margin-top: 6rpx; background: $sage; color: $green; font-size: 20rpx; border-radius: 999rpx; padding: 4rpx 14rpx; }
-.row-chip-btn { background: $soft; border: 1rpx solid $line; color: $green; font-size: 22rpx; font-weight: 600; border-radius: 999rpx; padding: 10rpx 20rpx; flex: none; white-space: nowrap; cursor: pointer; }
+.row-chip-btn { background: $soft; border: 1rpx solid $line; color: $green; font-size: 22rpx; font-weight: 600; border-radius: 999rpx; padding: 10rpx 20rpx; flex: none; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease; }
 .menu-add-row { display: flex; justify-content: center; padding-top: 10rpx; border-top: 1rpx dashed $line; margin-top: 6rpx; cursor: pointer; }
 
 .process-card,
 .excluded-card { margin-top: 14rpx; background: $surface; border: 1rpx solid $line; border-radius: 22rpx; padding: 14rpx 20rpx; }
 .excluded-head { display: flex; align-items: center; justify-content: space-between; font-size: 22rpx; color: $muted; cursor: pointer; }
 .excluded-head-left { display: flex; align-items: center; gap: 8rpx; }
-.excluded-list { margin-top: 10rpx; border-top: 1rpx dashed $line; padding-top: 10rpx; display: flex; flex-direction: column; gap: 8rpx; }
+.excluded-list { margin-top: 10rpx; border-top: 1rpx dashed $line; padding-top: 10rpx; display: flex; flex-direction: column; gap: 8rpx; animation: softEnter 200ms cubic-bezier(.22, 1, .36, 1); }
 .excluded-item { font-size: 22rpx; color: $muted; line-height: 1.6; }
-.process-body { margin-top: 12rpx; border-top: 1rpx dashed $line; padding-top: 12rpx; display: flex; flex-direction: column; gap: 10rpx; }
+.process-body { margin-top: 12rpx; border-top: 1rpx dashed $line; padding-top: 12rpx; display: flex; flex-direction: column; gap: 10rpx; animation: softEnter 200ms cubic-bezier(.22, 1, .36, 1); }
 .process-meta { display: block; font-size: 22rpx; font-weight: 600; color: $green; }
 .process-reply { display: block; font-size: 22rpx; color: $ink; line-height: 1.65; white-space: pre-wrap; }
 .process-steps { display: flex; flex-direction: column; gap: 6rpx; background: $page; border-radius: 14rpx; padding: 12rpx 14rpx; }
@@ -176,9 +208,10 @@ $tabbar-h: 112rpx;
 .clarify-card .cta { margin-top: 16rpx; }
 
 /* 通用菜谱行与加菜点选 */
-.recipe-row { display: flex; align-items: center; gap: 16rpx; border-bottom: 1rpx solid $line; min-height: 104rpx; padding: 14rpx 0; }
+.recipe-row { display: flex; align-items: center; gap: 16rpx; border-bottom: 1rpx solid $line; min-height: 104rpx; padding: 14rpx 0; transition: background-color 200ms ease; }
 .recipe-row:last-child { border-bottom: 0; }
 .recipe-row.picked { background: rgba(220, 234, 217, .24); margin: 0 -10rpx; padding-left: 10rpx; padding-right: 10rpx; border-radius: 18rpx; }
+.recipe-row.just-swapped { margin: 0 -10rpx; padding-left: 10rpx; padding-right: 10rpx; border-radius: 18rpx; animation: swapFlash 650ms cubic-bezier(.22, 1, .36, 1); }
 .recipe-row.muted-row { opacity: .68; }
 .recipe-row .thumb { width: 80rpx; height: 80rpx; border-radius: 16rpx; background: $soft; flex: none; overflow: hidden; cursor: pointer; }
 .recipe-row .copy { flex: 1; min-width: 0; cursor: pointer; }
@@ -186,28 +219,30 @@ $tabbar-h: 112rpx;
 .row-sub { font-size: 22rpx; color: $muted; margin-top: 4rpx; display: block; }
 .conflict-tag { font-size: 20rpx; color: $warn-ink; background: $warn-bg; border: 1rpx solid $warn-line; border-radius: 999rpx; padding: 2rpx 12rpx; flex: none; }
 .row-action { width: 64rpx; height: 64rpx; border-radius: 50%; background: $soft; color: $green; display: flex; align-items: center; justify-content: center; font-size: 28rpx; flex: none; cursor: pointer; }
-.pick-pill { background: $soft; color: $green; border: 1rpx solid $line; border-radius: 999rpx; padding: 10rpx 22rpx; font-size: 22rpx; font-weight: 600; flex: none; white-space: nowrap; cursor: pointer; }
+.pick-pill { background: $soft; color: $green; border: 1rpx solid $line; border-radius: 999rpx; padding: 10rpx 22rpx; font-size: 22rpx; font-weight: 600; flex: none; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease; }
 .pick-pill.on { background: $green; color: #fffdf7; border-color: $green; }
 .member-note-box { margin-top: 18rpx; }
 
-/* 吸底待确认栏 */
+/* 吸底待确认栏：仅淡入，不在 .actionbar 自身上动画 transform 以保留桌面端 translateX(-50%) */
 .actionbar {
   position: fixed; left: 0; right: 0; bottom: calc(#{$tabbar-h} + env(safe-area-inset-bottom));
   background: rgba(251, 248, 238, .96); backdrop-filter: blur(12px);
   border-top: 1rpx solid $line; padding: 14rpx $space-page; z-index: 19;
   display: flex; align-items: center; justify-content: space-between; gap: 18rpx; box-sizing: border-box;
+  animation: fadeOnly 180ms ease-out;
 }
-.actionbar-info { flex: 1; min-width: 0; }
+.actionbar-info { flex: 1; min-width: 0; animation: softEnter 220ms cubic-bezier(.22, 1, .36, 1); }
 .actionbar-count { display: block; font-size: 26rpx; font-weight: 700; color: $ink; }
 .actionbar-sub { display: block; font-size: 22rpx; color: $muted; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actionbar-cta {
   width: auto; min-width: 230rpx; height: auto; padding: 20rpx 28rpx; margin: 0;
   background: $green; color: #fffdf7; border-radius: 999rpx; font-size: 26rpx; font-weight: 600; line-height: 1.2; flex: none; cursor: pointer;
+  animation: softEnter 220ms cubic-bezier(.22, 1, .36, 1);
 }
 .actionbar-cta.is-disabled, .actionbar-cta[disabled]:not([disabled="false"]) { opacity: .42; background: #9eb0a5; cursor: not-allowed; }
 
 /* ===== 确认菜单半屏弹层内 ===== */
-.undo-bar { display: flex; align-items: center; justify-content: space-between; background: $ink; color: #fffdf7; border-radius: 18rpx; padding: 14rpx 22rpx; font-size: 24rpx; margin-bottom: 12rpx; }
+.undo-bar { display: flex; align-items: center; justify-content: space-between; background: $ink; color: #fffdf7; border-radius: 18rpx; padding: 14rpx 22rpx; font-size: 24rpx; margin-bottom: 12rpx; animation: softDropIn 200ms cubic-bezier(.22, 1, .36, 1); }
 .undo-action { color: $peach; font-weight: 700; padding: 4rpx 10rpx; cursor: pointer; }
 .confirm-row { display: flex; align-items: center; gap: 14rpx; padding: 16rpx 0; border-bottom: 1rpx solid $line; }
 .confirm-row:last-child { border-bottom: 0; }
@@ -220,7 +255,7 @@ $tabbar-h: 112rpx;
 .step-num { text-align: center; font-size: 28rpx; font-weight: 700; color: $ink; }
 .step-unit { font-size: 20rpx; color: $muted; }
 .staple-inline { display: flex; gap: 10rpx; margin-top: 10rpx; flex-wrap: wrap; }
-.staple-pill { font-size: 22rpx; padding: 10rpx 18rpx; border-radius: 999rpx; background: $soft; color: $muted; cursor: pointer; }
+.staple-pill { font-size: 22rpx; padding: 10rpx 18rpx; border-radius: 999rpx; background: $soft; color: $muted; cursor: pointer; transition: background-color 160ms ease, color 160ms ease, transform 120ms ease; }
 .staple-pill.on { background: $green; color: #fffdf7; font-weight: 600; }
 .confirm-staple-off { margin-top: 10rpx; padding: 16rpx 20rpx; background: $soft; border-radius: 20rpx; display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
 .confirm-tip { display: flex; align-items: flex-start; gap: 8rpx; font-size: 22rpx; color: $muted; line-height: 1.5; }
@@ -246,15 +281,18 @@ $tabbar-h: 112rpx;
 
 .shop-head { display: flex; justify-content: space-between; align-items: center; margin: 30rpx 0 12rpx; font-size: 22rpx; color: $muted; cursor: pointer; }
 .shop-head-title { font-size: 24rpx; font-weight: 600; color: $ink; }
+.shop-head-title.is-bumped { display: inline-block; animation: countBump 340ms cubic-bezier(.22, 1, .36, 1); }
 .shop-group { border: 1rpx solid $line; background: $surface; padding: 0 22rpx; border-radius: 30rpx; }
-.shop-group.ready { background: #f8f6ec; }
+.shop-group.ready { background: #f8f6ec; animation: softEnter 200ms cubic-bezier(.22, 1, .36, 1); }
 .shop-done-empty { padding: 28rpx 0; text-align: center; font-size: 24rpx; color: $green; }
 
-.shop-row { display: flex; align-items: center; gap: 12rpx; border-bottom: 1rpx solid $line; min-height: 104rpx; padding: 14rpx 0; }
+.shop-row { display: flex; align-items: center; gap: 12rpx; border-bottom: 1rpx solid $line; min-height: 104rpx; padding: 14rpx 0; transition: opacity 200ms ease, transform 200ms ease; }
+.shop-row.is-leaving { opacity: .35; transform: translateX(16rpx); pointer-events: none; }
+.shop-row.is-leaving .shop-item-title { color: $subtle; }
 .shop-row:last-child { border-bottom: 0; }
 .check-hit { width: 68rpx; height: 68rpx; display: flex; align-items: center; justify-content: center; flex: none; margin-left: -10rpx; cursor: pointer; }
-.check { height: 44rpx; width: 44rpx; background: $surface; border: 2rpx solid #a7baa0; border-radius: 14rpx; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
-.check.done { background: $green; border-color: $green; color: #fffdf7; }
+.check { height: 44rpx; width: 44rpx; background: $surface; border: 2rpx solid #a7baa0; border-radius: 14rpx; display: flex; align-items: center; justify-content: center; box-sizing: border-box; transition: background-color 160ms ease, border-color 160ms ease, transform 180ms cubic-bezier(.22, 1, .36, 1); }
+.check.done { background: $green; border-color: $green; color: #fffdf7; transform: scale(1.04); }
 .shop-row .name { flex: 1; min-width: 0; cursor: pointer; }
 .shop-item-title { display: block; font-size: 28rpx; font-weight: 500; color: $ink; }
 .shop-item-sub { display: block; font-size: 22rpx; color: $muted; margin-top: 4rpx; }
@@ -262,7 +300,8 @@ $tabbar-h: 112rpx;
 .shop-row.done .shop-item-title { color: $subtle; }
 .shop-row.bought .shop-item-title { text-decoration: line-through; }
 .qty { font-size: 26rpx; font-weight: 600; color: $ink; flex: none; text-align: right; white-space: nowrap; }
-.have-pill { background: $soft; border: 1rpx solid $line; color: $green; font-size: 22rpx; font-weight: 600; padding: 10rpx 18rpx; border-radius: 999rpx; flex: none; white-space: nowrap; cursor: pointer; }
+.have-pill { background: $soft; border: 1rpx solid $line; color: $green; font-size: 22rpx; font-weight: 600; padding: 10rpx 18rpx; border-radius: 999rpx; flex: none; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease; }
+.quick-chip:active, .row-chip-btn:active, .pick-pill:active, .staple-pill:active, .have-pill:active { transform: scale(.96); }
 .ready-tag { display: inline-block; margin-top: 4rpx; font-size: 20rpx; color: $muted; background: $soft; padding: 2rpx 12rpx; border-radius: 999rpx; }
 .undo-link { font-size: 24rpx; color: $green; font-weight: 600; padding: 12rpx 10rpx; flex: none; cursor: pointer; }
 
@@ -270,7 +309,7 @@ $tabbar-h: 112rpx;
 .shop-fold-head { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
 .shop-fold-title { font-size: 24rpx; font-weight: 600; color: $ink; }
 .shop-fold-preview { display: block; font-size: 22rpx; color: $muted; margin-top: 6rpx; line-height: 1.5; }
-.shop-fold-list { margin-top: 8rpx; border-top: 1rpx dashed $line; }
+.shop-fold-list { margin-top: 8rpx; border-top: 1rpx dashed $line; animation: softEnter 200ms cubic-bezier(.22, 1, .36, 1); }
 .shop-ready-wrap { margin-top: 10rpx; }
 .shop-actions { margin-top: 24rpx; }
 
@@ -284,11 +323,12 @@ $tabbar-h: 112rpx;
 .stars { color: #d99a3c; flex: none; font-size: 26rpx; }
 
 /* ===== 底部导航与采购角标 ===== */
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: $tabbar-h; background: rgba(251, 248, 238, .96); backdrop-filter: blur(16px); border-top: 1rpx solid $line; display: flex; padding-bottom: env(safe-area-inset-bottom); z-index: 20; }
-.tabbar .nav { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4rpx; line-height: 1.3; color: #8c9c8e; font-size: 22rpx; cursor: pointer; }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: calc(#{$tabbar-h} + env(safe-area-inset-bottom)); background: rgba(251, 248, 238, .96); backdrop-filter: blur(16px); border-top: 1rpx solid $line; display: flex; padding-bottom: env(safe-area-inset-bottom); z-index: 20; }
+.tabbar .nav { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4rpx; line-height: 1.3; color: #8c9c8e; font-size: 22rpx; cursor: pointer; transition: color 180ms ease; }
 .tabbar .nav.on { color: $green; font-weight: 600; }
 .tabbar .nav:not(.on) .icon { opacity: .74; }
-.nav-icon-wrap { position: relative; display: flex; align-items: center; justify-content: center; }
+.nav-icon-wrap { position: relative; display: flex; align-items: center; justify-content: center; transition: transform 200ms cubic-bezier(.22, 1, .36, 1), opacity 180ms ease; }
+.tabbar .nav.on .nav-icon-wrap { transform: translateY(-2rpx) scale(1.08); }
 .tab-badge {
   position: absolute; top: -6rpx; right: -18rpx; min-width: 30rpx; height: 30rpx; padding: 0 8rpx;
   border-radius: 999rpx; background: $badge-red; color: #fff; font-size: 18rpx; font-weight: 700;

@@ -71,6 +71,7 @@ export default function MenuTab({
   onSubmitOrder,
   busy,
   restrictionText,
+  justSwappedId = '',
   onShowToast,
 }: {
   isOwner: boolean
@@ -127,6 +128,7 @@ export default function MenuTab({
   onSubmitOrder: () => void
   busy: boolean
   restrictionText: string
+  justSwappedId?: string
   onShowToast: (msg: string) => void
 }) {
   const [manualCat, setManualCat] = useState('全部')
@@ -211,7 +213,7 @@ export default function MenuTab({
     {/* ===== 模式 1：帮我搭配 ===== */}
     {menuMode === 'ai' && <View className='menu-ai-wrap'>
       {/* 状态 A：初始态 / 修改想法态 */}
-      {showInitialState && <View>
+      {showInitialState && <View className='soft-enter'>
         <View className='agent-panel'>
           <View className='agent-input-wrap'>
             <Textarea
@@ -271,7 +273,7 @@ export default function MenuTab({
       </View>}
 
       {/* 状态 B：等待态（诚实提示 + 停止等待 + 骨架屏，无模拟假勾选） */}
-      {agentBusy && <View>
+      {agentBusy && <View className='soft-enter'>
         <View className='summary-bar'>
           <Text className='summary-text'>{waitingSummaryText || `${people}人${mealLabel}`}</Text>
         </View>
@@ -301,7 +303,7 @@ export default function MenuTab({
       </View>}
 
       {/* 状态 D：过敏原澄清与异常态 */}
-      {showErrorState && agentErrorInfo && <View>
+      {showErrorState && agentErrorInfo && <View className='soft-enter'>
         <View className='summary-bar'>
           <Text className='summary-text'>
             {agentErrorInfo.isClarification
@@ -346,7 +348,7 @@ export default function MenuTab({
       </View>}
 
       {/* 状态 C：去冗余融合结果态 */}
-      {showResultState && <View>
+      {showResultState && <View className='soft-enter'>
         <View className='summary-bar'>
           <Text className='summary-text'>{appliedSummaryText || `${people}人${mealLabel}`}</Text>
           <Text className='textbtn' onClick={onStartEditPrompt}>改改我的想法</Text>
@@ -378,7 +380,7 @@ export default function MenuTab({
               isWish,
               isCustomStaple: isStaple && selectedStapleId === r.id,
             })
-            return <View key={r.id} className='recipe-row'>
+            return <View key={r.id} className={`recipe-row${justSwappedId === r.id ? ' just-swapped' : ''}`}>
               <View className='thumb' onClick={() => onOpenDetail(r)}>
                 <Cover url={r.coverUrl} sample={sampleCoverIds.includes(r.id)} size='sm' category={r.category} />
               </View>
@@ -463,7 +465,7 @@ export default function MenuTab({
     </View>}
 
     {/* ===== 模式 2：自己选菜 ===== */}
-    {menuMode === 'manual' && <View>
+    {menuMode === 'manual' && <View className='soft-enter'>
       {renderConstraintBar()}
 
       <Button className={`cta ghost ${menuBusy ? 'is-disabled' : ''}`} onClick={chosenRecipes.length ? onReroll : onRecommend} loading={busy} {...(menuBusy ? { disabled: true } : {})}>

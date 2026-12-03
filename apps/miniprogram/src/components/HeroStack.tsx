@@ -7,10 +7,13 @@ import Icon from './Icon'
 const amount = (q: number | null | undefined, u: string) =>
   q == null ? (u === '适量' ? '适量' : '待核对') : `${Number(q.toFixed(2))} ${u}`
 
+type CardPhase = 'idle' | 'dragging' | 'leaving-next' | 'leaving-prev' | 'entering' | 'settling'
+
 /**
  * 图鉴主卡叠卡组：
- * - 切卡时自动重置回正面（修复翻面残留）
- * - 支持左右滑切卡（并防止滑卡松手误触翻面）、正面直接点心形收藏、背面显式进详情
+ * - 支持横向跟手拖曳（带方向锁定，不干扰纵向页面滚动）
+ * - 切卡时先滑出视野再无闪回切到下一张正面并轻弹落位，按钮切卡复用同一套动效
+ * - 防止滑卡松手误触翻面，支持正面直接点心形收藏、背面显式进详情
  */
 export default function HeroStack({
   recipe,
@@ -20,6 +23,7 @@ export default function HeroStack({
   cooked,
   favorite = false,
   sample = false,
+  switchTrigger,
   onDetail,
   onNext,
   onPrev,
@@ -32,53 +36,167 @@ export default function HeroStack({
   cooked: number
   favorite?: boolean
   sample?: boolean
+  switchTrigger?: { seq: number; dir: 'next' | 'prev' }
   onDetail: () => void
   onNext?: () => void
   onPrev?: () => void
   onToggleFavorite?: () => void
 }) {
   const [flipped, setFlipped] = useState(false)
-  const startX = useRef<number | null>(null)
+  const [suppressFlipAnim, setSuppressFlipAnim] = useState(false)
+  const [phase, setPhase] = useState<CardPhase>('idle')
+  const [dragX, setDragX] = useState(0)
+
+  const phaseRef = useRef<CardPhase>('idle')
+  phaseRef.current = phase
+  const onNextRef = useRef(onNext)
+  onNextRef.current = onNext
+  const onPrevRef = useRef(onPrev)
+  onPrevRef.current = onPrev
+
+  const startPosRef = useRef<{ x: number; y: number } | null>(null)
+  const lockAxisRef = useRef<null | 'x' | 'y'>(null)
+  const lastDragXRef = useRef(0)
   const didSwipeRef = useRef(false)
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const lastSeqRef = useRef(0)
+
+  const clearTimers = () => {
+    for (const t of timersRef.current) clearTimeout(t)
+    timersRef.current = []
+  }
+
+  const schedule = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current = timersRef.current.filter(x => x !== id)
+      fn()
+    }, ms)
+    timersRef.current.push(id)
+  }
+
+  useEffect(() => () => clearTimers(), [])
+
+  const triggerSwitch = (dir: 'next' | 'prev') => {
+    const cur = phaseRef.current
+    if (cur === 'leaving-next' || cur === 'leaving-prev' || cur === 'entering' || total <= 1) return
+    clearTimers()
+    didSwipeRef.current = true
+    setPhase(dir === 'next' ? 'leaving-next' : 'leaving-prev')
+    schedule(() => {
+      setSuppressFlipAnim(true)
+      setFlipped(false)
+      setDragX(0)
+      lastDragXRef.current = 0
+      if (dir === 'next') onNextRef.current?.()
+      else onPrevRef.current?.()
+      setPhase('entering')
+      schedule(() => {
+        setPhase('settling')
+        schedule(() => {
+          setPhase('idle')
+          setSuppressFlipAnim(false)
+          didSwipeRef.current = false
+        }, 230)
+      }, 30)
+    }, 170)
+  }
 
   useEffect(() => {
-    setFlipped(false)
+    if (!switchTrigger || switchTrigger.seq === lastSeqRef.current) return
+    lastSeqRef.current = switchTrigger.seq
+    triggerSwitch(switchTrigger.dir)
+  }, [switchTrigger])
+
+  // 外部直接变更菜谱（如新增/删除复位第 0 张）时重置回正面
+  useEffect(() => {
+    if (phaseRef.current === 'idle') {
+      setFlipped(false)
+    }
   }, [recipe.id])
+
+  const finishDrag = () => {
+    const finalDx = lastDragXRef.current
+    const wasDragging = phaseRef.current === 'dragging' || didSwipeRef.current
+    startPosRef.current = null
+    lockAxisRef.current = null
+    if (!wasDragging) return
+
+    if (finalDx <= -52 && total > 1) {
+      triggerSwitch('next')
+      return
+    }
+    if (finalDx >= 52 && total > 1) {
+      triggerSwitch('prev')
+      return
+    }
+    setDragX(0)
+    lastDragXRef.current = 0
+    setPhase('settling')
+    schedule(() => setPhase('idle'), 230)
+    schedule(() => {
+      didSwipeRef.current = false
+    }, 260)
+  }
+
+  const dragStyle = phase === 'dragging'
+    ? {
+        transform: `translate3d(${dragX}px, ${Math.round(Math.abs(dragX) * 0.06)}px, 0) rotate(${((flipped ? -0.5 : -2.5) + dragX * 0.045).toFixed(2)}deg)`,
+        opacity: Number(Math.max(0.76, 1 - Math.abs(dragX) / 420).toFixed(2)),
+      }
+    : undefined
+
+  const stackActive =
+    (phase === 'dragging' && Math.abs(dragX) > 10) ||
+    phase === 'leaving-next' ||
+    phase === 'leaving-prev'
 
   return <View>
     <View
-      className='stack'
+      className={`stack${stackActive ? ' is-active' : ''}`}
       onTouchStart={e => {
+        const cur = phaseRef.current
+        if (cur === 'leaving-next' || cur === 'leaving-prev' || cur === 'entering') return
         didSwipeRef.current = false
+        lockAxisRef.current = null
+        lastDragXRef.current = 0
         const touch = (e as any).touches?.[0]
-        startX.current = touch?.clientX ?? touch?.pageX ?? null
+        const x = touch?.clientX ?? touch?.pageX
+        const y = touch?.clientY ?? touch?.pageY
+        startPosRef.current = typeof x === 'number' && typeof y === 'number' ? { x, y } : null
       }}
-      onTouchEnd={e => {
-        if (startX.current === null) return
-        const touch = (e as any).changedTouches?.[0]
-        const endX = touch?.clientX ?? touch?.pageX
-        if (typeof endX === 'number') {
-          const dx = endX - startX.current
-          if (dx <= -45) {
-            didSwipeRef.current = true
-            onNext?.()
-          } else if (dx >= 45) {
-            didSwipeRef.current = true
-            onPrev?.()
-          }
+      onTouchMove={e => {
+        const start = startPosRef.current
+        if (!start) return
+        const touch = (e as any).touches?.[0]
+        const curX = touch?.clientX ?? touch?.pageX
+        const curY = touch?.clientY ?? touch?.pageY
+        if (typeof curX !== 'number' || typeof curY !== 'number') return
+        const dx = curX - start.x
+        const dy = curY - start.y
+        if (lockAxisRef.current === null) {
+          if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+          lockAxisRef.current = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'x' : 'y'
         }
-        startX.current = null
-        if (didSwipeRef.current) {
-          setTimeout(() => { didSwipeRef.current = false }, 260)
+        if (lockAxisRef.current !== 'x') return
+        didSwipeRef.current = true
+        if (typeof (e as any).preventDefault === 'function') (e as any).preventDefault()
+        const clamped = Math.max(-180, Math.min(180, dx))
+        if (Math.abs(clamped - lastDragXRef.current) >= 3) {
+          lastDragXRef.current = clamped
+          setDragX(clamped)
+          if (phaseRef.current !== 'dragging') setPhase('dragging')
         }
       }}
+      onTouchEnd={finishDrag}
+      onTouchCancel={finishDrag}
     >
       <View className='stack-base' />
       <View className='stack-base second' />
       <View
-        className={`hero-card ${flipped ? 'flipped' : ''}`}
+        className={`hero-card${flipped ? ' flipped' : ''}${suppressFlipAnim ? ' no-flip-anim' : ''}${phase !== 'idle' ? ` is-${phase}` : ''}`}
+        style={dragStyle}
         onClick={() => {
-          if (didSwipeRef.current) {
+          if (didSwipeRef.current || phaseRef.current !== 'idle') {
             didSwipeRef.current = false
             return
           }

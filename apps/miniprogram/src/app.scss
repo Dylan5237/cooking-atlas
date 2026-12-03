@@ -101,7 +101,9 @@ button::after { border: 0; }
   box-sizing: border-box;
   line-height: 1.25;
   cursor: pointer;
+  transition: opacity 160ms ease, transform 120ms ease, background-color 160ms ease;
 }
+.cta:active:not(.is-disabled) { transform: scale(.985); }
 .cta.ghost { background: $surface; color: $green; border: 2rpx solid $line; }
 .cta.green { background: $green; color: #fffdf7; }
 .cta.danger { background: #fbebe6; color: $danger; border: 2rpx solid #ecc9bd; }
@@ -163,7 +165,9 @@ button::after { border: 0; }
   border: 0;
   line-height: 1.3;
   cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 120ms ease;
 }
+.chip:active { transform: scale(.96); }
 .chip.on { background: $green; color: $surface; font-weight: 600; }
 
 /* 表单 */
@@ -192,8 +196,26 @@ button::after { border: 0; }
 .form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20rpx; }
 
 /* 底部弹层：遮罩锁滚动层 + 固定头尾 + 中部 ScrollView */
-.mask { position: fixed; inset: 0; background: rgba(23, 57, 44, .36); z-index: 40; display: flex; align-items: flex-end; }
-.mask-lock { position: absolute; inset: 0; }
+.mask {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(23, 57, 44, .36);
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+.mask.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 42;
+}
+.mask-lock { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
 .sheet {
   position: relative;
   z-index: 1;
@@ -206,11 +228,24 @@ button::after { border: 0; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  transform: translate3d(0, 100%, 0);
+  transition: transform 280ms cubic-bezier(.22, 1, .36, 1);
 }
-/* 仅可展开抽屉参与 max-height 过渡，避免软键盘/窗口变化时影响其他弹层 */
-.sheet.expandable { transition: max-height .34s cubic-bezier(.25, .8, .35, 1); }
+.mask.is-open .sheet {
+  transform: translate3d(0, 0, 0);
+}
+/* 仅可展开抽屉使用显式 height 过渡，确保正文 ScrollView 在 92vh 下仍维持明确可滚动容器高度 */
+.sheet.expandable {
+  height: 74vh;
+  max-height: 94vh;
+  transition: transform 280ms cubic-bezier(.22, 1, .36, 1), height 320ms cubic-bezier(.22, 1, .36, 1);
+}
+.sheet.expandable.expanded {
+  height: 92vh;
+}
 .sheet-head { padding: 18rpx 30rpx 14rpx; flex: none; border-bottom: 1rpx solid rgba(218, 227, 214, .55); }
 .grab { height: 8rpx; width: 68rpx; border-radius: 6rpx; background: #c7d4c0; margin: 0 auto 16rpx; }
+.sheet.expandable .grab { cursor: pointer; }
 .close-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
 .sheet-title { font-size: 36rpx; @include serif-title; color: $ink; flex: 1; min-width: 0; }
 .sheet-sub-row { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-top: 6rpx; font-size: 24rpx; color: $muted; }
@@ -219,11 +254,27 @@ button::after { border: 0; }
   max-height: 58vh;
   min-height: 0;
   box-sizing: border-box;
-  padding: 18rpx 30rpx 28rpx;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
-/* 可展开抽屉：内容向上滚过一段后，抽屉与正文区一起平缓放大 */
-.sheet-body.expandable { transition: max-height .34s cubic-bezier(.25, .8, .35, 1); }
-.sheet-body.expanded { max-height: 82vh; }
+.sheet-body-inner {
+  padding: 18rpx 30rpx 28rpx;
+  box-sizing: border-box;
+}
+/* 可展开抽屉：flex:1 + 略高于视口的最小内容高度，保证 trap-scroll 在短菜谱展开后也始终生效 */
+.sheet-body.expandable {
+  flex: 1;
+  height: 0;
+  min-height: 0;
+  max-height: none;
+}
+.sheet-body.expandable .sheet-body-inner {
+  min-height: 70vh;
+  padding-bottom: calc(36rpx + env(safe-area-inset-bottom));
+}
+.sheet-body.expandable.expanded .sheet-body-inner {
+  min-height: 88vh;
+}
 .sheet-footer {
   padding: 14rpx 30rpx calc(28rpx + env(safe-area-inset-bottom));
   background: $page;
@@ -237,7 +288,9 @@ button::after { border: 0; }
   position: fixed;
   top: 24rpx;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -18rpx) scale(.97);
+  opacity: 0;
+  pointer-events: none;
   max-width: 90%;
   background: rgba(37, 75, 66, .95);
   color: #fffdf7;
@@ -253,6 +306,12 @@ button::after { border: 0; }
   box-shadow: 0 12rpx 32rpx -12rpx rgba(37, 75, 66, .38);
   box-sizing: border-box;
   white-space: normal;
+  transition: opacity 200ms ease, transform 220ms cubic-bezier(.22, 1, .36, 1);
+}
+.top-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  pointer-events: auto;
 }
 .top-toast.success { background: #2d604e; }
 .top-toast.warn { background: $warn-bg; color: $warn-ink; border: 1rpx solid $warn-line; }

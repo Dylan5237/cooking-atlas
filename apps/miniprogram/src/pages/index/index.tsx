@@ -178,6 +178,11 @@ export default function Index() {
   const [undoDish, setUndoDish] = useState<{ id: string; title: string; portion: number; wasManual: boolean; wasStaple: boolean; index: number } | null>(null)
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // 图鉴切卡动画触发与换一道高亮反馈
+  const [heroSwitch, setHeroSwitch] = useState<{ seq: number; dir: 'next' | 'prev' } | undefined>(undefined)
+  const [justSwappedId, setJustSwappedId] = useState('')
+  const swapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   // 录音 / 卡牌
   const [recording, setRecording] = useState(false)
   const [cardBusy, setCardBusy] = useState(false)
@@ -287,6 +292,12 @@ export default function Index() {
   const showMenuActionBar = !agentBusy && (menuMode === 'manual' || showResultInAi)
 
   const switchTab = (next: Tab) => {
+    if (next === tab) {
+      try {
+        Taro.pageScrollTo({ scrollTop: 0, duration: 180 })
+      } catch { /* ignore */ }
+      return
+    }
     setTab(next)
     try {
       Taro.setNavigationBarTitle({ title: TAB_TITLES[next] })
@@ -319,6 +330,7 @@ export default function Index() {
       activeRequestTaskRef.current = null
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
+      if (swapTimerRef.current) clearTimeout(swapTimerRef.current)
     }
   }, [])
 
@@ -827,6 +839,11 @@ export default function Index() {
     setManualPicks(p => [...p.filter(id => id !== targetId), next.id])
     setExcludedIds(v => [...new Set([...v.filter(id => id !== next.id), targetId])])
     setReasonMap(m => ({ ...m, [next.id]: '刚换的这道' }))
+    if (swapTimerRef.current) clearTimeout(swapTimerRef.current)
+    setJustSwappedId(next.id)
+    swapTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setJustSwappedId('')
+    }, 700)
     notify(`已经换成「${next.title}」`, 'success')
   }
 
@@ -1450,7 +1467,7 @@ export default function Index() {
     </View>}
 
     {/* ===== 图鉴 ===== */}
-    {tab === 'home' && (!recipes.length ? <View className='empty'>
+    {tab === 'home' && <View key='home' className='tab-pane'>{!recipes.length ? <View className='empty'>
       <Text className='h3'>还没有菜谱</Text>
       <Text className='subtitle'>{isOwner ? '先加一道拿手菜，建起家里的菜谱。' : '等掌勺者添加菜谱后，就能在这里点菜了。'}</Text>
       {isOwner && <Button className='cta' onClick={() => openAdd()}>添加菜谱</Button>}
@@ -1467,6 +1484,7 @@ export default function Index() {
         cooked={heroCooked}
         favorite={store.favoriteIds.includes(hero.id)}
         sample={isSampleCover(hero.id)}
+        switchTrigger={heroSwitch}
         onDetail={() => openDetail(recipeWithCover(hero))}
         onNext={() => setHeroIdx(i => (i + 1) % recipes.length)}
         onPrev={() => setHeroIdx(i => (i - 1 + recipes.length) % recipes.length)}
@@ -1476,7 +1494,14 @@ export default function Index() {
         {isOwner
           ? <Button className='cta' onClick={() => openAdd()}>添加菜谱</Button>
           : <Button className='cta ghost' onClick={() => openDetail(recipeWithCover(hero!))}>看看做法</Button>}
-        <Button className='cta ghost' onClick={() => setHeroIdx(i => (i + 1) % recipes.length)}>
+        <Button
+          className='cta ghost'
+          onClick={() => {
+            if (recipes.length > 1) {
+              setHeroSwitch(prev => ({ seq: (prev?.seq || 0) + 1, dir: 'next' }))
+            }
+          }}
+        >
           下一张 <Icon name='next' size={15} />
         </Button>
       </View>
@@ -1503,10 +1528,10 @@ export default function Index() {
         </Text>
         <Text className='textbtn'>{wishTitles.length || !isOwner ? '去看看 ›' : '去搭配 ›'}</Text>
       </View>
-    </View>)}
+    </View>}</View>}
 
     {/* ===== 点菜 ===== */}
-    {tab === 'menu' && (
+    {tab === 'menu' && <View key='menu' className='tab-pane'>
       <MenuTab
         isOwner={isOwner}
         menuMode={menuMode}
@@ -1565,12 +1590,13 @@ export default function Index() {
         onSubmitOrder={submitOrder}
         busy={busy}
         restrictionText={restrictionText}
+        justSwappedId={justSwappedId}
         onShowToast={msg => notify(msg)}
       />
-    )}
+    </View>}
 
     {/* ===== 采购 ===== */}
-    {tab === 'shop' && (
+    {tab === 'shop' && <View key='shop' className='tab-pane'>
       <ShoppingTab
         plan={plan}
         shopping={shopping}
@@ -1586,10 +1612,10 @@ export default function Index() {
         onCopyShopping={copyShopping}
         onOpenLog={openLog}
       />
-    )}
+    </View>}
 
     {/* ===== 我的家庭 ===== */}
-    {tab === 'profile' && <View>
+    {tab === 'profile' && <View key='profile' className='tab-pane'>
       <View className='profile-hero'>
         <Text className='avatar'>{session?.user?.displayName?.[0] || '我'}</Text>
         <Text className='h2'>{session?.space?.name || (isDemoMode() ? demoProf.spaceName : '吃什么呢')}</Text>
@@ -1682,7 +1708,7 @@ export default function Index() {
     <Canvas type='2d' id='recipe-card' className='cardCanvas' />
 
     {/* ===== 弹层：菜谱详情 ===== */}
-    <Sheet open={sheet === 'detail'} label='菜谱详情' expandable onClose={() => setSheet(null)}>
+    <Sheet open={sheet === 'detail'} label='菜谱详情' expandable resetKey={detailRecipe?.id} onClose={() => setSheet(null)}>
       {detailRecipe && <View>
         <View className='dish-large'>
           <Cover url={detailRecipe.coverUrl} sample={detailRecipe.id ? isSampleCover(detailRecipe.id) : false} size='lg' category={detailRecipe.category} />

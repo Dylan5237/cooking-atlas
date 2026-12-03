@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Taro from '@tarojs/taro'
 import { View, Text, Button } from '@tarojs/components'
 import type { MealPlan, Recipe, ShoppingItem, ShoppingList } from '@cooking-atlas/shared'
@@ -43,6 +43,65 @@ export default function ShoppingTab({
 }) {
   const [showCondiments, setShowCondiments] = useState(false)
   const [showReady, setShowReady] = useState(false)
+  const [leavingMap, setLeavingMap] = useState<Record<string, 'purchased' | 'have'>>({})
+  const [readyBump, setReadyBump] = useState(false)
+
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const bumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const prevReadyCountRef = useRef<number | null>(null)
+  const onToggleRef = useRef(onTogglePurchased)
+  onToggleRef.current = onTogglePurchased
+  const onMarkHaveRef = useRef(onMarkHave)
+  onMarkHaveRef.current = onMarkHave
+
+  const readyCountNow = shopping ? shopping.items.filter(i => i.status !== 'needed').length : 0
+
+  useEffect(() => () => {
+    for (const t of timersRef.current.values()) clearTimeout(t)
+    timersRef.current.clear()
+    if (bumpTimerRef.current) clearTimeout(bumpTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    for (const t of timersRef.current.values()) clearTimeout(t)
+    timersRef.current.clear()
+    setLeavingMap({})
+    prevReadyCountRef.current = null
+  }, [shopping?.id])
+
+  useEffect(() => {
+    const prev = prevReadyCountRef.current
+    prevReadyCountRef.current = readyCountNow
+    if (prev !== null && readyCountNow > prev) {
+      if (bumpTimerRef.current) clearTimeout(bumpTimerRef.current)
+      setReadyBump(true)
+      bumpTimerRef.current = setTimeout(() => {
+        bumpTimerRef.current = null
+        setReadyBump(false)
+      }, 360)
+    }
+  }, [readyCountNow])
+
+  const triggerRowLeave = (item: ShoppingItem, kind: 'purchased' | 'have') => {
+    if (!isOwner) {
+      if (kind === 'have') onMarkHaveRef.current(item)
+      else onToggleRef.current(item)
+      return
+    }
+    if (leavingMap[item.id] || timersRef.current.has(item.id)) return
+    setLeavingMap(m => ({ ...m, [item.id]: kind }))
+    const timer = setTimeout(() => {
+      timersRef.current.delete(item.id)
+      setLeavingMap(m => {
+        const next = { ...m }
+        delete next[item.id]
+        return next
+      })
+      if (kind === 'have') onMarkHaveRef.current(item)
+      else onToggleRef.current(item)
+    }, 220)
+    timersRef.current.set(item.id, timer)
+  }
 
   if (!plan || !shopping) {
     return <View className='empty'>
@@ -92,11 +151,14 @@ export default function ShoppingTab({
     const srcText = sourceLabel(item)
     const needVerifyQty = item.quantity === null && /待补充|待核对/.test(qtyText)
     const possibleStock = isPossibleStockNote(item.note)
-    return <View key={item.id} className='shop-row'>
-      <View className='check-hit' onClick={() => onTogglePurchased(item)}>
-        <View className='check' />
+    const leaving = leavingMap[item.id]
+    return <View key={item.id} className={`shop-row${leaving ? ' is-leaving' : ''}${leaving === 'purchased' ? ' bought' : ''}`}>
+      <View className='check-hit' onClick={() => triggerRowLeave(item, 'purchased')}>
+        <View className={`check${leaving ? ' done' : ''}`}>
+          {leaving ? <Icon name={leaving === 'have' ? 'home' : 'check'} size={15} tone='light' /> : null}
+        </View>
       </View>
-      <View className='name' onClick={() => onTogglePurchased(item)}>
+      <View className='name' onClick={() => triggerRowLeave(item, 'purchased')}>
         <Text className='shop-item-title'>{item.name}</Text>
         {(srcText || needVerifyQty) && (
           <Text className='shop-item-sub'>
@@ -111,7 +173,7 @@ export default function ShoppingTab({
       </View>
       <Text className='qty'>{qtyText}</Text>
       {isOwner && (
-        <View className='have-pill' onClick={() => onMarkHave(item)}>
+        <View className='have-pill' onClick={() => triggerRowLeave(item, 'have')}>
           <Text>家里有</Text>
         </View>
       )}
@@ -178,7 +240,7 @@ export default function ShoppingTab({
     {readyItems.length > 0 && (
       <View className='shop-ready-wrap'>
         <View className='shop-head' onClick={() => setShowReady(v => !v)}>
-          <Text className='shop-head-title'>
+          <Text className={`shop-head-title${readyBump ? ' is-bumped' : ''}`}>
             {showReady ? '▾' : '▸'} 已备齐（{readyItems.length} 项）
           </Text>
           <Text className='textbtn'>{showReady ? '收起' : '展开'}</Text>
