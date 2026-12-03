@@ -61,8 +61,8 @@ type AppliedSnapshot = {
 }
 
 const TAB_TITLES: Record<Tab, string> = {
-  home: '吃什么呢',
-  menu: '今晚吃什么',
+  home: '菜谱图鉴',
+  menu: '今日点菜',
   shop: '买菜清单',
   profile: '我的家庭',
 }
@@ -290,6 +290,20 @@ export default function Index() {
     !editingPrompt
   const showMenuActionBar = !agentBusy && (menuMode === 'manual' || showResultInAi)
 
+  const syncNavigationBar = (next: Tab) => {
+    try {
+      if (isAlipay) {
+        Taro.setNavigationBarTitle({
+          title: TAB_TITLES[next],
+          frontColor: '#000000',
+          backgroundColor: '#FBF8EE',
+        } as any)
+      } else {
+        Taro.setNavigationBarTitle({ title: TAB_TITLES[next] })
+      }
+    } catch { /* ignore */ }
+  }
+
   const switchTab = (next: Tab) => {
     if (next === tab) {
       try {
@@ -298,9 +312,7 @@ export default function Index() {
       return
     }
     setTab(next)
-    try {
-      Taro.setNavigationBarTitle({ title: TAB_TITLES[next] })
-    } catch { /* ignore */ }
+    syncNavigationBar(next)
     try {
       Taro.pageScrollTo({ scrollTop: 0, duration: 0 })
     } catch { /* ignore */ }
@@ -319,6 +331,10 @@ export default function Index() {
     setAppliedSnapshot(null); setWaitingSummaryText(''); setPendingClarificationText(null)
     setAgentRun(null); setAgentErrorInfo(null); setEditingPrompt(false)
   }
+
+  useEffect(() => {
+    syncNavigationBar('home')
+  }, [])
 
   useEffect(() => {
     isMountedRef.current = true

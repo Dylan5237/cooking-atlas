@@ -1,1 +1,7 @@
-export default {navigationBarTitleText:'吃什么呢',enablePullDownRefresh:false}
+export default {
+  navigationBarTitleText: '菜谱图鉴',
+  navigationBarBackgroundColor: '#FBF8EE',
+  navigationBarTextStyle: 'black',
+  navigationBarFrontColor: 'black',
+  enablePullDownRefresh: false,
+}
