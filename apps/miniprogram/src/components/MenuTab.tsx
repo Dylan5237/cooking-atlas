@@ -36,6 +36,9 @@ export default function MenuTab({
   sampleCoverIds,
   agentText,
   appliedSummaryText,
+  waitingSummaryText = '',
+  selectedStapleId = null,
+  noStaple = false,
   onChangeAgentText,
   onSelectQuickChip,
   agentBusy,
@@ -89,6 +92,9 @@ export default function MenuTab({
   sampleCoverIds: string[]
   agentText: string
   appliedSummaryText: string
+  waitingSummaryText?: string
+  selectedStapleId?: string | null
+  noStaple?: boolean
   onChangeAgentText: (v: string) => void
   onSelectQuickChip: (chip: QuickChip) => void
   agentBusy: boolean
@@ -146,7 +152,7 @@ export default function MenuTab({
 
   const subtitleText = (() => {
     if (menuMode === 'manual') {
-      return isOwner ? '从家里菜谱里直接勾出今晚想做的菜' : '挑几道今天想吃的，写句备注发给掌勺者'
+      return isOwner ? `从家里菜谱里直接勾出${mealLabel}想做的菜` : '挑几道今天想吃的，写句备注发给掌勺者'
     }
     if (agentBusy) return '正在翻看家里的菜谱和忌口'
     if (showErrorState) return agentErrorInfo?.isClarification ? '为了家人饮食安全，先确认需要避开的食材' : '可以先改改描述，或按现有菜谱搭配'
@@ -267,13 +273,13 @@ export default function MenuTab({
       {/* 状态 B：等待态（诚实提示 + 停止等待 + 骨架屏，无模拟假勾选） */}
       {agentBusy && <View>
         <View className='summary-bar'>
-          <Text className='summary-text'>「{agentText.trim() || `${people}人${mealLabel}`}」</Text>
+          <Text className='summary-text'>{waitingSummaryText || `${people}人${mealLabel}`}</Text>
         </View>
         <View className='trace-card'>
           <View className='trace-head'>
             <View className='trace-title-row'>
               <View className='loading-pulse' />
-              <Text className='trace-title'>正在帮你搭配今晚的菜单…</Text>
+              <Text className='trace-title'>正在帮你搭配{mealLabel}菜单…</Text>
             </View>
             <Text className='textbtn' onClick={onCancelAgent}>停止等待</Text>
           </View>
@@ -297,7 +303,11 @@ export default function MenuTab({
       {/* 状态 D：过敏原澄清与异常态 */}
       {showErrorState && agentErrorInfo && <View>
         <View className='summary-bar'>
-          <Text className='summary-text'>「{agentText.trim() || '这顿饭的想法'}」</Text>
+          <Text className='summary-text'>
+            {agentErrorInfo.isClarification
+              ? `「${agentText.trim() || '这顿饭的想法'}」`
+              : (waitingSummaryText || agentText.trim() || `${people}人${mealLabel}`)}
+          </Text>
           <Text className='textbtn' onClick={onEditPromptFromError}>改改我的想法</Text>
         </View>
         {agentErrorInfo.isClarification ? (
@@ -338,13 +348,13 @@ export default function MenuTab({
       {/* 状态 C：去冗余融合结果态 */}
       {showResultState && <View>
         <View className='summary-bar'>
-          <Text className='summary-text'>「{appliedSummaryText || agentText.trim() || `${people}人${mealLabel}`}」</Text>
+          <Text className='summary-text'>{appliedSummaryText || `${people}人${mealLabel}`}</Text>
           <Text className='textbtn' onClick={onStartEditPrompt}>改改我的想法</Text>
         </View>
 
         <View className='safety-bar'>
           <Text className='safety-text'>
-            ✓ {constraintSummary || '已按家庭口味搭配'}
+            ✓ {constraintSummary || '已按家庭忌口与菜谱搭配'}
             {menuSource === 'local' ? ' · 按现有菜谱搭配' : ''}
           </Text>
           {constraintSummary.includes('分钟') && (
@@ -362,11 +372,11 @@ export default function MenuTab({
           {chosenRecipes.map(r => {
             const isWish = wishIds.includes(r.id)
             const isStaple = dishRole(r) === 'staple'
+            const roleLabel = ROLE_LABEL[dishRole(r)] || r.category
             const fridgeHits = matchRecipeFridgeItems(r, fridgeItems)
             const reason = displayDishReason(reasonMap[r.id], {
               isWish,
-              isStaple,
-              roleLabel: ROLE_LABEL[dishRole(r)] || r.category,
+              isCustomStaple: isStaple && selectedStapleId === r.id,
             })
             return <View key={r.id} className='recipe-row'>
               <View className='thumb' onClick={() => onOpenDetail(r)}>
@@ -377,7 +387,7 @@ export default function MenuTab({
                   <Text className='row-title'>{r.title}</Text>
                   <Text className='row-time'>{r.cookingMinutes ? `${r.cookingMinutes}分` : '—'}</Text>
                 </View>
-                <Text className='row-sub'>{ROLE_LABEL[dishRole(r)] || r.category} · {reason}</Text>
+                <Text className='row-sub'>{reason ? `${roleLabel} · ${reason}` : roleLabel}</Text>
                 {fridgeHits.length > 0 && (
                   <View className='fridge-pill'>
                     <Text>冰箱可能有：{fridgeHits.join('、')}</Text>
@@ -507,12 +517,14 @@ export default function MenuTab({
       <View className='actionbar'>
         <View className='actionbar-info'>
           <Text className='actionbar-count'>
-            {isOwner ? `待确认菜单：${chosenRecipes.length} 道` : `已选 ${chosenRecipes.length} 道想吃的菜`}
+            {chosenRecipes.length
+              ? (isOwner ? `待确认菜单 · ${chosenComposition}` : `已选 ${chosenComposition}`)
+              : (isOwner ? '待确认菜单' : '还没选想吃的菜')}
           </Text>
           <Text className='actionbar-sub'>
             {chosenRecipes.length
-              ? `${chosenComposition} · ${people}人份`
-              : (isOwner ? '先选几道今晚想做的菜' : '先挑几道想吃的菜')}
+              ? `${people}人${mealLabel}${noStaple ? ' · 不吃主食' : ''}`
+              : (isOwner ? `先选几道${mealLabel}想做的菜` : '先挑几道想吃的菜')}
           </Text>
         </View>
         <Button

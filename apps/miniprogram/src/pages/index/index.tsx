@@ -21,6 +21,7 @@ import { mapDraftToForm, parseIngredients, resolveServingsInput } from '../../se
 import {
   parsePromptHints,
   composeEffectiveAgentRequest,
+  formatEffectiveSummary,
   applyClarificationToPrompt,
   matchRecipeFridgeItems,
   computeExcludedRecipes,
@@ -76,16 +77,18 @@ const STAPLE_SIDE_LABEL: Record<string, string> = { side: '搭配菜肴的主食
 /** 内联样式里的 rpx：H5 浏览器不认 rpx 单位，须经 pxTransform 换算（H5 → rem，小程序 → rpx） */
 const rpx = (n: number) => Taro.pxTransform(n)
 
-/** 一餐构成文案：区分主食与菜肴 */
+/** 一餐构成文案：区分菜品道数与主食品种，避免把主食种类和人份混在一起 */
 function compositionText(items: { id?: string; title: string; category?: string }[], lookupCategory?: (id?: string) => string | undefined): string {
   const cat = (x: { id?: string; category?: string }) => x.category || (x.id ? lookupCategory?.(x.id) : undefined) || '家常菜'
   const staples = items.filter(x => dishRole({ title: x.title, category: cat(x) }) === 'staple')
   const dishes = items.filter(x => dishRole({ title: x.title, category: cat(x) }) !== 'staple')
+  const stapleNames = staples.map(s => s.title).join('、')
+  if (!staples.length) return `${dishes.length} 道菜`
+  if (!dishes.length) return `主食${stapleNames}`
   if (staples.some(s => stapleKind({ title: s.title, category: cat(s) }) === 'meal')) {
-    const names = staples.map(s => s.title).join('、')
-    return dishes.length ? `主食 ${names} + ${dishes.length} 道配菜` : `主食 ${names}`
+    return `主食${stapleNames} · ${dishes.length} 道配菜`
   }
-  return `${dishes.length} 道菜${staples.length ? ` + ${staples.length} 份主食` : ''}`
+  return `${dishes.length} 道菜 · 主食${stapleNames}`
 }
 
 interface Session {
@@ -191,6 +194,7 @@ export default function Index() {
   const [agentRun, setAgentRun] = useState<AgentRunResult | null>(null)
   const [agentErrorInfo, setAgentErrorInfo] = useState<FriendlyAgentErrorInfo | null>(null)
   const [appliedSnapshot, setAppliedSnapshot] = useState<AppliedSnapshot | null>(null)
+  const [waitingSummaryText, setWaitingSummaryText] = useState('')
   const [pendingClarificationText, setPendingClarificationText] = useState<string | null>(null)
   const [editingPrompt, setEditingPrompt] = useState(false)
   const agentSeqRef = useRef(0)
@@ -243,6 +247,36 @@ export default function Index() {
     !!promptHints.unresolvedAllergen ||
     (pendingClarificationText !== null && pendingClarificationText === agentText.trim())
 
+  const buildSummaryText = (opts: {
+    people: number
+    meal: 'lunch' | 'dinner'
+    stapleMode: 'auto' | 'off' | 'custom'
+    stapleTitle?: string
+    constraints: MealConstraints
+    effectiveRequest?: string
+  }) => {
+    const family = isDemoMode() ? demoProf.restrictions.map(r => r.ingredient) : []
+    const restrictions = [...new Set([...family, ...(opts.constraints.restrictions || [])])]
+    const normalizedRequest = opts.effectiveRequest?.trim()
+      ? composeEffectiveAgentRequest(
+          opts.effectiveRequest,
+          { people: opts.people, meal: opts.meal, stapleMode: opts.stapleMode, stapleTitle: opts.stapleTitle },
+          recipes,
+        )
+      : undefined
+    return formatEffectiveSummary({
+      people: opts.people,
+      meal: opts.meal,
+      stapleMode: opts.stapleMode,
+      stapleTitle: opts.stapleTitle,
+      restrictions,
+      maxMinutes: opts.constraints.maxMinutes,
+      vegetarian: opts.constraints.vegetarian,
+      vegan: opts.constraints.vegan,
+      effectiveRequest: normalizedRequest,
+    })
+  }
+
   const showResultInAi =
     menuMode === 'ai' &&
     !agentBusy &&
@@ -272,7 +306,7 @@ export default function Index() {
   const resetMealDraft = () => {
     setChosen([]); setPortions({}); setOrderNote(''); setManualPicks([]); setExcludedIds([])
     setStapleId(null); setStapleOff(false); setReasonMap({}); setMenuSource('none')
-    setAppliedSnapshot(null); setPendingClarificationText(null)
+    setAppliedSnapshot(null); setWaitingSummaryText(''); setPendingClarificationText(null)
     setAgentRun(null); setAgentErrorInfo(null); setEditingPrompt(false)
   }
 
@@ -414,14 +448,26 @@ export default function Index() {
     .find(r => dishRole(r) === 'staple')
   const stapleLabel = noStaple ? '不吃主食' : currentStaple?.title || '帮我选'
 
-  const updateAppliedStaplePolicy = (policy: 'auto' | 'none') => {
-    setAppliedSnapshot(prev => prev
-      ? {
-          ...prev,
-          stapleOff: policy === 'none',
-          constraints: { ...prev.constraints, staplePolicy: policy },
-        }
-      : null)
+  const updateAppliedStaplePolicy = (mode: 'auto' | 'off' | 'custom', nextStapleId: string | null) => {
+    setAppliedSnapshot(prev => {
+      if (!prev) return null
+      const nextConstraints: MealConstraints = { ...prev.constraints, staplePolicy: mode === 'off' ? 'none' : undefined }
+      const title = mode === 'custom' && nextStapleId ? recipes.find(r => r.id === nextStapleId)?.title : undefined
+      return {
+        ...prev,
+        stapleOff: mode === 'off',
+        stapleId: nextStapleId,
+        constraints: nextConstraints,
+        summaryText: buildSummaryText({
+          people: prev.people,
+          meal: prev.meal,
+          stapleMode: mode,
+          stapleTitle: title,
+          constraints: nextConstraints,
+          effectiveRequest: prev.text,
+        }),
+      }
+    })
   }
 
   const pickStaple = (mode: 'auto' | 'off' | string) => {
@@ -429,7 +475,7 @@ export default function Index() {
     const isStapleId = (id: string) => { const r = recipes.find(x => x.id === id); return !!r && dishRole(r) === 'staple' }
     const dropStaples = (ids: string[]) => ids.filter(id => !isStapleId(id))
     if (mode === 'auto') {
-      updateAppliedStaplePolicy('auto')
+      updateAppliedStaplePolicy('auto', null)
       setStapleOff(false)
       setStapleId(null)
       const nextBase = chosen.filter(id => !isStapleId(id) || wishIds.includes(id))
@@ -441,7 +487,7 @@ export default function Index() {
           setChosen([...nextBase, autoCandidate.id])
           setPortions(p => ({ ...p, [autoCandidate.id]: p[autoCandidate.id] || people }))
           setExcludedIds(v => v.filter(id => id !== autoCandidate.id))
-          setReasonMap(m => ({ ...m, [autoCandidate.id]: '配餐主食' }))
+          setReasonMap(m => ({ ...m, [autoCandidate.id]: '' }))
         } else {
           setChosen(nextBase)
         }
@@ -450,7 +496,7 @@ export default function Index() {
       }
       setManualPicks(p => p.filter(id => !isStapleId(id) || wishIds.includes(id)))
     } else if (mode === 'off') {
-      updateAppliedStaplePolicy('none')
+      updateAppliedStaplePolicy('off', null)
       setChosen(dropStaples)
       setManualPicks(dropStaples)
       setStapleId(null); setStapleOff(true)
@@ -459,7 +505,7 @@ export default function Index() {
     } else {
       const r = recipes.find(x => x.id === mode)
       if (!r || !canPickRecipe(r.id, { ...activeConstraints, staplePolicy: 'auto' })) return
-      updateAppliedStaplePolicy('auto')
+      updateAppliedStaplePolicy('custom', r.id)
       setChosen(c => [...new Set([...dropStaples(c), r.id])])
       setManualPicks(p => [...new Set([...dropStaples(p), r.id])])
       setPortions(p => ({ ...p, [r.id]: p[r.id] || people }))
@@ -613,6 +659,16 @@ export default function Index() {
     )
 
     const seq = ++agentSeqRef.current
+    setWaitingSummaryText(
+      buildSummaryText({
+        people,
+        meal,
+        stapleMode,
+        stapleTitle: customStaple?.title,
+        constraints: draftConstraints,
+        effectiveRequest,
+      }),
+    )
     setAgentErrorInfo(null)
     setPendingClarificationText(null)
     setEditingPrompt(false)
@@ -659,11 +715,33 @@ export default function Index() {
         const r = recipes.find(x => x.id === id)
         return !!r && dishRole(r) === 'staple'
       }) || null
+      const effectiveStapleMode: 'auto' | 'off' | 'custom' =
+        proposal.staplePolicy === 'none'
+          ? 'off'
+          : stapleMode === 'custom' && customStaple && ids.includes(customStaple.id)
+            ? 'custom'
+            : 'auto'
+      const effectiveStapleTitle =
+        effectiveStapleMode === 'custom' && customStaple ? customStaple.title : undefined
       const isFallbackRun = !!run.usedFallback || run.model.calls === 0
       const reasonEntries = Object.fromEntries(proposal.items.map(i => [i.recipeId, i.reason]))
-      if (stapleMode === 'custom' && customStaple && ids.includes(customStaple.id)) {
+      if (effectiveStapleMode === 'custom' && customStaple) {
         reasonEntries[customStaple.id] = '自己选的主食'
       }
+      const comp = compositionText(
+        ids.map(id => {
+          const r = recipes.find(x => x.id === id)
+          return { id, title: r?.title || id, category: r?.category }
+        }),
+      )
+      const summaryText = buildSummaryText({
+        people: proposal.servings,
+        meal: proposal.mealType,
+        stapleMode: effectiveStapleMode,
+        stapleTitle: effectiveStapleTitle,
+        constraints,
+        effectiveRequest,
+      })
 
       setAgentRun(run)
       setMenuSource(isFallbackRun ? 'local' : 'agent')
@@ -671,21 +749,21 @@ export default function Index() {
       setPeople(proposal.servings)
       setChosen(ids)
       setPortions(Object.fromEntries(ids.map(id => [id, proposal.servings])))
-      setManualPicks(proposal.items.filter(i => i.reason === '响应家人点菜').map(i => i.recipeId))
+      setManualPicks(ids.filter(id => wishIds.includes(id) || (effectiveStapleMode === 'custom' && customStaple?.id === id)))
       setExcludedIds([])
       setStapleId(stapleMode === 'custom' && customStaple && ids.includes(customStaple.id) ? customStaple.id : (proposal.stapleRecipeId || null))
       setStapleOff(proposal.staplePolicy === 'none')
       setReasonMap(reasonEntries)
       setAppliedSnapshot({
         text,
-        summaryText: text,
+        summaryText,
         people: proposal.servings,
         meal: proposal.mealType,
         stapleOff: proposal.staplePolicy === 'none',
         stapleId: stapleMode === 'custom' && customStaple && ids.includes(customStaple.id) ? customStaple.id : resolvedStapleId,
         constraints,
       })
-      notify(isFallbackRun ? `已按现有菜谱搭好 ${ids.length} 项` : `已经搭好 ${ids.length} 项菜单`, 'success')
+      notify(isFallbackRun ? `已按现有菜谱搭好 ${comp}` : `已经搭好 ${comp}`, 'success')
     } catch (e) {
       if (!isMountedRef.current || agentSeqRef.current !== seq) return
       activeRequestTaskRef.current = null
@@ -942,6 +1020,26 @@ export default function Index() {
         ...stapleIntent(),
       })
       const ids = rec.items.map(x => x.recipeId)
+      const customStaple = stapleId ? recipes.find(r => r.id === stapleId) : undefined
+      const localStapleMode: 'auto' | 'off' | 'custom' = useConstraints.staplePolicy === 'none'
+        ? 'off'
+        : customStaple && ids.includes(customStaple.id)
+          ? 'custom'
+          : 'auto'
+      const comp = compositionText(
+        ids.map(id => {
+          const r = recipes.find(x => x.id === id)
+          return { id, title: r?.title || id, category: r?.category }
+        }),
+      )
+      const summaryText = buildSummaryText({
+        people: useServings,
+        meal: useMeal,
+        stapleMode: localStapleMode,
+        stapleTitle: localStapleMode === 'custom' ? customStaple?.title : undefined,
+        constraints: useConstraints,
+        effectiveRequest: agentText,
+      })
       setChosen(ids)
       setPortions(Object.fromEntries(ids.map(id => [id, useServings])))
       setAgentRun(null)
@@ -949,7 +1047,7 @@ export default function Index() {
       setReasonMap(Object.fromEntries(rec.items.map(x => [x.recipeId, x.reason])))
       setAppliedSnapshot({
         text: agentText,
-        summaryText: agentText.trim() || `${useServings}人${useMeal === 'dinner' ? '晚餐' : '午餐'}`,
+        summaryText,
         people: useServings,
         meal: useMeal,
         stapleOff: useConstraints.staplePolicy === 'none',
@@ -957,7 +1055,7 @@ export default function Index() {
         constraints: useConstraints,
       })
       refresh()
-      notify(`已经搭好 ${rec.items.length} 项菜单`, 'success')
+      notify(`已经搭好 ${comp}`, 'success')
     } catch (e) {
       notify(friendlyErrorMessage(e, '暂时没能搭配出来，换个条件试试'), 'warn')
     } finally { setBusy(false) }
@@ -984,15 +1082,31 @@ export default function Index() {
       setMenuSource(menuMode === 'ai' ? 'local' : 'manual')
       setReasonMap(Object.fromEntries(rec.items.map(x => [x.recipeId, x.reason])))
       if (menuMode === 'ai') {
-        setAppliedSnapshot(prev => ({
-          text: prev?.text ?? agentText,
-          summaryText: prev?.summaryText ?? (agentText.trim() || `${people}人${meal === 'dinner' ? '晚餐' : '午餐'}`),
-          people,
-          meal,
-          stapleOff: noStaple,
-          stapleId,
-          constraints: activeConstraints,
-        }))
+        const customStaple = stapleId ? recipes.find(r => r.id === stapleId) : undefined
+        const rerollStapleMode: 'auto' | 'off' | 'custom' = noStaple
+          ? 'off'
+          : customStaple && ids.includes(customStaple.id)
+            ? 'custom'
+            : 'auto'
+        setAppliedSnapshot(prev => {
+          const baseText = prev?.text ?? agentText
+          return {
+            text: baseText,
+            summaryText: buildSummaryText({
+              people,
+              meal,
+              stapleMode: rerollStapleMode,
+              stapleTitle: rerollStapleMode === 'custom' ? customStaple?.title : undefined,
+              constraints: activeConstraints,
+              effectiveRequest: baseText,
+            }),
+            people,
+            meal,
+            stapleOff: noStaple,
+            stapleId,
+            constraints: activeConstraints,
+          }
+        })
       }
       if (!ids.length) notify('图鉴里暂时没有符合条件的菜', 'warn')
       else if (rec.changed > 0) notify(`换了 ${rec.changed} 道菜，保留了家人想吃和指定的菜`, 'success')
@@ -1039,7 +1153,7 @@ export default function Index() {
       const list = await repository.generateShopping(plan.id, prestock)
       refresh()
       const neededCount = list.items.filter(i => i.status === 'needed').length
-      notify(`菜单已确认，列好 ${neededCount} 项要买的食材`, 'success')
+      notify(`菜单已确认，列好 ${neededCount} 项待准备食材`, 'success')
     } catch (e) {
       Taro.showModal({
         title: '还不能确认这桌菜单',
@@ -1058,7 +1172,7 @@ export default function Index() {
       setBusy(true)
       const list = await repository.generateShopping(planId)
       refresh()
-      notify(`买菜清单准备好了（要买 ${list.items.filter(i => i.status === 'needed').length} 项）`, 'success')
+      notify(`买菜清单准备好了（还需准备 ${list.items.filter(i => i.status === 'needed').length} 项）`, 'success')
     } catch (e) {
       notify(friendlyErrorMessage(e, '没能生成买菜清单，请再试一次'), 'warn')
     } finally { setBusy(false) }
@@ -1087,7 +1201,7 @@ export default function Index() {
     try {
       await repository.updateShoppingItem(item.id, { status: 'needed', note: undefined })
       refresh()
-      notify(`已撤回「${item.name}」，重新放回待买`)
+      notify(`已撤回「${item.name}」，重新放回待准备`)
     } catch (e) { notify(friendlyErrorMessage(e, '没撤回成功，请再试一次'), 'warn') }
   }
 
@@ -1282,7 +1396,6 @@ export default function Index() {
     effectiveRestrictions.length ? `已避开${effectiveRestrictions.join('、')}` : '',
     activeConstraints.maxMinutes !== undefined ? `每道菜预计不超过${activeConstraints.maxMinutes}分钟` : '',
     activeConstraints.vegan ? '纯素' : activeConstraints.vegetarian ? '素食' : '',
-    noStaple ? '不吃主食' : '',
   ].filter(Boolean).join(' · ')
 
   const restrictionText = isDemoMode()
@@ -1368,7 +1481,7 @@ export default function Index() {
         </Button>
       </View>
       <View className='section-head'>
-        <Text className='h3'>{favorites.length ? '我的收藏' : '家里常做的菜'}</Text>
+        <Text className='h3'>{favorites.length ? '我的收藏' : '家里的菜谱'}</Text>
         <Text className='textbtn' onClick={() => { setBrowseMode('detail'); setReturnToReview(false); setSheet('browse') }}>全部菜谱 ›</Text>
       </View>
       <View className='mini-grid'>
@@ -1403,6 +1516,8 @@ export default function Index() {
         people={people}
         onBumpPeople={bumpPeople}
         stapleLabel={stapleLabel}
+        selectedStapleId={stapleId}
+        noStaple={noStaple}
         onOpenStaple={() => { setReturnToReview(false); setSheet('staple') }}
         recipes={recipes}
         chosenRecipes={chosenRecipes.map(recipeWithCover)}
@@ -1414,6 +1529,7 @@ export default function Index() {
         sampleCoverIds={store.sampleCoverIds || []}
         agentText={agentText}
         appliedSummaryText={appliedSnapshot?.summaryText || ''}
+        waitingSummaryText={waitingSummaryText}
         onChangeAgentText={handleAgentTextChange}
         onSelectQuickChip={selectQuickChip}
         agentBusy={agentBusy}

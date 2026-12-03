@@ -111,7 +111,7 @@ export default function HeroStack({
             <Text className='card-title'>{recipe.title}</Text>
             <View className='card-foot'>
               <Text>{recipe.category} · {recipe.cookingMinutes || '—'} 分钟</Text>
-              <Text>{cooked ? `做过 ${cooked} 次` : '还没做过'}</Text>
+              <Text>{cooked ? `已记录 ${cooked} 次` : '还没记录过'}</Text>
             </View>
           </View>
           {/* 背面：食材与做法摘要 + 显式详情入口 */}

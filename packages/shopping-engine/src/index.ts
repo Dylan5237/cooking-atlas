@@ -17,6 +17,7 @@ const WEIGHT_VOLUME_UNITS = new Set(['g', '克', 'ml', '毫升'])
 
 const NON_CONDIMENT_PREFIX = /^(?:油菜|油麦菜|油豆腐|油面筋|油条|青椒|红椒|彩椒|尖椒|甜椒|柿子椒|灯笼椒|酱牛肉|酱肘子|酱排骨|酱鸭|糖醋)/
 const CONDIMENT_PATTERN = /(?:食用油|植物油|花生油|菜籽油|橄榄油|玉米油|葵花籽油|香油|麻油|猪油|黄油|蒸鱼豉油|豉油|酱油|生抽|老抽|蚝油|料酒|黄酒|米酒|香醋|陈醋|米醋|白醋|醋|食盐|精盐|盐|白糖|冰糖|红糖|绵白糖|糖|胡椒|花椒|八角|桂皮|香叶|孜然|五香|十三香|豆瓣酱|甜面酱|辣椒酱|辣椒油|辣椒面|辣椒粉|淀粉|生粉|味精|鸡精|鸡粉|番茄酱|沙拉酱|蜂蜜|芝麻|^[油盐酱醋糖]$)/
+const PLAIN_COOKING_WATER_NAMES = new Set(['水', '清水', '温水', '温开水', '开水', '沸水', '热水', '冷水', '凉水', '凉白开', '白开水', '自来水', '冰水'])
 
 const PRESTOCK_ALIAS_GROUPS: string[][] = [
   ['番茄', '西红柿'],
@@ -33,6 +34,11 @@ const PRESTOCK_ALIAS_GROUPS: string[][] = [
 
 function normalizeName(name: string): string {
   return String(name || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '')
+}
+
+/** 普通烹饪用水（水、清水、温水、开水等）不列入待买采购项；矿泉水、椰子水等特殊水类保留 */
+export function isPlainCookingWater(name: string): boolean {
+  return PLAIN_COOKING_WATER_NAMES.has(normalizeName(name))
 }
 
 function aliasGroupFor(normalized: string): string[] | undefined {
@@ -98,6 +104,7 @@ export function buildShoppingList(plan: MealPlan, options?: ShoppingBuildOptions
   const map = new Map<string, ShoppingItem>()
   for (const item of plan.items) {
     for (const ing of item.snapshotIngredients as Ingredient[]) {
+      if (isPlainCookingWater(ing.name)) continue
       const unit = (ing.unit || '适量').trim()
       const key = ing.name.trim().toLowerCase() + '|' + unit.toLowerCase()
       /* 份量语义：item.servings=快照对应的原配方份数；plannedServings=本项计划份数（缺省用整桌 plan.servings）。未知用量(null)不猜数值 */

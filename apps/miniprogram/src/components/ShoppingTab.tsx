@@ -125,12 +125,12 @@ export default function ShoppingTab({
     </View>
     <Text className='subtitle'>{plan.title} · {planComposition}</Text>
 
-    {/* 全宽采购进度卡：聚焦还要买几项 */}
+    {/* 全宽采购进度卡：聚焦还需准备几项 */}
     <View className='shop-hero'>
       <View className='shop-hero-inner'>
         <View className='shop-hero-top'>
           <Text className='shop-hero-main'>
-            {neededAll.length > 0 ? `还要买 ${neededAll.length} 项` : '食材都备齐了'}
+            {neededAll.length > 0 ? `还需准备 ${neededAll.length} 项` : '食材都备齐了'}
           </Text>
           <Text className='shop-hero-pct'>{percent}%</Text>
         </View>
@@ -143,15 +143,15 @@ export default function ShoppingTab({
       </View>
     </View>
 
-    {/* 1. 需要购买的食材（置顶） */}
+    {/* 1. 需要准备的食材（置顶） */}
     <View className='shop-head'>
-      <Text className='shop-head-title'>需要购买的食材（{freshNeeded.length} 项）</Text>
+      <Text className='shop-head-title'>需要准备的食材（{freshNeeded.length} 项）</Text>
       <Text>{isOwner ? '点一下标为已买' : '可以查看和复制清单'}</Text>
     </View>
     <View className='shop-group'>
       {freshNeeded.length > 0
         ? freshNeeded.map(renderNeededRow)
-        : <View className='shop-done-empty'><Text>要买的生鲜和主菜都齐了</Text></View>}
+        : <View className='shop-done-empty'><Text>主要食材都齐了</Text></View>}
     </View>
 
     {/* 2. 看看家里还有没有（调料默认折叠） */}

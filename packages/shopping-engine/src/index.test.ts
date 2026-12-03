@@ -6,6 +6,7 @@ import {
   FRIDGE_POSSIBLE_NOTE,
   PANTRY_POSSIBLE_NOTE,
   isPossibleStockNote,
+  isPlainCookingWater,
 } from './index'
 
 describe('shopping engine', () => {
@@ -150,5 +151,42 @@ describe('shopping engine', () => {
     expect(peanutOil.note).toBeUndefined()
     expect(soyOil.status).toBe('needed')
     expect(soyOil.note).toBeUndefined()
+  })
+
+  it('排除普通烹饪用水（温水/清水/开水等），保留需要购买的特殊水类与淀粉', () => {
+    expect(isPlainCookingWater('温水')).toBe(true)
+    expect(isPlainCookingWater('矿泉水')).toBe(false)
+    const p: any = {
+      id: 'p',
+      spaceId: 's',
+      title: '午餐',
+      servings: 2,
+      items: [
+        {
+          recipeId: 'r11',
+          servings: 2,
+          snapshotIngredients: [
+            { name: '鸡蛋', quantity: 3, unit: '个' },
+            { name: '温水', quantity: 150, unit: 'ml' },
+            { name: '清水', quantity: 200, unit: 'ml' },
+            { name: '开水', quantity: 100, unit: 'ml' },
+            { name: '冷水', quantity: 300, unit: 'ml' },
+            { name: '水', quantity: 50, unit: 'ml' },
+            { name: '矿泉水', quantity: 500, unit: 'ml' },
+            { name: '苏打水', quantity: 330, unit: 'ml' },
+            { name: '气泡水', quantity: 330, unit: 'ml' },
+            { name: '椰子水', quantity: 250, unit: 'ml' },
+            { name: '水淀粉', quantity: 30, unit: 'ml' },
+          ],
+        },
+      ],
+    }
+    const names = buildShoppingList(p).items.map(i => i.name)
+    expect(names).not.toContain('温水')
+    expect(names).not.toContain('清水')
+    expect(names).not.toContain('开水')
+    expect(names).not.toContain('冷水')
+    expect(names).not.toContain('水')
+    expect(names).toEqual(['鸡蛋', '矿泉水', '苏打水', '气泡水', '椰子水', '水淀粉'])
   })
 })

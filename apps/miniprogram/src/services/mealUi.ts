@@ -26,7 +26,7 @@ export const AI_QUICK_CHIPS: QuickChip[] = [
     maxMinutes: 30,
   },
   {
-    label: '奶奶吃软烂·带汤',
+    label: '奶奶想吃软一点的菜',
     prompt: '奶奶想吃软一点的，来点汤和主食',
     meal: 'dinner',
   },
@@ -354,6 +354,57 @@ export function composeEffectiveAgentRequest(
   return text.replace(/([，,])\1+/g, '$1').trim()
 }
 
+/**
+ * 格式化当前实际生效的请求摘要：优先展示已生效的人数、餐次、主食安排、忌口与限时，
+ * 避免顶部状态条继续展示已被控制条覆盖的旧描述（原始输入仅保留在编辑草稿）。
+ */
+export function formatEffectiveSummary(opts: {
+  people: number
+  meal: 'lunch' | 'dinner'
+  stapleMode: 'auto' | 'off' | 'custom'
+  stapleTitle?: string
+  restrictions?: string[]
+  maxMinutes?: number
+  vegetarian?: boolean
+  vegan?: boolean
+  effectiveRequest?: string
+}): string {
+  const mealLabel = opts.meal === 'lunch' ? '午餐' : '晚餐'
+  const parts: string[] = [`${opts.people}人${mealLabel}`]
+
+  if (opts.stapleMode === 'off') {
+    parts.push('不吃主食')
+  } else if (opts.stapleMode === 'custom' && opts.stapleTitle) {
+    parts.push(`主食${opts.stapleTitle}`)
+  }
+
+  const uniqueRestrictions = [...new Set((opts.restrictions || []).map(x => String(x || '').trim()).filter(Boolean))]
+  if (uniqueRestrictions.length) {
+    parts.push(`避开${uniqueRestrictions.join('、')}`)
+  }
+
+  if (opts.vegan) {
+    parts.push('纯素')
+  } else if (opts.vegetarian) {
+    parts.push('素食')
+  }
+
+  if (opts.maxMinutes !== undefined) {
+    parts.push(`单菜≤${opts.maxMinutes}分`)
+  }
+
+  if (parts.length === 1 && opts.effectiveRequest) {
+    const cleaned = opts.effectiveRequest
+      .trim()
+      .replace(/^(?:今天午餐|今晚晚餐|晚餐|午餐|(?:\d+|[零〇一二两三四五六七八九十]+)\s*个?人(?:用餐|吃饭)?)[，,\s]*/g, '')
+      .replace(/^(?:今天午餐|今晚晚餐|(?:\d+|[零〇一二两三四五六七八九十]+)\s*个?人(?:用餐|吃饭)?)[，,\s]*/g, '')
+      .trim()
+    if (cleaned) parts.push(cleaned)
+  }
+
+  return parts.join(' · ')
+}
+
 /** 找出菜谱中命中用户「冰箱可能有」的食材名称 */
 export function matchRecipeFridgeItems(recipe: Recipe, fridgeItems: string[]): string[] {
   if (!fridgeItems.length) return []
@@ -438,8 +489,8 @@ export type FriendlyAgentErrorInfo = {
   canFallbackLocal: boolean
 }
 
-const CLARIFY_NUT_ALL = '避开全部坚果（核桃、腰果、杏仁等）'
-const CLARIFY_NUT_AND_PEANUT = '避开全部坚果和花生'
+const CLARIFY_NUT_ALL = '避开核桃/腰果/杏仁等树坚果（不含花生）'
+const CLARIFY_NUT_AND_PEANUT = '同时避开树坚果和花生（最稳妥）'
 const CLARIFY_SEAFOOD_ALL = '避开全部海鲜（鱼、虾、蟹、贝类）'
 const CLARIFY_SHELLFISH = '仅避开虾和蟹'
 const CLARIFY_SOY = '避开大豆和豆制品（含豆腐、酱油）'
@@ -492,7 +543,7 @@ export function friendlyAgentError(error: unknown, originalRequest = ''): Friend
     if (isNut) {
       return {
         title: '请确认坚果的忌口范围',
-        message: '你提到了坚果相关忌口，为了安全，请确认需要避开的范围，或回输入框写明具体食材。',
+        message: '你提到了坚果相关忌口。树坚果（核桃、腰果、杏仁等）和花生在菜谱里分开判断，请选清楚要避开的范围，或回输入框写明具体食材。',
         isClarification: true,
         suggestions: [CLARIFY_NUT_ALL, CLARIFY_NUT_AND_PEANUT],
         canFallbackLocal: false,
@@ -565,22 +616,28 @@ export function friendlyAgentError(error: unknown, originalRequest = ''): Friend
   }
 }
 
-/** 菜品列表里的推荐理由转为自然家常表达 */
+/** 菜品列表里的推荐理由转为自然家常表达；没有增量依据时不硬编重复分类文案 */
 export function displayDishReason(
   rawReason: string | undefined,
-  opts: { isWish?: boolean; isStaple?: boolean; roleLabel?: string } = {},
+  opts: { isWish?: boolean; isCustomStaple?: boolean } = {},
 ): string {
   if (opts.isWish) return '家人想吃'
   const reason = (rawReason || '').trim()
-  if (reason === '响应家人点菜') return '家人想吃'
-  if (reason === '符合家庭偏好') return '家里常做爱吃'
-  if (reason === '兼顾菜品结构与多样性') return '荤素搭配'
-  if (reason === '搭配主食' || reason === '配餐主食 · 自动搭配') return '配餐主食'
-  if (reason === '已指定主食') return '自己选的主食'
-  if (reason === '同类换菜') return '刚换的这道'
-  if (reason) return reason
-  if (opts.isStaple) return '配餐主食'
-  return `${opts.roleLabel || '家常'}搭配`
+  if (opts.isCustomStaple || reason === '已指定主食' || reason === '自己选的主食') return '自己选的主食'
+  if (reason === '同类换菜' || reason === '刚换的这道') return '刚换的这道'
+  if (reason === '符合家庭偏好') return '已收藏'
+  if (
+    !reason ||
+    reason === '响应家人点菜' ||
+    reason === '兼顾菜品结构与多样性' ||
+    reason === '荤素搭配' ||
+    reason === '搭配主食' ||
+    reason === '配餐主食' ||
+    reason === '配餐主食 · 自动搭配'
+  ) {
+    return ''
+  }
+  return reason
 }
 
 const TRACE_NAME_MAP: Record<string, string> = {

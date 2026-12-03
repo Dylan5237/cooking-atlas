@@ -61,7 +61,7 @@ export default function ConfirmMenuSheet({
   // 标签拆成多段文本：children 若是单个字符串，文字一变 React DOM（H5）会重写宿主 textContent，
   // 冲掉 Taro 按钮的内部节点，随后 loading 触发的重渲染就会报 insertBefore NotFoundError
   const ctaLabel: string[] = chosenRecipes.length > 0
-    ? ['确认这 ', chosenComposition, '，生成买菜清单 →']
+    ? ['确认 ', chosenComposition, '，生成买菜清单 →']
     : ['请先保留至少一道菜']
 
   const confirmDisabled = chosenRecipes.length === 0 || busy

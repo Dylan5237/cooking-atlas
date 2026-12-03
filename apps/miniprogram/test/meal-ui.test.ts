@@ -6,6 +6,7 @@ import {
   AI_QUICK_CHIPS,
   parsePromptHints,
   composeEffectiveAgentRequest,
+  formatEffectiveSummary,
   applyClarificationToPrompt,
   matchRecipeFridgeItems,
   computeExcludedRecipes,
@@ -92,6 +93,23 @@ describe('mealUi 纯逻辑与安全回归', () => {
     expect(offHints.servings).toBe(3)
     expect(offHints.meal).toBe('dinner')
     expect(offHints.stapleOff).toBe(true)
+
+    expect(formatEffectiveSummary({
+      people: 2,
+      meal: 'lunch',
+      stapleMode: 'off',
+      restrictions: ['花生', '辣椒', '花生'],
+      maxMinutes: 30,
+      effectiveRequest: updated,
+    })).toBe('2人午餐 · 不吃主食 · 避开花生、辣椒 · 单菜≤30分')
+
+    expect(formatEffectiveSummary({
+      people: 4,
+      meal: 'dinner',
+      stapleMode: 'custom',
+      stapleTitle: '米饭',
+      effectiveRequest: '今晚4人吃米饭',
+    })).toBe('4人晚餐 · 主食米饭')
   })
 
   it('matchRecipeFridgeItems 仅命中菜谱内真实食材且不误伤别名外复合词', () => {
@@ -149,27 +167,33 @@ describe('mealUi 纯逻辑与安全回归', () => {
     expect(vagueSpice.suggestions).toEqual([])
     expect(vagueSpice.title).not.toContain('坚果')
 
-    // 坚果类澄清选项必须对应原话，不能缩窄成“仅避开花生”或“按家庭默认忌口”
+    // 坚果类澄清选项必须对应原话，且明确区分树坚果 vs 树坚果+花生
     const nutClar = friendlyAgentError(
       { code: 'AGENT_NEEDS_CLARIFICATION', detail: '请说明本餐需要避开的具体食材（例如鸡蛋、花生），我再配餐。' },
       '今晚4人，对坚果类过敏',
     )
     expect(nutClar.isClarification).toBe(true)
     expect(nutClar.canFallbackLocal).toBe(false)
-    expect(nutClar.suggestions).toContain('避开全部坚果（核桃、腰果、杏仁等）')
-    expect(nutClar.suggestions).toContain('避开全部坚果和花生')
+    expect(nutClar.suggestions).toContain('避开核桃/腰果/杏仁等树坚果（不含花生）')
+    expect(nutClar.suggestions).toContain('同时避开树坚果和花生（最稳妥）')
     expect(nutClar.suggestions.join(' ')).not.toMatch(/仅避开花生|默认忌口/)
 
     // 澄清替换后应移除模糊短语并明确限制
-    const clarified = applyClarificationToPrompt('今晚4人，对坚果类过敏', '避开全部坚果和花生')
+    const clarified = applyClarificationToPrompt('今晚4人，对坚果类过敏', '同时避开树坚果和花生（最稳妥）')
     const afterHints = parsePromptHints(clarified, demoRecipes)
     expect(afterHints.unresolvedAllergen).toBeNull()
     expect(afterHints.restrictions).toEqual(expect.arrayContaining(['坚果', '花生']))
   })
 
-  it('displayDishReason 与 friendlyErrorMessage 输出自然家用中文且不暴露技术代码', () => {
-    expect(displayDishReason('响应家人点菜')).toBe('家人想吃')
-    expect(displayDishReason('兼顾菜品结构与多样性')).toBe('荤素搭配')
+  it('displayDishReason 与 friendlyErrorMessage 只返回有事实依据的增量理由且不暴露技术代码', () => {
+    expect(displayDishReason('响应家人点菜', { isWish: true })).toBe('家人想吃')
+    expect(displayDishReason('响应家人点菜', { isWish: false })).toBe('')
+    expect(displayDishReason('兼顾菜品结构与多样性')).toBe('')
+    expect(displayDishReason('搭配主食')).toBe('')
+    expect(displayDishReason('配餐主食')).toBe('')
+    expect(displayDishReason('符合家庭偏好')).toBe('已收藏')
+    expect(displayDishReason('同类换菜')).toBe('刚换的这道')
+    expect(displayDishReason(undefined, { isCustomStaple: true })).toBe('自己选的主食')
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
