@@ -2,6 +2,8 @@ import type {MealPlan, MealPlanItem, Recipe, ShoppingList} from '@cooking-atlas/
 import {dishRole, mealConstraintViolation, recommendMeal} from '@cooking-atlas/meal-engine'
 import type {MealConstraints} from '@cooking-atlas/meal-engine'
 import {buildShoppingList} from '@cooking-atlas/shopping-engine'
+import {renderMemoryBrief} from '@cooking-atlas/family-memory'
+import type {MemoryBrief} from '@cooking-atlas/family-memory'
 import {interpretMealRequest} from './meal-request'
 
 export {createOpenAiCompatibleClient} from './llm'
@@ -31,6 +33,8 @@ export type FamilyAgentData = {
   favoriteRecipeIds?: string[]
   recentRecipeIds?: string[]
   pendingRequests?: PendingRequest[]
+  /** 服务端编译好的家庭长期记忆简报；没有记忆时保持 undefined。 */
+  memoryBrief?: MemoryBrief
 }
 
 /* ------------------------------------------------------------------ */
@@ -115,6 +119,14 @@ export const FAMILY_AGENT_TOOLS: ToolSchema[] = [
     function: {
       name: 'get_family_profile',
       description: '读取当前家庭档案：成员、口味偏好、过敏/忌口、常备食材、预算和默认人数。配餐前必须先了解这些约束。',
+      parameters: {type: 'object', properties: {}, additionalProperties: false},
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_family_memory',
+      description: '读取家庭长期饮食记忆简报：已确认的过敏/忌口、软偏好、近期做过的菜和剩菜、库存、家庭节奏、待确认项。配餐前若家庭记忆可用，应先读取。硬约束只以家庭档案和已确认记忆为准。',
       parameters: {type: 'object', properties: {}, additionalProperties: false},
     },
   },
@@ -211,13 +223,15 @@ function systemPrompt(mode: AgentRunMode): string {
     '硬性规则：',
     '1. 菜单只能来自工具返回的家庭图鉴菜谱，绝不虚构菜谱、食材、营养数据或价格。',
     '2. 必须尊重家庭档案和本餐明确的过敏、忌口、素食与主食限制，并结合口味偏好、最近吃过的菜、人数与预算。',
-    '3. 先调用 get_family_profile 了解约束；需要找菜时调用 search_recipes / get_recipe_detail，检索最多 2 次，不要对同一关键词重复检索；完成检索后必须调用 propose_menu，生成菜单只能通过 propose_menu。',
+    '3. 先调用 get_family_profile 了解约束；如果提示家庭记忆可用，再调用 get_family_memory 读取长期记忆。需要找菜时调用 search_recipes / get_recipe_detail，检索最多 2 次，不要对同一关键词重复检索；完成检索后必须调用 propose_menu，生成菜单只能通过 propose_menu。',
     '4. 用户提出时间限制（如「半小时」「快手」）时，propose_menu 必须传 maxMinutes。只按每道菜的图鉴标注耗时筛选。整桌完工时间需按实际安排核对。',
     '5. 交互模式下，propose_menu 之后先向用户说明搭配理由并询问是否确认，不要调用 confirm_menu。',
     '6. 自动检测模式下，按检测指令完成「配餐 → 确认 → 采购清单」全流程，不要等待用户输入，也不得触发真实下单或支付。',
     '7. 回复用简洁中文，讲清为什么这样搭、有什么提醒；不要写长篇大论。',
     '8. 工具参数必须严格符合 schema；不要编造菜谱 id。',
     '9. 菜谱库不含价格。涉及「预算」时只能说明现有数据无法核算金额、建议按实际采购价核对；禁止给出估算金额，也禁止声称「在预算内」。',
+    '10. 家庭记忆中的硬约束只来自家庭档案和用户确认；待确认项不得当作过敏/忌口使用。软偏好只能影响排序和解释，不能覆盖硬约束。',
+    '11. 推荐时说明用了哪些家庭记忆；不确定的偏好要注明是推测，不要编造记忆。',
   ].join('\n')
 }
 
@@ -234,6 +248,7 @@ function userPrompt(request: string, mode: AgentRunMode, data: FamilyAgentData, 
     return recipe ? `${r.memberName}想吃${recipe.title}` : ''
   })).filter(Boolean)
   if (pending.length) lines.push(`[待处理点菜] ${pending.join('；')}`)
+  lines.push(data.memoryBrief ? '[家庭记忆] 可用，请先调用 get_family_memory 读取长期记忆简报。' : '[家庭记忆] 暂无长期记忆。')
   lines.push(`[本餐限制] ${JSON.stringify(interpreted.constraints)}`)
   if (interpreted.servings !== undefined) lines.push(`[本餐人数] ${interpreted.servings} 人`)
   if (interpreted.nonCookingTime) lines.push('时刻或日程不作为烹饪耗时上限。')
@@ -294,6 +309,7 @@ function profileView(data: FamilyAgentData) {
     favoriteRecipeIds: data.favoriteRecipeIds || [],
     recentRecipeIds: data.recentRecipeIds || [],
     pendingRequests: data.pendingRequests || [],
+    memoryAvailable: !!data.memoryBrief,
   }
 }
 
@@ -473,6 +489,19 @@ function executeTool(data: FamilyAgentData, state: AgentState, name: string, raw
   switch (name) {
     case 'get_family_profile':
       return {ok: true, data: {...profileView(data), mealConstraints: interpreted.constraints}}
+    case 'get_family_memory': {
+      if (!data.memoryBrief) return {ok: true, data: {available: false, note: '暂无家庭记忆简报。'}}
+      return {
+        ok: true,
+        data: {
+          available: true,
+          prompt: renderMemoryBrief(data.memoryBrief),
+          tokenEstimate: data.memoryBrief.tokenEstimate,
+          truncated: data.memoryBrief.truncated,
+          overBudget: data.memoryBrief.overBudget,
+        },
+      }
+    }
     case 'search_recipes':
       return {ok: true, data: searchRecipes(data, args, interpreted)}
     case 'get_recipe_detail': {

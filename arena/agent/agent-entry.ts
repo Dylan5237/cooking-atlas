@@ -10,6 +10,8 @@ import {join} from 'node:path'
 import {EnvHttpProxyAgent, setGlobalDispatcher} from 'undici'
 import {createOpenAiCompatibleClient, runFamilyAgent} from '@cooking-atlas/family-agent'
 import type {FamilyAgentData, FamilyProfile} from '@cooking-atlas/family-agent'
+import {compileFamilyMemory} from '@cooking-atlas/family-memory'
+import type {CompileMemoryInput, PantryItem} from '@cooking-atlas/family-memory'
 import type {Recipe} from '@cooking-atlas/shared'
 
 const VERSION_FALLBACK = '1.0.0'
@@ -91,18 +93,23 @@ function modelEndpoint(): string {
   return dashscope.replace(/\/api\/v1\/?$/, '/compatible-mode/v1')
 }
 
-function loadData(root: string): FamilyAgentData {
+function loadData(root: string): FamilyAgentData & {demoRequest: string; memory: ReturnType<typeof compileFamilyMemory>} {
   const recipes = readJson<Recipe[]>(join(root, 'data', 'demo-recipes.json'))
   const profile = readJson<FamilyProfile>(join(root, 'data', 'demo-profile.json'))
   const demo = readJson<{request: string}>(join(root, 'data', 'demo-request.json'))
+  const memoryInput = readJson<Omit<CompileMemoryInput, 'pantry'>>(join(root, 'data', 'demo-memory.json'))
+  const pantry = readJson<PantryItem[]>(join(root, 'data', 'demo-pantry.json'))
+  const memory = compileFamilyMemory({...memoryInput, pantry})
   return {
     recipes,
     profile,
     favoriteRecipeIds: ['r01', 'r06'],
     recentRecipeIds: ['r07'],
     pendingRequests: [{memberName: '妈妈', recipeIds: ['r06'], note: '周末想吃鱼'}],
+    memoryBrief: memory.brief,
     demoRequest: demo.request,
-  } as FamilyAgentData & {demoRequest: string}
+    memory,
+  }
 }
 
 function onlineModelName(): string {
@@ -184,7 +191,7 @@ async function main() {
   const output = outputDir()
   const log = makeLogger(logFile(output))
   const prompt = argValue(argv, '--prompt') || ''
-  const data = loadData(__dirname) as FamilyAgentData & {demoRequest: string}
+  const data = loadData(__dirname)
   const request = pickRequest(prompt, data.demoRequest)
   const startedAt = new Date().toISOString()
   const resultPath = join(output, 'result.json')
@@ -196,6 +203,7 @@ async function main() {
   log(`检测指令长度=${prompt.length}；本次业务需求=${request}`)
   log(`模型=${model}；接口=${baseUrl.replace(/\/compatible-mode.*$/, '/compatible-mode/v1')}`)
   log(`样例数据：${data.recipes.length} 道菜谱，${data.profile.members.length} 位家庭成员`)
+  log(`样例记忆：${data.memory.brief.hardConstraints.length} 条硬约束，${data.memory.brief.softPreferences.length} 条软偏好，${data.memory.brief.pendingConfirmations.length} 条待确认`)
 
   if (!apiKey) {
     const failure = {
@@ -243,7 +251,15 @@ async function main() {
         request,
         recipeCount: data.recipes.length,
         profile: data.profile,
+        memory: {
+          hardConstraints: data.memory.brief.hardConstraints,
+          pendingConfirmations: data.memory.brief.pendingConfirmations,
+          softPreferenceCount: data.memory.brief.softPreferences.length,
+          tokenEstimate: data.memory.brief.tokenEstimate,
+          truncated: data.memory.brief.truncated,
+        },
       },
+      memoryUsed: run.trace.some(step => step.type === 'tool' && step.name === 'get_family_memory'),
       status,
       reason,
       reasonCode: run.reasonCode,

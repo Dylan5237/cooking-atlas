@@ -1,4 +1,5 @@
 import {describe, expect, it, vi} from 'vitest'
+import {compileFamilyMemory} from '@cooking-atlas/family-memory'
 import {createOpenAiCompatibleClient, runFamilyAgent} from './index'
 import type {FamilyAgentData, LlmChatRequest, LlmChatResponse, LlmClient, LlmMessage} from './index'
 import type {Recipe} from '@cooking-atlas/shared'
@@ -86,6 +87,53 @@ describe('runFamilyAgent', () => {
     expect(run.plan).toBeNull()
     expect(run.shoppingList).toBeNull()
     expect(run.reply).toContain('确认')
+  })
+
+  it('读取家庭记忆简报：硬约束、近期做过和库存都能交给模型', async () => {
+    const memory = compileFamilyMemory({
+      spaceId: 'family-demo',
+      events: [
+        {id: 'e1', spaceId: 'family-demo', type: 'cook', occurredAt: '2026-12-01T12:00:00.000Z', payload: {recipeId: 'c', recipeTitle: '冬瓜排骨汤'}, source: 'app'},
+        {id: 'e2', spaceId: 'family-demo', type: 'swap', occurredAt: '2026-12-02T12:00:00.000Z', payload: {removedRecipeId: 'f', removedTitle: '莲藕花生排骨汤'}, source: 'app'},
+      ],
+      profile: {
+        defaultServings: 4,
+        restrictions: [{memberName: '小满', ingredient: '花生', type: 'allergy', severity: 'strict'}],
+        pantry: ['番茄'],
+      },
+      now: '2026-12-08T12:00:00.000Z',
+    }).brief
+    let firstMessages: LlmMessage[] = []
+    let lastMessages: LlmMessage[] = []
+    const llm: LlmClient = {
+      model: 'fake-qwen',
+      async chat(req: LlmChatRequest): Promise<LlmChatResponse> {
+        if (!firstMessages.length) firstMessages = req.messages
+        lastMessages = req.messages
+        if (req.messages.some(message => message.role === 'tool' && message.name === 'get_family_memory')) {
+          return {message: textMessage('已读取家庭记忆。')}
+        }
+        return {message: toolMessage('get_family_memory', {})}
+      },
+    }
+    const run = await runFamilyAgent({
+      llm,
+      data: {...data, memoryBrief: memory},
+      request: '今晚吃什么',
+      mode: 'interactive',
+    })
+
+    const userMessage = firstMessages.find(message => message.role === 'user')
+    expect(userMessage?.content).toContain('家庭记忆] 可用')
+    const toolResult = lastMessages.find(message => message.role === 'tool' && message.name === 'get_family_memory')
+    expect(toolResult).toBeTruthy()
+    const payload = JSON.parse(toolResult?.content ?? '{}')
+    expect(payload.available).toBe(true)
+    expect(payload.prompt).toContain('小满')
+    expect(payload.prompt).toContain('花生')
+    expect(payload.prompt).toContain('冬瓜排骨汤')
+    expect(payload.prompt).toContain('番茄')
+    expect(run.trace.some(step => step.name === 'get_family_memory')).toBe(true)
   })
 
   it('自动检测模式：模型给出菜单后按检测指令确认并生成采购清单', async () => {
