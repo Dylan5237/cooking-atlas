@@ -1,0 +1,16 @@
+{
+  "name": "@cooking-atlas/weekly-planner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cooking-atlas/meal-engine": "0.1.0",
+    "@cooking-atlas/shared": "0.1.0",
+    "@cooking-atlas/shopping-engine": "0.1.0"
+  }
+}
