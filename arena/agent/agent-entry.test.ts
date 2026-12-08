@@ -79,6 +79,21 @@ describe('正式检测入口', () => {
     })
     expect(result.menu.items.length).toBeGreaterThan(0)
     expect(result.shoppingList.items.length).toBeGreaterThan(0)
+    expect(result.input.memory.hardConstraints).toHaveLength(2)
+    expect(result.input.memory.pendingConfirmations).toHaveLength(1)
+  }, 30_000)
+
+  it('检测入口能读取随包家庭记忆并记录 memoryUsed', async () => {
+    const {exitCode, result} = await runFixture([
+      call('get_family_memory', {}),
+      call('propose_menu', {servings: 4, mealType: 'dinner'}),
+    ])
+    expect(exitCode).toBe(0)
+    expect(result.memoryUsed).toBe(true)
+    expect(result.input.memory.hardConstraints).toHaveLength(2)
+    expect(result.toolTrace).toEqual(expect.arrayContaining([
+      expect.objectContaining({name: 'get_family_memory'}),
+    ]))
   }, 30_000)
 
   it('模型只返回文本时写入带兜底原因的失败结果并返回非零', async () => {

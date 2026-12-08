@@ -1,0 +1,46 @@
+[
+  {
+    "name": "番茄",
+    "quantity": 2,
+    "unit": "个",
+    "confidence": 0.95,
+    "source": "manual",
+    "lastSeenAt": "2026-12-07T12:00:00.000Z",
+    "expiresAt": "2026-12-12T12:00:00.000Z"
+  },
+  {
+    "name": "鸡蛋",
+    "quantity": 6,
+    "unit": "个",
+    "confidence": 0.9,
+    "source": "manual",
+    "lastSeenAt": "2026-12-07T12:00:00.000Z",
+    "expiresAt": "2026-12-18T12:00:00.000Z"
+  },
+  {
+    "name": "青菜",
+    "quantity": 1,
+    "unit": "把",
+    "confidence": 0.85,
+    "source": "manual",
+    "lastSeenAt": "2026-12-06T12:00:00.000Z",
+    "expiresAt": "2026-12-09T12:00:00.000Z"
+  },
+  {
+    "name": "冬瓜",
+    "quantity": 500,
+    "unit": "g",
+    "confidence": 0.8,
+    "source": "shopping",
+    "lastSeenAt": "2026-12-05T12:00:00.000Z"
+  },
+  {
+    "name": "排骨",
+    "quantity": 500,
+    "unit": "g",
+    "confidence": 0.8,
+    "source": "shopping",
+    "lastSeenAt": "2026-12-05T12:00:00.000Z",
+    "status": "consumed"
+  }
+]

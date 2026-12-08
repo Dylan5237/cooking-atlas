@@ -7,14 +7,17 @@ import {PrismaClient} from '@prisma/client'
 import type {Recipe as RecipeRow} from '@prisma/client'
 import {z} from 'zod'
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto'
+import {pathToFileURL} from 'node:url'
 import {env} from './env.js'
 import {objectKey,putObject,getObjectBuffer,signedReadUrl} from './storage.js'
 import {mealConstraintViolation,recommendMeal} from '@cooking-atlas/meal-engine'
 import type {Recipe} from '@cooking-atlas/shared'
 import {buildShoppingList} from '@cooking-atlas/shopping-engine'
+import {registerMemoryRoutes} from './memory-routes.js'
+import {registerWeeklyRoutes} from './weekly-routes.js'
 
 const prisma=new PrismaClient()
-const app=Fastify({logger:true,bodyLimit:2*1024*1024})
+export const app=Fastify({logger:true,bodyLimit:2*1024*1024})
 await app.register(cors,{origin:env.CORS_ORIGIN==='*'?true:env.CORS_ORIGIN.split(','),methods:['GET','POST','PUT','PATCH','DELETE','OPTIONS']})
 await app.register(jwt,{secret:env.JWT_SECRET})
 // 限流按会话分桶（同一家庭 NAT 出口 IP 相同，按 IP 会互相挤占配额）；未登录请求回退 IP。
@@ -125,6 +128,8 @@ app.get('/api/uploads/content',{preHandler:auth},async(req:any,reply)=>{
 })
 app.register(async api=>{
  api.addHook('preHandler',auth)
+ registerMemoryRoutes(api,{prisma,user,member,owner})
+ registerWeeklyRoutes(api,{prisma,user,member,owner,mealRecipe})
  api.get('/api/me',async(req:any)=>{const u=user(req);return prisma.user.findUnique({where:{id:u.id},select:{id:true,displayName:true,avatarUrl:true,createdAt:true}})})
  api.post('/api/spaces',async(req:any)=>{const u=user(req),b=z.object({name:z.string().min(1).max(40)}).parse(req.body);const s=await prisma.familySpace.create({data:{name:b.name,ownerId:u.id,inviteCode:randomBytes(5).toString('hex').toUpperCase(),memberships:{create:{userId:u.id,role:'owner'}}}});return{id:s.id,name:s.name,inviteCode:s.inviteCode}})
  // 邀请码防暴力枚举：每用户每分钟最多 5 次尝试
@@ -224,6 +229,8 @@ app.register(async api=>{
  })
 }, {prefix:''})
 app.setErrorHandler((error:any,req,reply)=>{req.log.error(error);if(error.code==='P2025')return reply.code(404).send({error:'NOT_FOUND'});reply.code(error.statusCode||400).send({error:error.message||'INTERNAL_ERROR'})})
-const close=async()=>{await app.close();await prisma.$disconnect()}
-process.on('SIGINT',close);process.on('SIGTERM',close)
-await app.listen({host:env.HOST,port:env.PORT})
+export const close=async()=>{await app.close();await prisma.$disconnect()}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ process.on('SIGINT',close);process.on('SIGTERM',close)
+ await app.listen({host:env.HOST,port:env.PORT})
+}

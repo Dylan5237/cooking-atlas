@@ -65,6 +65,18 @@ function normalizeFood(value: string): string {
   return value.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 }
 
+/** Missing attendance means all members. An empty list applies only household restrictions. */
+export function restrictionsForDay(
+  familyRestrictions: ReadonlyArray<{memberName?: string; ingredient: string}>,
+  day: {presentMemberNames?: readonly string[]},
+): string[] {
+  const present = day.presentMemberNames && new Set(day.presentMemberNames.map(normalizeFood))
+  return [...new Set(familyRestrictions.filter(({memberName}) => {
+    const member = normalizeFood(memberName ?? '')
+    return !present || !member || present.has(member)
+  }).map(({ingredient}) => ingredient))]
+}
+
 function hasRestrictedFood(foods: string[], value: string): boolean {
   const term = normalizeFood(value)
   const group = FOOD_GROUPS.find(group => group.name === term || group.aliases.includes(term))

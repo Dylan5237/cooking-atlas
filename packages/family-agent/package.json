@@ -7,6 +7,8 @@
   "dependencies": {
     "@cooking-atlas/meal-engine": "0.1.0",
     "@cooking-atlas/shared": "0.1.0",
-    "@cooking-atlas/shopping-engine": "0.1.0"
+    "@cooking-atlas/shopping-engine": "0.1.0",
+    "@cooking-atlas/family-memory": "0.1.0",
+    "@cooking-atlas/weekly-planner": "0.1.0"
   }
 }

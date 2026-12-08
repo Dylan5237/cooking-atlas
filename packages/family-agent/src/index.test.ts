@@ -1,4 +1,5 @@
 import {describe, expect, it, vi} from 'vitest'
+import {compileFamilyMemory} from '@cooking-atlas/family-memory'
 import {createOpenAiCompatibleClient, runFamilyAgent} from './index'
 import type {FamilyAgentData, LlmChatRequest, LlmChatResponse, LlmClient, LlmMessage} from './index'
 import type {Recipe} from '@cooking-atlas/shared'
@@ -86,6 +87,174 @@ describe('runFamilyAgent', () => {
     expect(run.plan).toBeNull()
     expect(run.shoppingList).toBeNull()
     expect(run.reply).toContain('确认')
+  })
+
+  it('读取家庭记忆简报：硬约束、近期做过和库存都能交给模型', async () => {
+    const memory = compileFamilyMemory({
+      spaceId: 'family-demo',
+      events: [
+        {id: 'e1', spaceId: 'family-demo', type: 'cook', occurredAt: '2026-12-01T12:00:00.000Z', payload: {recipeId: 'c', recipeTitle: '冬瓜排骨汤'}, source: 'app'},
+        {id: 'e2', spaceId: 'family-demo', type: 'swap', occurredAt: '2026-12-02T12:00:00.000Z', payload: {removedRecipeId: 'f', removedTitle: '莲藕花生排骨汤'}, source: 'app'},
+      ],
+      profile: {
+        defaultServings: 4,
+        restrictions: [{memberName: '小满', ingredient: '花生', type: 'allergy', severity: 'strict'}],
+        pantry: ['番茄'],
+      },
+      now: '2026-12-08T12:00:00.000Z',
+    }).brief
+    let firstMessages: LlmMessage[] = []
+    let lastMessages: LlmMessage[] = []
+    const llm: LlmClient = {
+      model: 'fake-qwen',
+      async chat(req: LlmChatRequest): Promise<LlmChatResponse> {
+        if (!firstMessages.length) firstMessages = req.messages
+        lastMessages = req.messages
+        if (req.messages.some(message => message.role === 'tool' && message.name === 'get_family_memory')) {
+          return {message: textMessage('已读取家庭记忆。')}
+        }
+        return {message: toolMessage('get_family_memory', {})}
+      },
+    }
+    const run = await runFamilyAgent({
+      llm,
+      data: {...data, memoryBrief: memory},
+      request: '今晚吃什么',
+      mode: 'interactive',
+    })
+
+    const userMessage = firstMessages.find(message => message.role === 'user')
+    expect(userMessage?.content).toContain('家庭记忆] 可用')
+    const toolResult = lastMessages.find(message => message.role === 'tool' && message.name === 'get_family_memory')
+    expect(toolResult).toBeTruthy()
+    const payload = JSON.parse(toolResult?.content ?? '{}')
+    expect(payload.available).toBe(true)
+    expect(payload.prompt).toContain('小满')
+    expect(payload.prompt).toContain('花生')
+    expect(payload.prompt).toContain('冬瓜排骨汤')
+    expect(payload.prompt).toContain('番茄')
+    expect(run.trace.some(step => step.name === 'get_family_memory')).toBe(true)
+  })
+
+  it('一周需求调用 plan_week，交互模式拿到七天草稿和逐日工具摘要', async () => {
+    const llm = scripted([
+      toolMessage('get_family_profile', {}),
+      toolMessage('plan_week', {weekStart: '2026-12-07'}),
+      textMessage('一周草稿已排好。'),
+    ])
+    const chat = vi.spyOn(llm, 'chat')
+    const run = await runFamilyAgent({
+      llm, data, request: '这周七天晚饭怎么吃？', mode: 'interactive', now: new Date('2026-12-06T16:00:00Z'),
+    })
+    const firstCall = chat.mock.calls[0][0]
+    const names = firstCall.tools?.map(tool => tool.function.name)
+    expect(names).toContain('plan_week')
+    expect(names).not.toContain('confirm_menu')
+    expect(names).not.toContain('build_shopping_list')
+    expect(firstCall.messages[0].content).toContain('多日安排使用一次 plan_week')
+    expect(firstCall.messages[1].content).toContain('2026-12-07（北京时间）')
+    expect(run).toMatchObject({status: 'ok', usedFallback: false, proposal: null, plan: null, shoppingList: null})
+    expect(run.weeklyPlan).toMatchObject({status: 'draft', weekStart: '2026-12-07', stats: {plannedDays: 7}})
+    expect(run.weeklyPlan?.days.map(day => day.date)).toEqual([
+      '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13',
+    ])
+    expect(run.weeklyPlan?.days.every(day => day.servings === data.profile.defaultServings)).toBe(true)
+    expect(run.trace.filter(step => step.type === 'tool').map(step => step.name)).toEqual(['get_family_profile', 'plan_week'])
+    const toolResult = chat.mock.calls[2][0].messages.find(message => message.name === 'plan_week')
+    const summary = JSON.parse(toolResult?.content ?? '{}')
+    expect(summary.days).toHaveLength(7)
+    expect(summary.days[0].items[0]).toMatchObject({recipeId: expect.any(String), title: expect.any(String), reason: expect.any(String)})
+    expect(summary).not.toHaveProperty('shoppingPreview')
+    expect(run.reply).toContain('2026-12-13')
+  })
+
+  it('周计划合并已确认记忆和档案的过敏约束，并把库存保留为待购提示', async () => {
+    const spaceId = 'family-demo'
+    const now = '2026-12-06T12:00:00.000Z'
+    const memoryBrief = compileFamilyMemory({spaceId, now, facts: [
+      {spaceId, subject: 'member:m2', predicate: 'allergy', object: '鸡蛋', confirmedByUser: true, source: 'user', lastSeenAt: now},
+      {spaceId, subject: 'family', predicate: 'likes', object: '菜谱:a', confirmedByUser: true, source: 'user', lastSeenAt: now},
+    ], events: [
+      {id: 'pending', spaceId, type: 'restriction_change', occurredAt: now, source: 'agent', payload: {ingredient: '西兰花', type: 'allergy'}},
+    ], profile: {pantry: ['西兰花']}}).brief
+    expect(memoryBrief.pendingConfirmations).toHaveLength(1)
+    expect(memoryBrief.softPreferences).toHaveLength(1)
+    const llm = scripted([
+      toolMessage('plan_week', {weekStart: '2026-12-07', days: [
+        {date: '2026-12-08', presentMemberNames: ['小满'], lockedRecipeIds: ['b', 'a']},
+        {date: '2026-12-12', requestedRecipeIds: ['f']},
+      ]}),
+      textMessage('已排好。'),
+    ])
+    const run = await runFamilyAgent({llm, data: {...data, memoryBrief}, request: '安排一周晚饭', mode: 'interactive'})
+    const plan = run.weeklyPlan!
+    expect(plan.days[1].items.map(item => item.recipeId)).toEqual(['b'])
+    expect(plan.days[1].warnings.join('')).toContain('锁定菜谱未纳入')
+    expect(plan.days[5].warnings.join('')).toContain('家人点菜未纳入')
+    expect(plan.days.flatMap(day => day.items.flatMap(item => item.keyIngredients)).join('')).not.toMatch(/鸡蛋|花生/)
+    expect(plan.shoppingPreview.map(item => item.name).join('')).not.toMatch(/鸡蛋|花生/)
+    const broccoliServings = plan.days.flatMap(day => day.items).filter(item => item.recipeId === 'b')
+      .reduce((servings, item) => servings + item.servings, 0)
+    expect(plan.shoppingPreview).toContainEqual(expect.objectContaining({
+      name: '西兰花', status: 'needed', quantity: broccoliServings / 2, note: '家里可能有 · 请核对',
+    }))
+  })
+
+  it('周计划保留锁定日与当日设置，支持点菜与跳过', async () => {
+    const llm = scripted([
+      toolMessage('plan_week', {weekStart: '2026-12-07', theme: '清淡', days: [
+        {date: '2026-12-08', requestedRecipeIds: ['a']},
+        {date: '2026-12-09', lockedRecipeIds: ['b'], mealType: 'lunch', servings: 2, maxMinutes: 20, theme: '快手', note: '提早用餐'},
+        {date: '2026-12-12', enabled: false},
+      ]}),
+      textMessage('周计划已排好。'),
+    ])
+    const run = await runFamilyAgent({llm, data, request: '帮我安排一周', mode: 'auto'})
+    expect(run).toMatchObject({status: 'ok', proposal: null, plan: null, shoppingList: null})
+    expect(run.weeklyPlan?.days[1].items).toContainEqual(expect.objectContaining({recipeId: 'a', reason: '响应家人点菜'}))
+    expect(run.weeklyPlan?.days[1].theme).toBe('清淡')
+    expect(run.weeklyPlan?.days[2]).toMatchObject({
+      status: 'locked', mealType: 'lunch', servings: 2, maxMinutes: 20, theme: '快手', note: '提早用餐',
+      items: [{recipeId: 'b', servings: 2}],
+    })
+    expect(run.weeklyPlan?.days[5]).toMatchObject({status: 'skipped', items: []})
+    expect(run.reply).toContain('（已锁定）')
+    expect(run.reply).toContain('（点菜）')
+  })
+
+  it('周计划将两处近期做菜记录作为排序提示，仍可纳入合规点菜', async () => {
+    const spaceId = 'family-demo'
+    const now = '2026-12-06T12:00:00.000Z'
+    const memoryBrief = compileFamilyMemory({spaceId, now, events: [
+      {id: 'cooked', spaceId, type: 'cook', occurredAt: now, source: 'app', payload: {recipeId: 'a'}},
+    ]}).brief
+    const llm = scripted([
+      toolMessage('plan_week', {weekStart: '2026-12-07', days: [{date: '2026-12-08', requestedRecipeIds: ['a']}]}),
+      textMessage('已排好。'),
+    ])
+    const run = await runFamilyAgent({llm, request: '安排一周晚饭', mode: 'interactive', data: {
+      ...data, memoryBrief, recentRecipeIds: ['b'], favoriteRecipeIds: [],
+      profile: {...data.profile, defaultServings: 1, pantry: []},
+      recipes: ['a', 'b', 'c'].map(id => ({...recipes[1], id})),
+    }})
+    expect(run.weeklyPlan?.days[0].items.map(item => item.recipeId)).toEqual(['c'])
+    expect(run.weeklyPlan?.days[1].items.map(item => item.recipeId)).toEqual(['a'])
+  })
+
+  it.each([
+    {weekStart: '2026-12-08', recipes, error: '有效周一'},
+    {weekStart: '2026-02-30', recipes, error: '有效周一'},
+    {weekStart: '2026-12-07', recipes: [], error: '图鉴暂无菜谱'},
+  ])('周计划工具错误保留原因为 $error（$weekStart）', async ({weekStart, recipes, error}) => {
+    const llm = scripted([toolMessage('plan_week', {weekStart}), textMessage('已排好。')])
+    const chat = vi.spyOn(llm, 'chat')
+    const run = await runFamilyAgent({llm, data: {...data, recipes}, request: '安排一周晚饭', mode: 'interactive'})
+    const toolResult = chat.mock.calls[1][0].messages.find(message => message.name === 'plan_week')
+    expect(JSON.parse(toolResult?.content ?? '{}')).toEqual({error: expect.stringContaining(error)})
+    expect(run).toMatchObject({status: 'partial', proposal: null, plan: null, shoppingList: null, usedFallback: false})
+    expect(run.weeklyPlan).toBeUndefined()
+    expect(run.reply).toContain(error)
+    expect(run.trace).toContainEqual(expect.objectContaining({name: 'plan_week', detail: expect.stringContaining(error)}))
   })
 
   it('自动检测模式：模型给出菜单后按检测指令确认并生成采购清单', async () => {
