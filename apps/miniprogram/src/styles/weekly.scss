@@ -1,0 +1,74 @@
+@use './tokens.scss' as *;
+
+.week-strip {
+  display: block;
+  width: 100%;
+  margin: 12rpx 0 24rpx;
+  padding: 20rpx;
+  text-align: left;
+  color: $ink;
+  box-shadow: $shadow-card;
+}
+.week-strip-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6rpx; }
+.week-strip-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4rpx;
+  padding: 9rpx 0;
+  border-radius: 14rpx;
+  background: $soft;
+  color: $muted;
+  font-size: 22rpx;
+}
+.week-strip-status { font-size: 19rpx; white-space: nowrap; }
+.week-badge {
+  border-radius: $radius-control;
+  padding: 4rpx 12rpx;
+  background: $soft;
+  color: $muted;
+  font-size: 22rpx;
+  white-space: nowrap;
+}
+.week-strip-day.planned, .week-badge.planned { background: $sage; color: $green; }
+.week-strip-day.locked, .week-badge.locked { background: $green; color: $surface; }
+.week-strip-day.skipped, .week-badge.skipped { background: $rice; color: #79533b; }
+.week-cards { display: flex; flex-direction: column; gap: 16rpx; }
+.week-date { color: $muted; font-size: 22rpx; font-weight: 400; }
+.week-dish {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 10rpx 0;
+  border-bottom: 1rpx solid $line;
+  font-size: 25rpx;
+}
+.week-dish > .mini { flex-shrink: 0; }
+.week-warning {
+  display: block;
+  margin-top: 8rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 12rpx;
+  background: $warn-bg;
+  color: $warn-ink;
+  font-size: 22rpx;
+  line-height: 1.45;
+}
+.week-actions { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 12rpx; }
+.week-control {
+  flex-shrink: 0;
+  padding: 10rpx 16rpx;
+  border-radius: $radius-control;
+  background: $soft;
+  color: $green;
+  font-size: 23rpx;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.week-control.primary { background: $green; color: $surface; }
+.week-control[disabled] { opacity: .55; }
+.week-editor, .memory-group { border-top: 1rpx solid $line; margin-top: 16rpx; padding-top: 12rpx; }
+.memory-card { margin-top: 20rpx; }
+.memory-heading { display: block; font-size: 25rpx; font-weight: 600; }
+.memory-suggestion { margin-top: 10rpx; background: $warn-bg; border-radius: 16rpx; padding: 14rpx; font-size: 24rpx; }
