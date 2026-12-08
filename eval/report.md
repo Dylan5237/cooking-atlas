@@ -1,6 +1,6 @@
 # Champion Loop evaluation
 
-**11/12 passed (1 failed)**
+**12/12 passed (0 failed)**
 
 The fixture uses 徐家饭桌, 5 members, 35 recipes, and 15 events over four weeks.
 Memory is compiled as of 2026-11-30T00:00:00.000Z. The planned week starts 2026-11-30.
@@ -64,21 +64,19 @@ The family recorded a temporary 蘑菇 avoidance and removed it on November 20. 
 - `after` = `["06-mushroom-chicken"]`
 - `storedStatus` = `"retracted"`
 
-## 6. A well-stocked recipe library gives seven distinct dinners — FAIL
+## 6. A well-stocked recipe library gives seven distinct dinners — PASS
 
 Two people eat together each night with 35 catalog recipes, the family memory and pantry hints, and no manual repeats or locks.
 
 - **PASS** All seven dates have a planned main, vegetable, soup, and staple for two.
 - **PASS** No dish repeats within three days.
-- **FAIL** No dish repeats anywhere in this fully supplied week, as required by §5. Repeated 05-scallion-chicken (2026-11-30, 2026-12-04). Unused weekday mains that meet both diners’ restrictions: 02-ginger-chicken, 04-tomato-beef, 12-honey-wings, 13-steamed-meatball.
+- **PASS** No dish repeats anywhere in this fully supplied week, as required by §5.
 - **PASS** Re-running the same inputs returns the same plan and shopping preview.
 
-- `distinctDishes` = `27`
-- `repeats` = `["05-scallion-chicken (2026-11-30, 2026-12-04)"]`
-- `unusedWeekdayMains` = `["02-ginger-chicken","04-tomato-beef","12-honey-wings","13-steamed-meatball"]`
-- `dinners` = `["2026-11-30 05-scallion-chicken, veg-bok-choy, soup-carrot, staple-rice","2026-12-01 veg-lotus, 03-steamed-perch, soup-luffa, staple-corn","2026-12-02 06-mushroom-chicken, veg-potato, soup-wakame, staple-brown-rice","2026-12-03 veg-cucumber, 07-steamed-shrimp, soup-winter-melon, staple-mantou","2026-12-04 05-scallion-chicken, veg-broccoli, soup-potato, staple-millet","2026-12-05 veg-spinach, 11-garlic-cod, soup-tomato-egg, staple-pumpkin","2026-12-06 10-braised-ribs, veg-eggplant, soup-yam, staple-sweet-potato"]`
-
-**Failure reason** Repeated 05-scallion-chicken (2026-11-30, 2026-12-04). Unused weekday mains that meet both diners’ restrictions: 02-ginger-chicken, 04-tomato-beef, 12-honey-wings, 13-steamed-meatball.
+- `distinctDishes` = `28`
+- `repeats` = `[]`
+- `unusedWeekdayMains` = `["02-ginger-chicken","12-honey-wings","13-steamed-meatball"]`
+- `dinners` = `["2026-11-30 05-scallion-chicken, veg-bok-choy, soup-carrot, staple-rice","2026-12-01 veg-lotus, 03-steamed-perch, soup-luffa, staple-corn","2026-12-02 06-mushroom-chicken, veg-potato, soup-wakame, staple-brown-rice","2026-12-03 veg-cucumber, 07-steamed-shrimp, soup-winter-melon, staple-mantou","2026-12-04 11-garlic-cod, veg-broccoli, soup-potato, staple-millet","2026-12-05 veg-spinach, 10-braised-ribs, soup-tomato-egg, staple-pumpkin","2026-12-06 04-tomato-beef, veg-eggplant, soup-yam, staple-sweet-potato"]`
 
 ## 7. Overtime changes Wednesday alone — PASS
 
@@ -89,7 +87,7 @@ A full family week includes a request for 24-minute 姜丝鸡片 on Wednesday. O
 
 - `changedDates` = `["2026-12-02"]`
 - `before` = `["02-ginger-chicken","13-steamed-meatball","veg-spinach","soup-luffa","04-tomato-beef","staple-brown-rice"]`
-- `after` = `["veg-spinach (10 min)"]`
+- `after` = `["07-steamed-shrimp (15 min)","veg-spinach (10 min)","soup-tomato-egg (12 min)","11-garlic-cod (12 min)","veg-cabbage (13 min)"]`
 
 ## 8. Family requests are honored when dinner is safe — PASS
 

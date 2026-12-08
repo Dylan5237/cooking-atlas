@@ -9,8 +9,8 @@
   },
   "summary": {
     "total": 12,
-    "passed": 11,
-    "failed": 1
+    "passed": 12,
+    "failed": 0
   },
   "scenarios": [
     {
@@ -187,7 +187,7 @@
       "id": "seven-day-variety",
       "title": "A well-stocked recipe library gives seven distinct dinners",
       "input": "Two people eat together each night with 35 catalog recipes, the family memory and pantry hints, and no manual repeats or locks.",
-      "status": "FAIL",
+      "status": "PASS",
       "checks": [
         {
           "assertion": "All seven dates have a planned main, vegetable, soup, and staple for two.",
@@ -201,8 +201,8 @@
         },
         {
           "assertion": "No dish repeats anywhere in this fully supplied week, as required by §5.",
-          "passed": false,
-          "failureReason": "Repeated 05-scallion-chicken (2026-11-30, 2026-12-04). Unused weekday mains that meet both diners’ restrictions: 02-ginger-chicken, 04-tomato-beef, 12-honey-wings, 13-steamed-meatball."
+          "passed": true,
+          "failureReason": null
         },
         {
           "assertion": "Re-running the same inputs returns the same plan and shopping preview.",
@@ -211,13 +211,10 @@
         }
       ],
       "observed": {
-        "distinctDishes": 27,
-        "repeats": [
-          "05-scallion-chicken (2026-11-30, 2026-12-04)"
-        ],
+        "distinctDishes": 28,
+        "repeats": [],
         "unusedWeekdayMains": [
           "02-ginger-chicken",
-          "04-tomato-beef",
           "12-honey-wings",
           "13-steamed-meatball"
         ],
@@ -226,12 +223,12 @@
           "2026-12-01 veg-lotus, 03-steamed-perch, soup-luffa, staple-corn",
           "2026-12-02 06-mushroom-chicken, veg-potato, soup-wakame, staple-brown-rice",
           "2026-12-03 veg-cucumber, 07-steamed-shrimp, soup-winter-melon, staple-mantou",
-          "2026-12-04 05-scallion-chicken, veg-broccoli, soup-potato, staple-millet",
-          "2026-12-05 veg-spinach, 11-garlic-cod, soup-tomato-egg, staple-pumpkin",
-          "2026-12-06 10-braised-ribs, veg-eggplant, soup-yam, staple-sweet-potato"
+          "2026-12-04 11-garlic-cod, veg-broccoli, soup-potato, staple-millet",
+          "2026-12-05 veg-spinach, 10-braised-ribs, soup-tomato-egg, staple-pumpkin",
+          "2026-12-06 04-tomato-beef, veg-eggplant, soup-yam, staple-sweet-potato"
         ]
       },
-      "failureReason": "Repeated 05-scallion-chicken (2026-11-30, 2026-12-04). Unused weekday mains that meet both diners’ restrictions: 02-ginger-chicken, 04-tomato-beef, 12-honey-wings, 13-steamed-meatball."
+      "failureReason": null
     },
     {
       "id": "overtime-replan",
@@ -263,7 +260,11 @@
           "staple-brown-rice"
         ],
         "after": [
-          "veg-spinach (10 min)"
+          "07-steamed-shrimp (15 min)",
+          "veg-spinach (10 min)",
+          "soup-tomato-egg (12 min)",
+          "11-garlic-cod (12 min)",
+          "veg-cabbage (13 min)"
         ]
       },
       "failureReason": null
