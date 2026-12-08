@@ -74,7 +74,9 @@ export async function planningContext(db: Prisma.TransactionClient, spaceId: str
   for (const recipe of recipes) if (likes.has(recipe.title) || likes.has(`菜谱:${recipe.id}`)) favoriteIds.add(recipe.id)
   const recentRecipeFrequency = new Map(Object.entries(memoryFrequency))
   for (const log of logs) {
-    recentRecipeFrequency.set(log.recipeId, (recentRecipeFrequency.get(log.recipeId) ?? 0) + log._count)
+    // A single cooking can arrive as both a CookingLog and a FoodEvent. Max avoids
+    // counting the same occurrence twice while still honoring either source alone.
+    recentRecipeFrequency.set(log.recipeId, Math.max(recentRecipeFrequency.get(log.recipeId) ?? 0, log._count))
   }
   const input: Omit<WeeklyPlanInput, 'weekStart' | 'days'> = {
     spaceId, recipes,

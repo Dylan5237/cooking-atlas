@@ -182,7 +182,7 @@ it('passes counts from recent cooking logs and cook events to the planner', asyn
 
   await plan()
   expect(planWeek.mock.lastCall?.[0].recentRecipeIds).toEqual([recipeId])
-  expect(planWeek.mock.lastCall?.[0].recentRecipeFrequency).toEqual({[recipeId]: 4})
+  expect(planWeek.mock.lastCall?.[0].recentRecipeFrequency).toEqual({[recipeId]: 2})
 })
 
 it('checks the saved attendees when locking and confirming, and keeps allowed peanut dishes in shopping', async () => {
