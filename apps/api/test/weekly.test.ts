@@ -89,6 +89,19 @@ it('accepts member planning and scopes reads, writes, and recipe IDs to the auth
   expect((await f.request('POST', `/api/weekly/${row.id}/confirm-day`, f.owner, {spaceId: f.b, date: start})).status).toBe(404)
 })
 
+it('clears attendance with null and preserves it when the patch omits the field', async () => {
+  const row = await plan({days: [{date: start, presentMemberNames: ['阿布']}]})
+  expect(row.days[0].presentMemberNames).toEqual(['阿布'])
+  const base = `/api/weekly/${row.id}`
+  const cleared = await f.request('PATCH', base, f.owner, {spaceId: f.a, date: start, presentMemberNames: null})
+  expect(cleared.status, JSON.stringify(cleared.body)).toBe(200)
+  expect(cleared.body.days[0].presentMemberNames).toBeUndefined()
+  const restored = await f.request('PATCH', base, f.owner, {spaceId: f.a, date: start, presentMemberNames: ['小安']})
+  expect(restored.body.days[0].presentMemberNames).toEqual(['小安'])
+  const untouched = await f.request('PATCH', base, f.owner, {spaceId: f.a, date: start, servings: 4})
+  expect(untouched.body.days[0]).toMatchObject({presentMemberNames: ['小安'], servings: 4})
+})
+
 it('patches one day, replans only affected unlocked dates, and preserves a locked day', async () => {
   const row = await plan()
   const base = `/api/weekly/${row.id}`

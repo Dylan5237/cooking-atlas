@@ -19,7 +19,7 @@ const dayRequest = z.object({
   enabled: z.boolean().optional(),
   mealType: z.enum(['lunch', 'dinner']).optional(),
   servings: z.number().int().min(1).max(50).optional(),
-  presentMemberNames: z.array(id).max(20).optional(),
+  presentMemberNames: z.array(id).max(20).nullable().optional(),
   maxMinutes: z.number().int().min(1).max(2880).optional(),
   theme: theme.nullable().optional(),
   lockedRecipeIds: z.array(id).max(20).optional(),
@@ -38,7 +38,11 @@ function weekDates(weekStart: string) {
 }
 
 function normalizeDay(day: z.infer<typeof dayRequest>): DayRequest {
-  return {...day, theme: day.theme ?? undefined, note: day.note ?? undefined}
+  const {presentMemberNames, theme, note, ...rest} = day
+  return {
+    ...rest, theme: theme ?? undefined, note: note ?? undefined,
+    ...(presentMemberNames ? {presentMemberNames} : {}),
+  }
 }
 
 async function getWeek(db: Prisma.TransactionClient, spaceId: string, id: string, version?: number) {
