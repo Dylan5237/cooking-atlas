@@ -4,7 +4,9 @@ import type {MealConstraints} from '@cooking-atlas/meal-engine'
 import {buildShoppingList} from '@cooking-atlas/shopping-engine'
 import {renderMemoryBrief} from '@cooking-atlas/family-memory'
 import type {MemoryBrief} from '@cooking-atlas/family-memory'
+import type {WeeklyPlan} from '@cooking-atlas/weekly-planner'
 import {interpretMealRequest} from './meal-request'
+import {planWeeklyMenu, WEEK_DATE_PATTERN, weeklyReply} from './weekly-plan'
 
 export {createOpenAiCompatibleClient} from './llm'
 export type {OpenAiCompatibleOptions} from './llm'
@@ -100,6 +102,7 @@ export type FamilyAgentRun = {
   proposal: MenuProposal | null
   plan: MealPlan | null
   shoppingList: ShoppingList | null
+  weeklyPlan?: WeeklyPlan
   trace: AgentTraceStep[]
   model: AgentModelUsage
   usedFallback: boolean
@@ -185,6 +188,43 @@ export const FAMILY_AGENT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'plan_week',
+      description: '用家庭图鉴和本地周计划引擎生成周一至周日的计划草稿。只需提供有特别安排的日期，其他日期按默认值安排。',
+      parameters: {
+        type: 'object',
+        properties: {
+          weekStart: {type: 'string', pattern: WEEK_DATE_PATTERN, description: '周一日期，YYYY-MM-DD'},
+          theme: {type: 'string', description: '全周默认主题，如清淡、快手'},
+          days: {
+            type: 'array',
+            maxItems: 7,
+            items: {
+              type: 'object',
+              properties: {
+                date: {type: 'string', pattern: WEEK_DATE_PATTERN},
+                enabled: {type: 'boolean', description: 'false 表示当天不安排'},
+                mealType: {type: 'string', enum: ['lunch', 'dinner']},
+                servings: {type: 'integer', minimum: 1, maximum: 20},
+                presentMemberNames: {type: 'array', items: {type: 'string'}, description: '只填用户明确提供的当日用餐名单，省略时按全员校验限制'},
+                maxMinutes: {type: 'integer', minimum: 1, description: '当天每道菜的图鉴标注耗时上限（分钟）'},
+                theme: {type: 'string', description: '覆盖该日的主题'},
+                lockedRecipeIds: {type: 'array', items: {type: 'string'}, description: '用户已锁定的整餐菜谱 id'},
+                requestedRecipeIds: {type: 'array', items: {type: 'string'}, description: '家人点菜的菜谱 id，合规时优先安排'},
+                note: {type: 'string'},
+              },
+              required: ['date'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['weekStart'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'confirm_menu',
       description: '确认菜单并生成菜单快照。只有用户明确确认，或独立检测指令要求自动完成流程时才可调用。',
       parameters: {
@@ -218,29 +258,31 @@ const INTERACTIVE_TOOLS = FAMILY_AGENT_TOOLS.filter(tool =>
 function systemPrompt(mode: AgentRunMode): string {
   return [
     '你是「料理图鉴」家庭料理智能体，服务一个中国家庭的日常三餐。',
-    '你的任务：把用户的一句话用餐需求，变成一桌有依据的菜单；用户确认后再生成采购清单。',
+    '你的任务：把用户的用餐需求变成有依据的单餐菜单或周计划草稿；单餐经用户确认后再生成采购清单。',
     '',
     '硬性规则：',
     '1. 菜单只能来自工具返回的家庭图鉴菜谱，绝不虚构菜谱、食材、营养数据或价格。',
     '2. 必须尊重家庭档案和本餐明确的过敏、忌口、素食与主食限制，并结合口味偏好、最近吃过的菜、人数与预算。',
-    '3. 先调用 get_family_profile 了解约束；如果提示家庭记忆可用，再调用 get_family_memory 读取长期记忆。需要找菜时调用 search_recipes / get_recipe_detail，检索最多 2 次，不要对同一关键词重复检索；完成检索后必须调用 propose_menu，生成菜单只能通过 propose_menu。',
-    '4. 用户提出时间限制（如「半小时」「快手」）时，propose_menu 必须传 maxMinutes。只按每道菜的图鉴标注耗时筛选。整桌完工时间需按实际安排核对。',
+    '3. 先调用 get_family_profile；如果提示家庭记忆可用，再调用 get_family_memory。仅在需要查图鉴菜谱时调用 search_recipes / get_recipe_detail，检索最多 2 次。单餐使用 propose_menu。「一周」「这几天怎么吃」等多日安排使用一次 plan_week，按用户时间范围和当前日期确定周一，不要逐日调用 propose_menu。',
+    '4. 用户提出时间限制（如「半小时」「快手」）时，单餐在 propose_menu 中传 maxMinutes，周计划在对应的 days 中传 maxMinutes。只按每道菜的图鉴标注耗时筛选。整桌完工时间需按实际安排核对。',
     '5. 交互模式下，propose_menu 之后先向用户说明搭配理由并询问是否确认，不要调用 confirm_menu。',
-    '6. 自动检测模式下，按检测指令完成「配餐 → 确认 → 采购清单」全流程，不要等待用户输入，也不得触发真实下单或支付。',
+    '6. 自动检测模式的单餐请求按检测指令完成「配餐 → 确认 → 采购清单」；周计划停在草稿。不得触发真实下单或支付。',
     '7. 回复用简洁中文，讲清为什么这样搭、有什么提醒；不要写长篇大论。',
     '8. 工具参数必须严格符合 schema；不要编造菜谱 id。',
     '9. 菜谱库不含价格。涉及「预算」时只能说明现有数据无法核算金额、建议按实际采购价核对；禁止给出估算金额，也禁止声称「在预算内」。',
     '10. 家庭记忆中的硬约束只来自家庭档案和用户确认；待确认项不得当作过敏/忌口使用。软偏好只能影响排序和解释，不能覆盖硬约束。',
     '11. 推荐时说明用了哪些家庭记忆；不确定的偏好要注明是推测，不要编造记忆。',
+    '12. 周计划只用档案和已确认记忆中的过敏、忌口。仅在用户明确提供当日用餐名单时传 presentMemberNames；用户明确锁定的整餐传 lockedRecipeIds，家人点菜传 requestedRecipeIds。说明锁定、点菜是否纳入及工具返回的提醒，库存提示需要核对。工具报错时说明原因，避免重复提交相同参数。',
   ].join('\n')
 }
 
 type InterpretedRequest = ReturnType<typeof interpretMealRequest>
 
-function userPrompt(request: string, mode: AgentRunMode, data: FamilyAgentData, interpreted: InterpretedRequest): string {
+function userPrompt(request: string, mode: AgentRunMode, data: FamilyAgentData, interpreted: InterpretedRequest, now: Date): string {
   const lines = [
     `[运行模式] ${mode === 'auto' ? '自动检测（无人工交互，完成一次完整业务闭环）' : '交互模式（先给候选菜单，等用户确认）'}`,
     `[用户需求] ${request}`,
+    `[当前日期] ${new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai', dateStyle: 'short'}).format(now)}（北京时间）`,
     `[图鉴规模] ${data.recipes.length} 道菜；家庭默认 ${data.profile.defaultServings} 人用餐。`,
   ]
   const pending = (data.pendingRequests || []).flatMap(r => r.recipeIds.map(id => {
@@ -524,6 +566,12 @@ function executeTool(data: FamilyAgentData, state: AgentState, name: string, raw
       if (outcome.ok) state.proposal = outcome.data.proposal
       return outcome
     }
+    case 'plan_week': {
+      const outcome = planWeeklyMenu(data, args)
+      if (!outcome.ok) return outcome
+      state.weeklyPlan = outcome.plan
+      return {ok: true, data: outcome.summary}
+    }
     case 'confirm_menu': {
       const outcome = confirmMenu(data, state, args, now)
       if (outcome.ok) state.plan = outcome.data.plan
@@ -551,6 +599,7 @@ type AgentState = {
   proposal: MenuProposal | null
   plan: MealPlan | null
   shoppingList: ShoppingList | null
+  weeklyPlan?: WeeklyPlan
 }
 
 function deterministicReply(state: AgentState, hasBudget: boolean): string {
@@ -601,12 +650,15 @@ export async function runFamilyAgent(opts: {
   const startedAt = now.toISOString()
   let usedFallback = false
   let proposalAttempted = false
+  let weeklyPlanAttempted = false
+  let weeklyFailure: string | undefined
   let criticalFailure: string | undefined
   let traceIndex = 0
   const push = (step: Omit<AgentTraceStep, 'index'>) => {
     trace.push({index: ++traceIndex, ...step})
     opts.log?.(`[${step.type}${step.name ? ':' + step.name : ''}] ${step.detail}`)
   }
+  const weeklyRequested = /(?:[本这下]周(?![一二三四五六日天末1-7])|一周|整周|[七7]\s*天|(?:这|接下来)几天|\bweek\b)/i.test(request)
 
   const interpreted = interpretMealRequest(request, data)
   if (interpreted.clarification) {
@@ -629,7 +681,7 @@ export async function runFamilyAgent(opts: {
   }
   const messages: LlmMessage[] = [
     {role: 'system', content: systemPrompt(mode)},
-    {role: 'user', content: userPrompt(request, mode, data, interpreted)},
+    {role: 'user', content: userPrompt(request, mode, data, interpreted, now)},
   ]
   let searchCalls = 0
   let nudged = false
@@ -645,6 +697,10 @@ export async function runFamilyAgent(opts: {
     const detail = outcome.ok ? automaticDetail ?? `${name} 完成` : `${name} 失败：${outcome.error}`
     if (name === 'propose_menu' || name === 'confirm_menu' || name === 'build_shopping_list') {
       criticalFailure = outcome.ok ? undefined : detail
+    }
+    if (name === 'plan_week') {
+      weeklyPlanAttempted = true
+      weeklyFailure = outcome.ok ? undefined : outcome.error
     }
     push({type: automaticDetail ? 'note' : 'tool', name, detail, ms: Date.now() - toolStarted})
     return outcome
@@ -680,15 +736,16 @@ export async function runFamilyAgent(opts: {
       if (call.function.name === 'search_recipes') searchCalls += 1
       if (call.function.name === 'propose_menu') proposalAttempted = true
       const outcome = runTool(call.function.name, call.function.arguments)
+      const content = JSON.stringify(outcome.ok ? outcome.data : {error: outcome.error})
       messages.push({
         role: 'tool',
         tool_call_id: call.id,
         name: call.function.name,
-        content: JSON.stringify(outcome.ok ? outcome.data : {error: outcome.error}).slice(0, 12000),
+        content: call.function.name === 'plan_week' ? content : content.slice(0, 12000),
       })
     }
     // 防止模型在检索里打转：检索多次仍未给菜单时，明确要求它进入 propose_menu。
-    if (!state.proposal && !nudged && searchCalls >= 3) {
+    if (!weeklyRequested && !weeklyPlanAttempted && !state.proposal && !nudged && searchCalls >= 3) {
       nudged = true
       const servings = clampInt(interpreted.servings ?? data.profile.defaultServings, 1, 20, data.profile.defaultServings)
       const mealType = interpreted.mealType ?? 'dinner'
@@ -698,11 +755,12 @@ export async function runFamilyAgent(opts: {
       })
       push({type: 'note', detail: `检索 ${searchCalls} 次仍未生成菜单，已提示模型进入 propose_menu`, ms: 0})
     }
-    if (mode === 'auto' && state.plan && state.shoppingList) break
+    if (mode === 'auto' && !weeklyRequested && !weeklyPlanAttempted && state.plan && state.shoppingList) break
   }
 
+  const weeklyRun = weeklyRequested || weeklyPlanAttempted
   // 本地兜底保留为候选。模型已尝试提案时保留其约束与错误。
-  if (!state.proposal && !proposalAttempted) {
+  if (!weeklyRun && !state.proposal && !proposalAttempted) {
     usedFallback = true
     runTool('propose_menu', JSON.stringify({
       servings: data.profile.defaultServings,
@@ -711,7 +769,7 @@ export async function runFamilyAgent(opts: {
   }
 
   // 保留失败的工具轨迹。已更正并确认的菜单可继续生成采购。
-  if (mode === 'auto' && state.proposal && !usedFallback && !errors.length) {
+  if (!weeklyRun && mode === 'auto' && state.proposal && !usedFallback && !errors.length) {
     if (!state.plan && !criticalFailure) {
       runTool('confirm_menu', '{}', '检测模式自动确认菜单')
     }
@@ -722,18 +780,23 @@ export async function runFamilyAgent(opts: {
 
   let reason: string | undefined
   const completed = !!state.plan?.items.length && !!state.shoppingList?.items.length
-  if (errors.length && ((mode === 'auto' && !completed) || usage.calls === 0)) reason = `模型调用失败：${errors[0]}`
-  if (mode === 'auto' && !completed) {
-    reason ??= criticalFailure
-    if (!reason && usedFallback) reason = '模型没有生成菜单，结果来自本地兜底。'
-    if (!reason && !state.plan?.items.length) reason = '检测未生成有效的已确认菜单。'
-    if (!reason && !state.shoppingList?.items.length) reason = '检测未生成有效的采购清单。'
+  if (weeklyRun) {
+    reason = weeklyFailure
+    if (!reason && !state.weeklyPlan) reason = errors.length ? `模型调用失败：${errors[0]}` : '未生成周计划草稿。'
+  } else {
+    if (errors.length && ((mode === 'auto' && !completed) || usage.calls === 0)) reason = `模型调用失败：${errors[0]}`
+    if (mode === 'auto' && !completed) {
+      reason ??= criticalFailure
+      if (!reason && usedFallback) reason = '模型没有生成菜单，结果来自本地兜底。'
+      if (!reason && !state.plan?.items.length) reason = '检测未生成有效的已确认菜单。'
+      if (!reason && !state.shoppingList?.items.length) reason = '检测未生成有效的采购清单。'
+    }
+    if (!reason && !state.proposal?.items.length) reason = criticalFailure ?? '图鉴里暂时没有可用的菜谱，无法完成配餐。'
   }
-  if (!reason && !state.proposal?.items.length) reason = criticalFailure ?? '图鉴里暂时没有可用的菜谱，无法完成配餐。'
   const status: FamilyAgentRun['status'] = !reason ? 'ok' : mode === 'auto' || usage.calls === 0 ? 'failed' : 'partial'
 
   const hasBudget = data.profile.budget !== undefined || /预算|价格|金额|多少钱|费用|花费|成本|块钱|块以内|人民币|[¥￥]|[0-9零一二两三四五六七八九十百千]\s*元/.test(request)
-  const reply = reason ?? deterministicReply(state, hasBudget)
+  const reply = reason ?? (state.weeklyPlan ? weeklyReply(state.weeklyPlan, hasBudget) : deterministicReply(state, hasBudget))
   const finishedAt = new Date().toISOString()
 
   return {
@@ -744,6 +807,7 @@ export async function runFamilyAgent(opts: {
     proposal: state.proposal,
     plan: state.plan,
     shoppingList: state.shoppingList,
+    ...(state.weeklyPlan && {weeklyPlan: state.weeklyPlan}),
     trace,
     model: usage,
     usedFallback,
