@@ -233,17 +233,35 @@ function themeScore(theme: string, recipe: Recipe, searchable: string): number {
   return searchable.includes(theme) ? 6 : 0
 }
 
+function fillsMenuGap(
+  current: ReturnType<typeof recommendMeal>,
+  alternative: ReturnType<typeof recommendMeal>,
+): boolean {
+  const selected = current.items.map(({recipe}) => recipe)
+  const proposed = alternative.items.map(({recipe}) => recipe)
+  const isMealStaple = (recipe: Recipe) => dishRole(recipe) === 'staple' && stapleKind(recipe) === 'meal'
+  const hasMain = selected.some(isMainCourse)
+  const proposedHasMain = proposed.some(isMainCourse)
+  if (hasMain !== proposedHasMain) return proposedHasMain
+  if (selected.some(isMealStaple) && !proposed.some(isMealStaple)) return false
+  const coveredRoles = new Set(selected.map(dishRole)).size
+  const proposedRoles = new Set(proposed.map(dishRole)).size
+  return proposedRoles > coveredRoles || (proposedRoles === coveredRoles && proposed.length > selected.length)
+}
+
 function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput, recent: Map<string, number>): WeeklyDay {
   const {day, candidates, requested} = slot
   const index = day.dayIndex
   const earlier = timeline.slice(0, index).flatMap(({day}) => day.items)
   const used = new Set(earlier.map(item => item.recipeId))
-  const nearby = new Set(timeline.flatMap(({day: neighbor, requested, candidates}, i) => {
-    if (i === index || Math.abs(i - index) > REPEAT_WINDOW) return []
+  const otherDishes = timeline.map(({day: neighbor, requested, candidates}, i) => {
+    if (i === index) return []
     // A later day with one compliant recipe needs it more than this day does.
     const reserved = i > index && candidates.length === 1 ? candidates : requested
     return [...neighbor.items.map(item => item.recipeId), ...reserved.map(recipe => recipe.id)]
-  }))
+  })
+  const inWeek = new Set(otherDishes.flat())
+  const nearby = new Set(otherDishes.slice(Math.max(0, index - REPEAT_WINDOW), index + REPEAT_WINDOW + 1).flat())
   const adjacentRoles = new Set([timeline[index - 1]?.day.items[0]?.role, timeline[index + 1]?.day.items[0]?.role])
   const roleCounts = {main: 0, veg: 0, soup: 0, staple: 0}
   for (const item of earlier) roleCounts[item.role]++
@@ -276,39 +294,50 @@ function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput, rec
     return {recipe, score}
   }).sort((a, b) => b.score - a.score || (a.recipe.id < b.recipe.id ? -1 : a.recipe.id > b.recipe.id ? 1 : 0))
     .map(({recipe}) => recipe)
+  slot.candidates = ranked
 
   const requestedIds = new Set(requested.map(recipe => recipe.id))
-  const fresh = ranked.filter(recipe => !nearby.has(recipe.id) || requestedIds.has(recipe.id))
-  // Keep a smaller fresh menu when possible. Reuse dishes to avoid an empty or side-staple-only meal.
-  const needsRepeats = fresh.length === 0 || (
-    fresh.every(recipe => dishRole(recipe) === 'staple' && stapleKind(recipe) === 'side') &&
-    ranked.some(recipe => dishRole(recipe) !== 'staple' || stapleKind(recipe) === 'meal')
-  )
-  const pool = needsRepeats
-    ? [...fresh, ...ranked.filter(recipe => nearby.has(recipe.id) && !requestedIds.has(recipe.id))]
-    : fresh
-  const lead = chooseLead(pool, requested, adjacentRoles)
-  const mealStaple = lead && dishRole(lead) === 'staple' && stapleKind(lead) === 'meal' ? lead : undefined
-  // A single-serving meal has one dish slot. For larger meals, let the engine fill its usual roles.
-  const singleDish = day.servings === 1 && !mealStaple ? lead : undefined
+  const unused = ranked.filter(recipe => !inWeek.has(recipe.id) || requestedIds.has(recipe.id))
+  const longRepeats = ranked.filter(recipe => inWeek.has(recipe.id) && !nearby.has(recipe.id) && !requestedIds.has(recipe.id))
+  const shortRepeats = ranked.filter(recipe => nearby.has(recipe.id) && !requestedIds.has(recipe.id))
   const constraints = {...dietaryConstraints(input.profile.restrictions, day), maxMinutes: day.maxMinutes}
-  const selection = recommendMeal({
-    recipes: ranked,
-    servings: day.servings,
-    mealType: day.mealType,
-    favoriteRecipeIds: input.favoriteRecipeIds ?? [],
-    recentRecipeIds: unique([...recent.keys(), ...used, ...nearby]),
-    requestedRecipeIds: [...requestedIds, ...(singleDish ? [singleDish.id] : [])],
-    stapleRecipeId: mealStaple?.id,
-    excludedRecipeIds: needsRepeats ? [] : [...nearby].filter(id => !requestedIds.has(id)),
-    restrictions: constraints.restrictions,
-    constraints,
-    allowNewSuggestions: false,
-  })
+  const select = (pool: Recipe[], excluded: Recipe[]) => {
+    const lead = chooseLead(pool, requested, adjacentRoles)
+    const mealStaple = lead && dishRole(lead) === 'staple' && stapleKind(lead) === 'meal' ? lead : undefined
+    const singleDish = day.servings === 1 && !mealStaple ? lead : undefined
+    const selection = recommendMeal({
+      recipes: [...pool, ...excluded],
+      servings: day.servings,
+      mealType: day.mealType,
+      // The weekly ranking already accounts for favorites. In relaxed pools the meal engine's
+      // favorite bonus must leave unused dishes ahead of optional repeats of the same role.
+      favoriteRecipeIds: pool === unused ? input.favoriteRecipeIds ?? [] : [],
+      recentRecipeIds: unique([...recent.keys(), ...inWeek]),
+      requestedRecipeIds: [...requestedIds, ...(singleDish ? [singleDish.id] : [])],
+      stapleRecipeId: mealStaple?.id,
+      excludedRecipeIds: excluded.map(recipe => recipe.id),
+      restrictions: constraints.restrictions,
+      constraints,
+      allowNewSuggestions: false,
+    })
+    return {pool, mealStaple, singleDish, selection}
+  }
+  const outsideWindow = [...unused, ...longRepeats]
+  let best = select(unused, [...longRepeats, ...shortRepeats])
+  if (longRepeats.length) {
+    const alternative = select(outsideWindow, shortRepeats)
+    if (fillsMenuGap(best.selection, alternative.selection)) best = alternative
+  }
+  if (shortRepeats.length) {
+    const alternative = select([...outsideWindow, ...shortRepeats], [])
+    if (fillsMenuGap(best.selection, alternative.selection)) best = alternative
+  }
+  const {pool, mealStaple, singleDish, selection} = best
   const items = selection.items.map(({recipe, reason}) => {
     const explanation = requestedIds.has(recipe.id) ? '响应家人点菜'
       : leftovers.has(recipe.id) && !used.has(recipe.id) ? '优先安排已有剩菜'
-        : recipe === singleDish ? '本餐主菜，兼顾全周搭配' : reason
+        : recipe === singleDish ? '本餐主菜，兼顾全周搭配'
+          : favorites.has(recipe.id) && dishRole(recipe) !== 'staple' ? '符合家庭偏好' : reason
     return weeklyItem(recipe, day.servings, explanation)
   })
   const selected = new Set(items.map(item => item.recipeId))
@@ -316,13 +345,91 @@ function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput, rec
   const leadIndex = items.findIndex(item => item.recipeId === actualLead?.id)
   if (leadIndex > 0) items.unshift(...items.splice(leadIndex, 1))
 
-  const warnings = [...day.warnings, ...selection.warnings]
-  const repeated = items.filter(item => nearby.has(item.recipeId))
-  const repeatedRequests = repeated.filter(item => requestedIds.has(item.recipeId))
-  const repeatedSuggestions = repeated.filter(item => !requestedIds.has(item.recipeId))
-  if (repeatedRequests.length) warnings.push(`为保留家人点菜，以下菜谱在 3 天内重复：${repeatedRequests.map(item => item.title).join('、')}。`)
-  if (repeatedSuggestions.length) warnings.push(`可用菜谱不足，以下菜谱在 3 天内重复：${repeatedSuggestions.map(item => item.title).join('、')}。`)
-  return {...day, items, warnings, status: 'planned'}
+  return {...day, items, warnings: [...day.warnings, ...selection.warnings], status: 'planned'}
+}
+
+function isFixedDish(slot: DaySlot, recipeId: string): boolean {
+  return !slot.candidates.length || slot.requested.some(recipe => recipe.id === recipeId)
+}
+
+function replaceAvoidableRepeats(timeline: DaySlot[], recipes: Map<string, Recipe>): void {
+  type Position = {slot: DaySlot; itemIndex: number}
+  const assigned = new Map<string, Position>()
+  const repeats: Position[] = []
+  const reserved = new Set(timeline.flatMap(slot => slot.day.items
+    .filter(item => isFixedDish(slot, item.recipeId)).map(item => item.recipeId)))
+  for (const slot of timeline) {
+    slot.day.items.forEach(({recipeId}, itemIndex) => {
+      if (isFixedDish(slot, recipeId)) return
+      const position = {slot, itemIndex}
+      if (reserved.has(recipeId) || assigned.has(recipeId)) repeats.push(position)
+      else assigned.set(recipeId, position)
+    })
+  }
+
+  // Move earlier suggestions to compliant alternatives of the same role when a later
+  // date needs their recipe. A chain of replacements only takes effect if an unused dish ends it.
+  function assign(position: Position, seen: Set<string>): boolean {
+    const {slot, itemIndex} = position
+    const item = slot.day.items[itemIndex]
+    const kind = item.role === 'staple' ? stapleKind(recipes.get(item.recipeId)!) : undefined
+    for (const recipe of slot.candidates) {
+      if (reserved.has(recipe.id) || seen.has(recipe.id) || dishRole(recipe) !== item.role) continue
+      if (kind && stapleKind(recipe) !== kind) continue
+      if (slot.day.items.some((dish, i) => i !== itemIndex && dish.recipeId === recipe.id)) continue
+      seen.add(recipe.id)
+      const previous = assigned.get(recipe.id)
+      if (previous && !assign(previous, seen)) continue
+      assigned.set(recipe.id, position)
+      if (recipe.id !== item.recipeId) {
+        slot.day.items[itemIndex] = weeklyItem(recipe, item.servings, '兼顾全周搭配，避免菜谱重复')
+      }
+      return true
+    }
+    return false
+  }
+
+  for (const position of repeats) assign(position, new Set())
+}
+
+function warnAboutRepeats(timeline: DaySlot[]): void {
+  const occurrences = new Map<string, Array<{dayIndex: Weekday; fixed: boolean}>>()
+  for (const slot of timeline) {
+    for (const item of slot.day.items) {
+      const entries = occurrences.get(item.recipeId) ?? []
+      entries.push({dayIndex: slot.day.dayIndex, fixed: isFixedDish(slot, item.recipeId)})
+      occurrences.set(item.recipeId, entries)
+    }
+  }
+  for (const slot of timeline) {
+    if (!slot.candidates.length) continue
+    const {dayIndex, items, warnings} = slot.day
+    const requests: string[] = []
+    const longerGaps: string[] = []
+    const shorterGaps: string[] = []
+    for (const item of items) {
+      const overlaps = occurrences.get(item.recipeId)?.filter(other =>
+        other.dayIndex < dayIndex || (other.dayIndex > dayIndex && other.fixed))
+      if (!overlaps?.length) continue
+      if (isFixedDish(slot, item.recipeId)) requests.push(item.title)
+      else if (overlaps.some(other => Math.abs(other.dayIndex - dayIndex) <= REPEAT_WINDOW)) shorterGaps.push(item.title)
+      else longerGaps.push(item.title)
+    }
+    if (requests.length) warnings.push(`为保留家人点菜，以下菜谱本周重复：${requests.join('、')}。`)
+    if (longerGaps.length) warnings.push(`可用菜谱不足，以下菜谱本周重复（间隔超过 3 天）：${longerGaps.join('、')}。`)
+    if (shorterGaps.length) warnings.push(`可用菜谱不足，以下菜谱在 3 天内重复：${shorterGaps.join('、')}。`)
+  }
+}
+
+function fixedDayRepeatWarnings(timeline: DaySlot[]): string[] {
+  const fixedDishes = new Set<string>()
+  return timeline.filter(slot => !slot.candidates.length).flatMap(({day}) => {
+    const repeated = day.items.filter(item => fixedDishes.has(item.recipeId))
+    for (const item of day.items) fixedDishes.add(item.recipeId)
+    return repeated.length
+      ? [`${day.date} 为保留固定日菜单，以下菜谱本周重复：${repeated.map(item => item.title).join('、')}。`]
+      : []
+  })
 }
 
 function shoppingPreview(input: WeeklyPlanInput, recipes: Map<string, Recipe>, days: WeeklyDay[], id: string): ShoppingItem[] {
@@ -366,9 +473,12 @@ function buildWeek(input: WeeklyPlanInput, previous?: WeeklyPlan, affectedDates:
   for (const slot of timeline) {
     if (slot.candidates.length) slot.day = planDay(slot, timeline, input, recent)
   }
+  replaceAvoidableRepeats(timeline, recipes)
+  warnAboutRepeats(timeline)
   const id = previous?.id ?? `week_${input.spaceId}_${input.weekStart}`
   const days = timeline.map(slot => slot.day)
   const items = days.flatMap(day => day.items)
+  const warnings = days.flatMap(day => day.warnings.map(warning => `${day.date} ${warning}`))
   return {
     id,
     spaceId: input.spaceId,
@@ -376,7 +486,7 @@ function buildWeek(input: WeeklyPlanInput, previous?: WeeklyPlan, affectedDates:
     status: previous?.status ?? 'draft',
     days,
     shoppingPreview: shoppingPreview(input, recipes, days, id),
-    warnings: validStart ? days.flatMap(day => day.warnings.map(warning => `${day.date} ${warning}`))
+    warnings: validStart ? [...warnings, ...fixedDayRepeatWarnings(timeline)]
       : ['周起始日期无效，请填写 YYYY-MM-DD 格式的周一日期。'],
     stats: {
       plannedDays: days.filter(day => day.items.length).length,
