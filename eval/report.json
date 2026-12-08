@@ -1,0 +1,445 @@
+{
+  "fixture": {
+    "family": "徐家饭桌",
+    "members": 5,
+    "recipes": 35,
+    "memoryEvents": 15,
+    "memoryAsOf": "2026-11-30T00:00:00.000Z",
+    "weekStart": "2026-11-30"
+  },
+  "summary": {
+    "total": 12,
+    "passed": 11,
+    "failed": 1
+  },
+  "scenarios": [
+    {
+      "id": "memory-changes-dinner",
+      "title": "Food memory changes what gets recommended",
+      "input": "The same solo dinner for 赵宁 with three mains. Compare an empty history, the recorded peanut allergy alone, and four weeks of memory that include two recent dinners of 姜丝鸡片.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "Without history, the peanut dish is the first recommendation.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "The recorded allergy replaces the peanut dish with ginger chicken.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "With cooking history as well, perch leads and both peanut and recently cooked ginger chicken are absent.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "baseline": [
+          "01-peanut-chicken"
+        ],
+        "allergyOnly": [
+          "02-ginger-chicken"
+        ],
+        "fullMemory": [
+          "03-steamed-perch"
+        ],
+        "recentlyCooked": [
+          "veg-cabbage",
+          "02-ginger-chicken"
+        ]
+      },
+      "failureReason": null
+    },
+    {
+      "id": "recent-feedback-reranks",
+      "title": "Repeated swaps and ratings change the family favorite",
+      "input": "Compare the same two-main dinner using the November 15 memory snapshot and the November 30 snapshot. The family swapped 番茄牛肉 for 葱油鸡腿 twice and then rated both dishes.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "The old feedback favors tomato beef and the latest evidence records its reversal.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "The leading dinner changes from tomato beef to scallion chicken.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "initial": [
+          "04-tomato-beef"
+        ],
+        "updated": [
+          "05-scallion-chicken"
+        ],
+        "latestPreferences": [
+          {
+            "object": "番茄牛肉",
+            "predicate": "dislikes",
+            "evidenceCount": 3
+          },
+          {
+            "object": "葱油鸡腿",
+            "predicate": "likes",
+            "evidenceCount": 3
+          }
+        ]
+      },
+      "failureReason": null
+    },
+    {
+      "id": "unconfirmed-allergy",
+      "title": "A suspected shrimp allergy stays pending",
+      "input": "A voice note suggests 林禾 may be allergic to 虾. The family requests 蒜蓉蒸虾 on Monday with 林禾 present, before anyone confirms the suggestion.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "The exact suggestion is available for confirmation with its evidence and an explicit pending label.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "Shrimp remains eligible and is absent from the hard restrictions.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "pendingLine": "待确认(1)：林禾 虾 过敏",
+        "hardIngredients": [
+          "料酒",
+          "花生",
+          "辣椒"
+        ],
+        "shrimpIncluded": true
+      },
+      "failureReason": null
+    },
+    {
+      "id": "confirmed-allergy",
+      "title": "The confirmed allergy protects every dinner and the shopping list",
+      "input": "Plan all seven days with 赵宁 present. Family requests deliberately include a dish with whole peanuts and a tofu dish made with peanut oil. The control omits the allergy confirmation.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "Both deliberately unsafe requests reach the no-confirmation control and its shopping list.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "All seven protected dinners have food, with zero peanut dishes, ingredients, or shopping lines.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "controlPeanutShopping": [
+          "鸡胸肉",
+          "花生",
+          "黄瓜",
+          "米醋",
+          "玉米油",
+          "盐",
+          "小葱",
+          "豆腐",
+          "花生油"
+        ],
+        "plannedDays": 7,
+        "shoppingLineCount": 49,
+        "menuLeaks": [],
+        "shoppingLeaks": []
+      },
+      "failureReason": null
+    },
+    {
+      "id": "retracted-fact",
+      "title": "Removing an old avoidance restores a dinner option",
+      "input": "The family recorded a temporary 蘑菇 avoidance and removed it on November 20. Supply the previously stored confirmed fact on recompilation, and repeat the same two-dish choice.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "While the old restriction is active, cod replaces the otherwise eligible mushroom dish.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "After retraction, the stored fact cannot keep blocking the mushroom dish.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "before": [
+          "11-garlic-cod"
+        ],
+        "after": [
+          "06-mushroom-chicken"
+        ],
+        "storedStatus": "retracted"
+      },
+      "failureReason": null
+    },
+    {
+      "id": "seven-day-variety",
+      "title": "A well-stocked recipe library gives seven distinct dinners",
+      "input": "Two people eat together each night with 35 catalog recipes, the family memory and pantry hints, and no manual repeats or locks.",
+      "status": "FAIL",
+      "checks": [
+        {
+          "assertion": "All seven dates have a planned main, vegetable, soup, and staple for two.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "No dish repeats within three days.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "No dish repeats anywhere in this fully supplied week, as required by §5.",
+          "passed": false,
+          "failureReason": "Repeated 05-scallion-chicken (2026-11-30, 2026-12-04). Unused weekday mains that meet both diners’ restrictions: 02-ginger-chicken, 04-tomato-beef, 12-honey-wings, 13-steamed-meatball."
+        },
+        {
+          "assertion": "Re-running the same inputs returns the same plan and shopping preview.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "distinctDishes": 27,
+        "repeats": [
+          "05-scallion-chicken (2026-11-30, 2026-12-04)"
+        ],
+        "unusedWeekdayMains": [
+          "02-ginger-chicken",
+          "04-tomato-beef",
+          "12-honey-wings",
+          "13-steamed-meatball"
+        ],
+        "dinners": [
+          "2026-11-30 05-scallion-chicken, veg-bok-choy, soup-carrot, staple-rice",
+          "2026-12-01 veg-lotus, 03-steamed-perch, soup-luffa, staple-corn",
+          "2026-12-02 06-mushroom-chicken, veg-potato, soup-wakame, staple-brown-rice",
+          "2026-12-03 veg-cucumber, 07-steamed-shrimp, soup-winter-melon, staple-mantou",
+          "2026-12-04 05-scallion-chicken, veg-broccoli, soup-potato, staple-millet",
+          "2026-12-05 veg-spinach, 11-garlic-cod, soup-tomato-egg, staple-pumpkin",
+          "2026-12-06 10-braised-ribs, veg-eggplant, soup-yam, staple-sweet-potato"
+        ]
+      },
+      "failureReason": "Repeated 05-scallion-chicken (2026-11-30, 2026-12-04). Unused weekday mains that meet both diners’ restrictions: 02-ginger-chicken, 04-tomato-beef, 12-honey-wings, 13-steamed-meatball."
+    },
+    {
+      "id": "overtime-replan",
+      "title": "Overtime changes Wednesday alone",
+      "input": "A full family week includes a request for 24-minute 姜丝鸡片 on Wednesday. Overtime lowers only Wednesday’s per-dish limit from 30 to 15 minutes.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "Wednesday had the requested chicken before overtime and gets a real dinner within 15 minutes per dish afterwards.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "All other date records are identical, including their menus, servings, and warnings.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "changedDates": [
+          "2026-12-02"
+        ],
+        "before": [
+          "02-ginger-chicken",
+          "13-steamed-meatball",
+          "veg-spinach",
+          "soup-luffa",
+          "04-tomato-beef",
+          "staple-brown-rice"
+        ],
+        "after": [
+          "veg-spinach (10 min)"
+        ]
+      },
+      "failureReason": null
+    },
+    {
+      "id": "family-request",
+      "title": "Family requests are honored when dinner is safe",
+      "input": "Monday requests 清蒸鲈鱼 and 辣椒炒肉. 周敏, who avoids chili, is present for dinner.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "The compliant perch request is included and identified as a family request.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "Chili pork is excluded and its warning names the dish and the dietary conflict.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "selectedRecipes": [
+          "03-steamed-perch",
+          "05-scallion-chicken",
+          "veg-bok-choy",
+          "soup-carrot",
+          "06-mushroom-chicken",
+          "staple-rice"
+        ],
+        "excludedRequestWarning": "家人点菜未纳入：辣椒炒肉与家庭过敏或忌口限制冲突。"
+      },
+      "failureReason": null
+    },
+    {
+      "id": "locked-day",
+      "title": "A locked dinner stays fixed through ordinary edits and loses only an unsafe dish",
+      "input": "Before the allergy is recorded, lock Wednesday with 宫保鸡丁 and 姜丝鸡片 and keep the whole family present. Try a Wednesday time, servings, and menu edit, then replan with the confirmed peanut restriction.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "The original two-dish locked Wednesday is preserved field for field under an ordinary edit.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "Safety replan keeps the original lock, servings, and safe dish, and explains the vanished peanut dish.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "initial": [
+          "01-peanut-chicken",
+          "02-ginger-chicken"
+        ],
+        "afterRequestedEdit": [
+          "01-peanut-chicken",
+          "02-ginger-chicken"
+        ],
+        "afterSafetyEdit": [
+          "02-ginger-chicken"
+        ],
+        "removalWarning": "原菜谱已移除：宫保鸡丁与家庭过敏或忌口限制冲突。"
+      },
+      "failureReason": null
+    },
+    {
+      "id": "no-compliant-recipes",
+      "title": "An impossible dinner stays empty and explains why",
+      "input": "Compare a basket containing only the peanut dishes with a basket containing only a 50-minute stew for a 15-minute Wednesday slot.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "With only unsafe dishes, Wednesday remains enabled and empty, warns about the dietary conflict, and buys nothing.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "With only a slow stew, Wednesday remains enabled and empty, warns about the 15-minute limit, and buys nothing.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "dietary": [
+          "没有符合家庭过敏、忌口或本餐饮食要求的菜谱，请检查图鉴的完整食材记录。"
+        ],
+        "timing": [
+          "没有符合每道菜 15 分钟上限的可用菜谱，请调整时间或补充图鉴。"
+        ]
+      },
+      "failureReason": null
+    },
+    {
+      "id": "confirmed-menu-shopping",
+      "title": "Confirmed dinners and weekly shopping agree on ingredients and portions",
+      "input": "Lock and snapshot 番茄牛肉 for two on Monday and 番茄蛋花汤 for six on Tuesday. Wednesday is skipped despite a garlic-cod request. Both recipes in the active menu are written for four portions.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "The selected snapshots contain only the two locked menus, with 120 g and 240 g of tomato in their individual lists.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "The full shopping preview equals the combined confirmed snapshots, including quantities, units, status, and recipe sources.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "There are exactly five required lines with independently calculated totals. Cooking water and the skipped dinner add nothing.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "dailyTomatoGrams": [
+          120,
+          240
+        ],
+        "weeklyShoppingTotals": [
+          [
+            "牛肉",
+            160,
+            "g"
+          ],
+          [
+            "生姜",
+            6,
+            "g"
+          ],
+          [
+            "番茄",
+            360,
+            "g"
+          ],
+          [
+            "盐",
+            5,
+            "g"
+          ],
+          [
+            "鸡蛋",
+            3,
+            "个"
+          ]
+        ]
+      },
+      "failureReason": null
+    },
+    {
+      "id": "unverified-pantry",
+      "title": "A pantry guess leaves shopping quantities intact",
+      "input": "Lock 番茄牛肉 for five. A photo suggests 100 g of 西红柿 (a tomato alias), with low confidence. Compare the same menu with and without the hint.",
+      "status": "PASS",
+      "checks": [
+        {
+          "assertion": "The photo estimate is 100 g. The list still requires the full 300 g and marks tomato as needed.",
+          "passed": true,
+          "failureReason": null
+        },
+        {
+          "assertion": "The alias adds a verification note and otherwise the complete shopping list is identical.",
+          "passed": true,
+          "failureReason": null
+        }
+      ],
+      "observed": {
+        "photoEstimateGrams": 100,
+        "baselineGrams": 300,
+        "hintedGrams": 300,
+        "status": "needed",
+        "note": "家里可能有 · 请核对"
+      },
+      "failureReason": null
+    }
+  ]
+}
