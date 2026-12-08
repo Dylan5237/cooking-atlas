@@ -8,7 +8,7 @@
 
 ## 1. 结论
 
-**本地隔离体验验收通过；生产验收未通过，也不应现在宣称生产可用。**
+**本地隔离体验验收通过，真实 API + H5 浏览器端到端也通过；生产验收未通过，也不应现在宣称生产可用。**
 
 已跑通：
 
@@ -17,18 +17,30 @@
 → 采购清单 → 做饭/评分/剩菜反馈 → 更新家庭记忆
 ```
 
+真实链路（不是 mock）：试用登录 → 读取家庭/菜谱/记忆 → `POST /api/weekly/plan` → `PATCH /api/weekly/:id` → `POST /api/weekly/:id/confirm-day` → 采购持久化 → 刷新后恢复 → 做饭反馈写回 `/api/cooking-logs` 与 `/api/memory/events`。详见 [CHAMPION_E2E.md](CHAMPION_E2E.md)。
+
 体验入口（本机静态服务）：
 
 ```
-http://127.0.0.1:10087/
+http://127.0.0.1:10087/   纯本地 demo（localStorage）
+http://127.0.0.1:10088/   真实 API + H5（PGlite 隔离库）
 ```
 
 对应构建：
 
 ```bash
+# 纯本地 demo
 npm --workspace @cooking-atlas/miniprogram run build:h5:arena
 python -I -m http.server 10087 --directory apps/miniprogram/dist-h5
+
+# 真实 API 模式
+TARO_OUTPUT_ROOT=dist-h5-live TARO_APP_DEMO_MODE=false \
+TARO_APP_API_BASE_URL=http://127.0.0.1:3001 \
+  npm --workspace @cooking-atlas/miniprogram run build:h5
+python -I -m http.server 10088 --directory apps/miniprogram/dist-h5-live
 ```
+
+真实 API 的数据库/种子/逐步验收见 [CHAMPION_E2E.md](CHAMPION_E2E.md)。
 
 ## 2. 交付内容
 
@@ -73,7 +85,6 @@ UX 做饭反馈同时写 `CookingLog` 和 `FoodEvent`，API 规划上下文把�
 |---|---|---|
 | 待确认建议“在此设备移除”只存本机 | 换设备会再次出现 | Phase 1 增加共享 dismissal 路由或审计事件 |
 | H5 演示用 14 道样例菜 | 7 天必然出现重复并如实提示 | 演示真实感足够；真实家庭导入更多菜谱后自然缓解 |
-| 真实 API + UI 的浏览器联调只做了 mock 契约，不是端到端浏览器 | API 契约测试和 H5 本地循环分别通过，但未在同一浏览器里连真实 API | 下一步用独立测试库启动 API，做一次端到端验收 |
 | Docker 镜像未构建 | 本机无 Docker | 发布前在 CI/目标机验证 `apps/api/Dockerfile` |
 | 真实家庭试用未开始 | 没有真实留存/浪费数据 | 另行招募 6–8 户，签同意书，按方案 §8 执行 |
 
@@ -108,6 +119,26 @@ webpack 5.91.0 compiled with 4 warnings
 （4 个 Sass @import 弃用/体积警告，无错误）
 ```
 
+真实 API + H5 浏览器端到端：
+
+```text
+PGlite 127.0.0.1:55432
+API    127.0.0.1:3001
+H5     127.0.0.1:10088
+
+POST /api/auth/trial                       200
+GET  /api/recipes?spaceId=...              200（14 道）
+POST /api/weekly/plan                      200
+PATCH /api/weekly/:id（小满、妈妈出勤）      200
+POST /api/weekly/:id/confirm-day           200
+GET  /api/weekly?...（刷新后）              200，周一已确认/锁定
+POST /api/cooking-logs（多条）              200
+POST /api/memory/events（多条）             200
+GET  /api/memory/brief（更新后）            200
+```
+
+关键业务断言：奶奶不在家时含辣椒菜可入选；小满在场时花生仍被校验；采购数量未被库存推测扣减；刷新后计划、出勤、采购、做菜记录均保留。
+
 检测入口 bundle（输出到临时目录，未覆盖 `.arena-out`）：
 
 ```text
@@ -126,8 +157,8 @@ webpack 5.91.0 compiled with 4 warnings
 
 ### 不应现在宣称的
 
-- 不应宣称“真实家庭已在使用”：本轮只有样例家庭和离线评估。
-- 不应宣称“生产可用”：未连真实 API 做浏览器端到端，未构建 Docker，未做真实并发/隐私评审。
+- 不应宣称“真实家庭已在使用”：本轮只有样例家庭、离线评估和本机真实 API 端到端。
+- 不应宣称“生产可用”：真实 API + H5 只在本机隔离库验证，未构建 Docker，未做真实并发/隐私评审。
 - 不应把 H5 演示的 14 道菜重复提示当成产品缺陷；它是引擎如实提示菜谱不足。
 
 ### 下一步优先级
