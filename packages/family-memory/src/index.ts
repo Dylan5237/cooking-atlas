@@ -172,6 +172,14 @@ export type MemoryBrief = {
   pendingConfirmations: PendingConfirmation[]
   truncated: boolean
   overBudget: boolean
+  omitted: {
+    softPreferences: number
+    cooked: number
+    leftovers: number
+    pantry: number
+    notes: number
+    pendingConfirmations: number
+  }
   tokenEstimate: number
   tokenBudget: number
   trace: string[]
@@ -569,6 +577,8 @@ export function renderMemoryBrief(brief: MemoryBrief): string {
       `${memberLabel(item.subject, item.memberName)} ${item.ingredient} ${item.restrictionType === 'allergy' ? '过敏' : '忌口'}`,
     ).join('；')}`)
   }
+  const omitted = Object.values(brief.omitted).reduce((sum, count) => sum + count, 0)
+  if (omitted) lines.push(`（另有 ${omitted} 条记忆未展示）`)
   return lines.join('\n')
 }
 
@@ -843,12 +853,14 @@ export function compileFamilyMemory(input: CompileMemoryInput): CompiledMemory {
   }
 
   const buildBrief = (limits: BriefLimits): MemoryBrief => {
-    const truncated = softPreferences.length > limits.soft
-      || recent.cooked.length > limits.cooked
-      || recent.leftovers.length > limits.leftovers
-      || pantry.length > limits.pantry
-      || rhythm.notes.length > limits.notes
-      || pendingConfirmations.length > limits.pending
+    const omitted = {
+      softPreferences: Math.max(0, softPreferences.length - limits.soft),
+      cooked: Math.max(0, recent.cooked.length - limits.cooked),
+      leftovers: Math.max(0, recent.leftovers.length - limits.leftovers),
+      pantry: Math.max(0, pantry.length - limits.pantry),
+      notes: Math.max(0, rhythm.notes.length - limits.notes),
+      pendingConfirmations: Math.max(0, pendingConfirmations.length - limits.pending),
+    }
     return {
       version: 1,
       spaceId,
@@ -863,8 +875,9 @@ export function compileFamilyMemory(input: CompileMemoryInput): CompiledMemory {
       pantry: pantry.slice(0, limits.pantry),
       rhythm: {defaultServings: rhythm.defaultServings, notes: rhythm.notes.slice(0, limits.notes)},
       pendingConfirmations: pendingConfirmations.slice(0, limits.pending),
-      truncated,
+      truncated: Object.values(omitted).some(count => count > 0),
       overBudget: false,
+      omitted,
       tokenEstimate: 0,
       tokenBudget,
       trace: [...trace],

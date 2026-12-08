@@ -139,6 +139,8 @@ describe('家庭饮食记忆编译器', () => {
     expect(result.brief.hardConstraints).toHaveLength(1)
     expect(result.brief.hardConstraints[0].ingredient).toBe('花生')
     expect(result.brief.truncated).toBe(true)
+    expect(result.brief.omitted.softPreferences).toBeGreaterThan(0)
+    expect(renderMemoryBrief(result.brief)).toContain('另有')
     expect(result.brief.tokenEstimate).toBeLessThanOrEqual(300)
     expect(result.brief.tokenEstimate).toBe(estimateTokens(renderMemoryBrief(result.brief)))
     expect(result.brief.softPreferences.length).toBeLessThan(100)
