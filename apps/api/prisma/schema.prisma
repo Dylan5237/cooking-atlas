@@ -32,6 +32,11 @@ model FamilySpace {
  mealPlans MealPlan[]
  shoppingLists ShoppingList[]
  cookingLogs CookingLog[]
+ foodEvents FoodEvent[]
+ familyFacts FamilyFact[]
+ memoryAuditLogs MemoryAuditLog[]
+ weeklyTables WeeklyTable[]
+ pantryItems PantryItem[]
 }
 model FamilyMembership {
  id String @id @default(cuid())
@@ -106,10 +111,15 @@ model MealPlan {
  confirmedById String?
  createdAt DateTime @default(now())
  confirmedAt DateTime?
+ weeklyTableId String?
+ dayIndex Int?
+ mealDate DateTime? @db.Date
  space FamilySpace @relation(fields:[spaceId],references:[id],onDelete:Cascade)
+ weeklyTable WeeklyTable? @relation(fields:[weeklyTableId],references:[id],onDelete:SetNull)
  shoppingLists ShoppingList[]
  cookingLogs CookingLog[]
  @@index([spaceId,status,createdAt])
+ @@unique([spaceId,weeklyTableId,dayIndex])
 }
 model ShoppingList {
  id String @id @default(cuid())
@@ -137,4 +147,92 @@ model CookingLog {
  space FamilySpace @relation(fields:[spaceId],references:[id],onDelete:Cascade)
  mealPlan MealPlan? @relation(fields:[mealPlanId],references:[id],onDelete:SetNull)
  @@index([spaceId,cookedAt])
+}
+
+model FoodEvent {
+  id         String   @id @default(cuid())
+  spaceId    String
+  actorId    String?
+  type       String
+  occurredAt DateTime
+  payload    Json
+  source     String
+  confidence Float?
+  createdAt  DateTime @default(now())
+  space      FamilySpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, occurredAt])
+}
+
+model FamilyFact {
+  id               String   @id @default(cuid())
+  spaceId          String
+  subject          String
+  predicate        String
+  object           String
+  confidence       Float
+  evidenceEventIds Json
+  lastSeenAt       DateTime
+  lastConfirmedAt  DateTime?
+  expiresAt        DateTime?
+  visibility       String   @default("family")
+  status           String   @default("active")
+  confirmedByUser  Boolean  @default(false)
+  severity         String?
+  source           String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  space            FamilySpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, status, predicate])
+  @@unique([spaceId, subject, predicate, object])
+}
+
+model MemoryAuditLog {
+  id        String   @id @default(cuid())
+  spaceId   String
+  actorId   String
+  action    String
+  factId    String?
+  detail    Json
+  createdAt DateTime @default(now())
+  space     FamilySpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, createdAt])
+}
+
+model WeeklyTable {
+  id             String   @id @default(cuid())
+  spaceId        String
+  weekStart      DateTime @db.Date
+  status         String   @default("draft")
+  theme          String?
+  days           Json
+  shoppingListId String?
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  version        Int      @default(1)
+  space          FamilySpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  mealPlans      MealPlan[]
+
+  @@index([spaceId, weekStart])
+}
+
+model PantryItem {
+  id             String   @id @default(cuid())
+  spaceId        String
+  name           String
+  normalizedName String
+  quantity       Float?
+  unit           String
+  confidence     Float
+  source         String
+  addedAt        DateTime @default(now())
+  lastSeenAt     DateTime
+  expiresAt      DateTime?
+  status         String   @default("available")
+  space          FamilySpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@unique([spaceId, normalizedName, unit])
 }

@@ -203,6 +203,17 @@ export type WeeklyPlan = {
 - 写操作写 `MemoryAuditLog`；审计 detail 不含完整对话/图片 URL。
 - 保留现有 API 契约；新增测试不能依赖公网/S3（记忆与周计划测试不碰上传接口）。
 
+客户端接口约定：
+
+- 所有写请求在 JSON 中传 `spaceId`；查询在 URL 中传 `spaceId`，列表直接返回数组。`GET /api/memory/brief` 直接返回 `MemoryBrief`。
+- 事件写入传 `type`、`source`、`payload`，可选 `occurredAt`、`confidence`。`payload` 为 JSON 对象，最多 16 KiB。`restriction_change` 仅记录建议，掌勺者通过事实接口确认。
+- 事实写入传 `subject`、`predicate`、`object`，可选 `evidenceEventIds`、`confidence`、`visibility`、`source`、`severity`、`expiresAt`。确认过敏/忌口须显式传 `confirmedByUser: true`；待确认过敏/忌口从简报的 `pendingConfirmations` 读取。
+- 事实 PATCH 使用 `action: 'confirm' | 'retract' | 'update'`。`confirm` 同时传 `confirmedByUser: true`；`update` 可改软偏好的 `object`、`confidence`、`visibility` 和 `expiresAt`。`cook_only` 事实仅掌勺者可直接查询，周计划仍应用这些事实中的已确认硬约束。
+- 生成周计划传周一 `weekStart`、可选 `theme` 与 `days: DayRequest[]`，省略日期使用默认安排。GET 可用 `weekStart` 筛选，返回最近创建的周计划在前（跨周按 `weekStart` 倒序）。生成、调整和重排返回 `WeeklyPlan` 与数据库元数据；数据库 `WeeklyTable.days` 保存日期请求、日期结果、食材快照和预览，客户端读取的 `days` 是七天数组。
+- 周计划 PATCH 传 `date` 和要改的 `DayRequest` 字段。`locked: true` 锁住该日现有菜单；`locked: false` 解锁，可同时传 `enabled: false` 等调整。重排传 `affectedDates`，跳过锁定和已确认日。确认传 `date`，返回 `{mealPlan, shoppingList, weekly}`。已确认日在 `weekly.days` 中带 `confirmedMealPlanId` 与 `shoppingListId`，重复确认返回同一菜单与采购清单。周计划修改可带当前 `version`，过期版本返回 409。
+- 重排时也会复核已有的未确认菜单。新硬约束与已排菜品冲突时，从菜单和采购预览中移除冲突项，保留提示；历史已确认菜单可通过原单回查。确认日菜单的食材与份量取自原周计划快照，确认前复核最新硬约束。
+- 周引擎集成使用 `@cooking-atlas/weekly-planner` 的 `planWeek(input)` 与 `replanWeek(input, previous, affectedDates)`，签名见 §2。工作区尚未安装该包时，生成、调整和重排返回 `503 WEEKLY_PLANNER_UNAVAILABLE`，已保存计划仍可查询和确认。
+
 ### 3.3 本地测试数据库
 
 当前机器没有 Docker/Postgres。已在本机验证可用的隔离方案：
@@ -234,6 +245,7 @@ NODE_ENV=development
 ```
 
 - 迁移/测试前必须打印并确认 `DATABASE_URL` 主机是 `127.0.0.1:55432`，不是生产/参赛库。
+- PGlite socket 的多连接会共用 prepared statement 名称；API 测试的 URL 加 `&pgbouncer=true&connection_limit=1`，Vitest 加 `--no-file-parallelism`。
 - 不提交 `.env`、PGlite 数据目录或 token。
 - 如果 PGlite 对某个 Prisma 查询不兼容，记录具体 SQL/错误，改用契约级 fake 或缩小测试范围；不要切到生产库。
 
@@ -300,7 +312,7 @@ npx vitest run packages/weekly-planner packages/family-memory packages/family-ag
 npm run eval:champion
 
 # API（PGlite 已启动并迁移）
-cd apps/api && npx vitest run test/memory.test.ts test/weekly.test.ts
+cd apps/api && npx vitest run test/memory.test.ts test/weekly.test.ts --no-file-parallelism
 
 # 小程序
 npx vitest run apps/miniprogram
