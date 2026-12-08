@@ -7,7 +7,10 @@ import {
   appendCookingMemory, changeWeekDay, confirmWeekDay, cookingMemoryEvents, createWeek, loadFamilyMemory,
   loadWeek, resolveSuggestion,
 } from '../src/services/weekly'
-import {currentWeekStart, dayConfirmation, displayShoppingHint, filterPending, suggestionFact, weekCells} from '../src/services/weeklyUi'
+import {
+  currentWeekStart, dayConfirmation, displayShoppingHint, filterPending, parsePresentMembers, suggestionFact, weekCells,
+} from '../src/services/weeklyUi'
+import type {HardConstraint} from '@cooking-atlas/family-memory'
 import type {TableDay} from '../src/services/weeklyUi'
 
 const storage = vi.hoisted(() => new Map<string, unknown>())
@@ -49,11 +52,56 @@ describe('weekly menu and family memory', () => {
     const plan = await createWeek(spaceId, start)
     const day = {...plan.days[0], mealType: 'lunch' as const, presentMemberNames: ['小满']}
     const {brief} = compileDemoMemory(demoMemoryFixture(now), now)
-    const input = dayConfirmation(day, brief.hardConstraints)
+    const household: HardConstraint = {subject: 'family', predicate: 'avoid', ingredient: '芝麻', source: 'confirmed_fact'}
+    const restrictions = [...brief.hardConstraints, household]
+    const input = dayConfirmation(day, restrictions)
     expect(input).toMatchObject({title: `${start} 午餐`, mealType: 'lunch', servings: 4,
-      recipeIds: day.items.map(item => item.recipeId), constraints: {restrictions: ['花生']}})
+      recipeIds: day.items.map(item => item.recipeId), constraints: {restrictions: ['花生', '芝麻']}})
+    expect(dayConfirmation({...day, presentMemberNames: undefined}, restrictions).constraints.restrictions).toEqual(
+      expect.arrayContaining(['花生', '辣椒', '芝麻']))
+    expect(dayConfirmation({...day, presentMemberNames: []}, restrictions).constraints.restrictions).toEqual(['芝麻'])
     expect(Object.values(input.portions)).toEqual(day.items.map(item => item.servings))
     expect(() => dayConfirmation({...day, enabled: false}, [])).toThrow()
+  })
+
+  it('parses attendance separated by commas, 顿号 or whitespace and treats blank input as the whole family', () => {
+    expect(parsePresentMembers('')).toBeUndefined()
+    expect(parsePresentMembers(' 、,， \t ')).toBeUndefined()
+    expect(parsePresentMembers(' 小满,妈妈、奶奶 爸爸，外公\t外婆、妈妈 ')).toEqual(
+      ['小满', '妈妈', '奶奶', '爸爸', '外公', '外婆'])
+    expect(parsePresentMembers('Ａｎｎ ann')).toEqual(['Ａｎｎ'])
+  })
+
+  it('persists attendance and restores all family restrictions when the field is cleared offline', async () => {
+    const draft = await createWeek(spaceId, start)
+    const scoped = await changeWeekDay(draft, start, {
+      maxMinutes: 60, presentMemberNames: parsePresentMembers('妈妈'), requestedRecipeIds: ['r14'],
+    })
+    expect(scoped.days[0].items.map(item => item.recipeId)).toContain('r14')
+    expect((await loadWeek(spaceId, start))?.days[0].presentMemberNames).toEqual(['妈妈'])
+    const allFamily = await changeWeekDay(scoped, start, {presentMemberNames: parsePresentMembers(' ')})
+    expect(allFamily.days[0].presentMemberNames).toBeUndefined()
+    expect(allFamily.days[0].items.map(item => item.recipeId)).not.toContain('r14')
+    expect((await loadWeek(spaceId, start))?.days[0].presentMemberNames).toBeUndefined()
+  })
+
+  it('includes names, an explicit clear, or no attendance key in the API patch as appropriate', async () => {
+    const draft = await createWeek(spaceId, start)
+    const scoped = await changeWeekDay(draft, start, {presentMemberNames: ['妈妈']})
+    vi.stubEnv('TARO_APP_DEMO_MODE', 'false')
+    storage.set('cooking-atlas-active-space', spaceId)
+    vi.mocked(Taro.request)
+      .mockResolvedValueOnce({statusCode: 200, data: scoped} as any)
+      .mockResolvedValueOnce({statusCode: 200, data: draft} as any)
+      .mockResolvedValueOnce({statusCode: 200, data: scoped} as any)
+    await changeWeekDay(draft, start, {presentMemberNames: parsePresentMembers('妈妈')})
+    await changeWeekDay(scoped, start, {presentMemberNames: parsePresentMembers('')})
+    await changeWeekDay(scoped, start, {servings: 3})
+    expect(vi.mocked(Taro.request).mock.calls.map(([request]) => request.data)).toEqual([
+      {spaceId, version: draft.version, date: start, presentMemberNames: ['妈妈']},
+      {spaceId, version: scoped.version, date: start, presentMemberNames: null},
+      {spaceId, version: scoped.version, date: start, servings: 3},
+    ])
   })
 
   it('filters only confirmed or dismissed suggestions without treating pending milk as a restriction', () => {

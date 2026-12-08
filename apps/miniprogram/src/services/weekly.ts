@@ -15,7 +15,7 @@ import type {TableDay, TableWeek} from './weeklyUi'
 
 export type MemoryView = {brief: MemoryBrief; facts: FamilyFactInput[]; pending: PendingConfirmation[]}
 export type MemorySetup = {servings: number; maxMinutes: number; memberName: string; ingredient: string}
-export type DayChange = Pick<DayRequest, 'servings' | 'maxMinutes' | 'enabled' | 'mealType' | 'requestedRecipeIds'> & {
+export type DayChange = Pick<DayRequest, 'servings' | 'maxMinutes' | 'enabled' | 'mealType' | 'requestedRecipeIds' | 'presentMemberNames'> & {
   locked?: boolean
 }
 type NewFoodEvent = Omit<FoodEvent, 'id' | 'actorId'>
@@ -255,7 +255,12 @@ export async function changeWeekDay(plan: TableWeek, date: string, change?: DayC
   const versioned = {spaceId: plan.spaceId, version: plan.version}
   const path = '/api/weekly/' + encodeURIComponent(plan.id)
   if (!isDemoMode()) {
-    const result = change ? await weeklyRequest<TableWeek>(path, 'PATCH', {...versioned, date, ...change})
+    // A missing JSON field leaves the saved attendance intact. Null clears a previous selection.
+    const clearsAttendance = change && 'presentMemberNames' in change && change.presentMemberNames === undefined &&
+      plan.days.find(day => day.date === date)?.presentMemberNames !== undefined
+    const result = change ? await weeklyRequest<TableWeek>(path, 'PATCH', {
+      ...versioned, date, ...change, ...(clearsAttendance && {presentMemberNames: null}),
+    })
       : await weeklyRequest<TableWeek>(path + '/replan', 'POST', {...versioned, affectedDates: [date]})
     return readWeeklyResponse(result, plan.spaceId)
   }

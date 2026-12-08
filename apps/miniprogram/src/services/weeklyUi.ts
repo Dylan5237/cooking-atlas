@@ -27,8 +27,20 @@ export function weekCells(weekStart: string, days: TableDay[] = []) {
   })
 }
 
+const memberKey = (name: string) => name.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+
+export function parsePresentMembers(text: string): string[] | undefined {
+  const members = new Map<string, string>()
+  for (const name of text.split(/[,，、\s]+/).filter(Boolean)) {
+    const key = memberKey(name)
+    if (!members.has(key)) members.set(key, name)
+  }
+  return members.size ? [...members.values()] : undefined
+}
+
 export function dayConfirmation(day: TableDay, restrictions: MemoryBrief['hardConstraints']) {
   if (!day.enabled || !day.items.length) throw new Error('请先给这一天安排菜谱。')
+  const present = day.presentMemberNames && new Set(day.presentMemberNames.map(memberKey))
   return {
     title: `${day.date} ${day.mealType === 'lunch' ? '午餐' : '晚餐'}`,
     mealType: day.mealType,
@@ -37,8 +49,10 @@ export function dayConfirmation(day: TableDay, restrictions: MemoryBrief['hardCo
     portions: Object.fromEntries(day.items.map(item => [item.recipeId, item.servings])),
     constraints: {
       maxMinutes: day.maxMinutes,
-      restrictions: restrictions.filter(item => !item.memberName || !day.presentMemberNames ||
-        day.presentMemberNames.includes(item.memberName)).map(item => item.ingredient),
+      restrictions: restrictions.filter(item => {
+        const member = memberKey(item.memberName ?? '')
+        return !present || !member || present.has(member)
+      }).map(item => item.ingredient),
     },
   }
 }
