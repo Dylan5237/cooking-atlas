@@ -7,7 +7,7 @@ const dates = [
   '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31',
   '2027-01-01', '2027-01-02', '2027-01-03',
 ]
-const [monday, tuesday, wednesday, thursday, , saturday, sunday] = dates
+const [monday, tuesday, wednesday, thursday, friday, saturday, sunday] = dates
 const restrictions: WeeklyPlanInput['profile']['restrictions'] = [
   {memberName: '小安', ingredient: '牛奶', type: 'allergy', severity: 'strict'},
   {memberName: '阿林', ingredient: '辣椒', type: 'avoid', severity: 'mild'},
@@ -138,23 +138,44 @@ describe('weekly planner', () => {
     expect(ids(plan.days[0])).toEqual(['b'])
   })
 
-  it('keeps each recipe out of the three dates on either side when the pool permits', () => {
-    const {days} = planWeek(input())
-    for (const day of days) {
-      const nextThree = days.slice(day.dayIndex + 1, day.dayIndex + 4).flatMap(ids)
-      expect(ids(day).filter(id => nextThree.includes(id))).toEqual([])
-    }
+  it('serves 28 distinct dishes across all four roles even with strong favorites', () => {
+    const favoriteRecipeIds = ['dish-0-0', 'dish-1-0', 'dish-2-0', 'dish-3-0']
+    const pantryNames = favoriteRecipeIds.map(id => `食材-${id}`)
+    const plan = planWeek(input({favoriteRecipeIds, pantryNames}))
+    const allIds = plan.days.flatMap(ids)
+    expect(allIds).toHaveLength(28)
+    expect(new Set(allIds).size).toBe(allIds.length)
+    expect(ids(plan.days[0])).toEqual(expect.arrayContaining(favoriteRecipeIds))
+    expect(plan.warnings.join(' ')).not.toContain('重复')
   })
 
-  it('saves a tight future day’s only eligible recipe for that day', () => {
+  it('saves a tight future day’s only eligible recipe even beyond the three-day window', () => {
     const recipes = [recipe('fast'), recipe('slow', '荤菜', [ingredient('牛肉')], {cookingMinutes: 25})]
     const {days} = planWeek(input({
       recipes, favoriteRecipeIds: ['fast'],
-      days: onlyDays({date: monday, servings: 1}, {date: wednesday, maxMinutes: 20, servings: 1}),
+      days: onlyDays({date: monday, servings: 1}, {date: friday, maxMinutes: 20, servings: 1}),
     }))
     expect(ids(days[0])).toEqual(['slow'])
-    expect(ids(days[2])).toEqual(['fast'])
-    expect(days.flatMap(day => day.warnings).join(' ')).not.toContain('3 天内重复')
+    expect(ids(days[4])).toEqual(['fast'])
+    expect(days.flatMap(day => day.warnings).join(' ')).not.toContain('重复')
+  })
+
+  it('reassigns earlier flexible dishes when later tight menus need their recipes', () => {
+    const recipes = [
+      recipe('a-fast'), recipe('b-fast'),
+      recipe('c-slow', '荤菜', [ingredient('牛肉')], {cookingMinutes: 25}),
+      recipe('d-slow', '荤菜', [ingredient('猪肉')], {cookingMinutes: 25}),
+    ]
+    const plan = planWeek(input({
+      recipes, favoriteRecipeIds: ['a-fast', 'b-fast'],
+      days: onlyDays(
+        {date: monday, servings: 1}, {date: tuesday, servings: 1},
+        {date: friday, servings: 1, maxMinutes: 15}, {date: saturday, servings: 1, maxMinutes: 15},
+      ),
+    }))
+    expect(new Set(plan.days.slice(0, 2).flatMap(ids))).toEqual(new Set(['c-slow', 'd-slow']))
+    expect(new Set(plan.days.slice(4, 6).flatMap(ids))).toEqual(new Set(['a-fast', 'b-fast']))
+    expect(plan.warnings.join(' ')).not.toContain('重复')
   })
 
   it('varies the lead role while leaving the other roles available for sides', () => {
@@ -171,6 +192,22 @@ describe('weekly planner', () => {
     expect(plan.days[1].warnings.join(' ')).toContain('3 天内重复')
     expect(plan.days[1].warnings.join(' ')).toContain('未达到建议菜品数量')
     expect(plan.warnings.some(warning => warning.startsWith(tuesday) && warning.includes('3 天内重复'))).toBe(true)
+  })
+
+  it('relaxes the weekly exclusion for a scarce staple and keeps the other dishes unique', () => {
+    const recipes = library.filter(recipe => !['dish-3-4', 'dish-3-5', 'dish-3-6'].includes(recipe.id))
+    const {days, warnings} = planWeek(input({recipes, favoriteRecipeIds: ['dish-0-0', 'dish-3-3']}))
+    const nonStapleIds = days.flatMap(day => day.items.filter(item => item.role !== 'staple').map(item => item.recipeId))
+    expect(nonStapleIds).toHaveLength(21)
+    expect(new Set(nonStapleIds).size).toBe(nonStapleIds.length)
+    for (const day of days) {
+      const staples = day.items.filter(item => item.role === 'staple').map(item => item.recipeId)
+      const nextThree = days.slice(day.dayIndex + 1, day.dayIndex + 4).flatMap(ids)
+      expect(staples).toHaveLength(1)
+      expect(nextThree).not.toContain(staples[0])
+    }
+    expect(days[4].warnings.join(' ')).toContain('本周重复（间隔超过 3 天）')
+    expect(warnings.join(' ')).not.toContain('3 天内重复')
   })
 
   it('reserves a later compliant request and includes compliant requests beyond the usual dish count', () => {
@@ -206,11 +243,11 @@ describe('weekly planner', () => {
     const requestedRecipeIds = ['a']
     const {days} = planWeek(input({
       recipes: [recipe('a'), recipe('b')],
-      days: onlyDays({date: monday, requestedRecipeIds}, {date: tuesday, requestedRecipeIds}),
+      days: onlyDays({date: monday, requestedRecipeIds, servings: 1}, {date: friday, requestedRecipeIds, servings: 1}),
     }))
     expect(ids(days[0])).toContain('a')
-    expect(ids(days[1])).toContain('a')
-    expect(days[1].warnings.join(' ')).toContain('为保留家人点菜')
+    expect(ids(days[4])).toContain('a')
+    expect(days[4].warnings.join(' ')).toContain('为保留家人点菜')
   })
 
   it('uses favorites, household tastes, dislikes and recent history as soft ranking signals', () => {
@@ -271,6 +308,33 @@ describe('weekly planner', () => {
     expect(current.stats.lockedDays).toBe(1)
     expect(current.id).toBe(previous.id)
     expect(current.version).toBe(previous.version + 1)
+  })
+
+  it('keeps repeated fixed menus and warns on the week without changing preserved day records', () => {
+    const lockedRecipeIds = ['dish-0-0']
+    const base = input({days: onlyDays({date: monday, lockedRecipeIds}, {date: sunday, lockedRecipeIds})})
+    const previous = planWeek(base)
+    const current = replanWeek(base, {...previous, status: 'confirmed'}, [sunday])
+    expect(ids(previous.days[0])).toEqual(lockedRecipeIds)
+    expect(ids(previous.days[6])).toEqual(lockedRecipeIds)
+    expect(previous.warnings).toContainEqual(expect.stringContaining('为保留固定日菜单，以下菜谱本周重复：dish-0-0'))
+    expect(current.days).toEqual(previous.days)
+    expect(current.warnings).toEqual(previous.warnings)
+  })
+
+  it('avoids dishes on distant unaffected days during a local replan', () => {
+    const base = input({
+      recipes: ['a', 'b', 'c'].map(id => recipe(id)),
+      days: onlyDays(
+        {date: monday, servings: 1, lockedRecipeIds: ['a']},
+        {date: tuesday, servings: 1, lockedRecipeIds: ['b']},
+        {date: sunday, servings: 1},
+      ),
+    })
+    const previous = planWeek(base)
+    const current = replanWeek({...base, favoriteRecipeIds: ['a', 'b']}, previous, [sunday])
+    expect(ids(current.days[6])).toEqual(['c'])
+    expect(current.days.slice(0, 6)).toEqual(previous.days.slice(0, 6))
   })
 
   it('revalidates locked and unaffected days against saved attendance and uses current attendance on recalculated days', () => {
