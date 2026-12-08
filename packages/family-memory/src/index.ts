@@ -202,6 +202,7 @@ export type CompiledMemory = {
   facts: FamilyFact[]
   derivedFacts: FamilyFact[]
   pendingConfirmations: PendingConfirmation[]
+  recentRecipeFrequency: Record<string, number>
 }
 
 export type MemoryCompilerOptions = {
@@ -603,6 +604,7 @@ export function compileFamilyMemory(input: CompileMemoryInput): CompiledMemory {
   if (nowTime === undefined) throw new Error('now 不是有效时间')
   const nowIso = new Date(nowTime).toISOString()
   const recentDays = Math.max(1, Math.min(365, Math.floor(input.recentDays ?? MEMORY_BRIEF_RECENT_DAYS)))
+  const cutoff = nowTime - recentDays * DAY_MS
   const ttlDays = Math.max(1, Math.min(3650, Math.floor(input.softFactTtlDays ?? SOFT_FACT_TTL_DAYS)))
   const tokenBudget = Math.max(50, Math.min(4000, Math.floor(input.tokenBudget ?? MEMORY_BRIEF_TOKEN_BUDGET)))
   const trace: string[] = []
@@ -610,6 +612,7 @@ export function compileFamilyMemory(input: CompileMemoryInput): CompiledMemory {
   const events = normalizeEvents(input.events, spaceId, trace)
   const soft = new Map<string, SoftAccumulator>()
   const cooked = new Map<string, RecentHit>()
+  const cookedFrequency = new Map<string, number>()
   const leftovers = new Map<string, RecentHit>()
   const restrictions = new Map<string, {draft: RestrictionDraft; event: ValidEvent}>()
 
@@ -657,7 +660,13 @@ export function compileFamilyMemory(input: CompileMemoryInput): CompiledMemory {
         addSoft('family', score >= 4 ? 'likes' : 'dislikes', ref.title ?? `菜谱:${ref.recipeId}`, 0.7, event)
       }
     } else if (event.type === 'cook') {
-      addRecent(cooked, directRecipeRef(payload), event)
+      const confirmed = bool(payload.confirmedByUser) ?? bool(payload.confirmed)
+      if (confirmed !== false && event.time >= cutoff && event.time <= nowTime) {
+        const recipe = directRecipeRef(payload)
+        addRecent(cooked, recipe, event)
+        const recipeId = recipe?.recipeId
+        if (recipeId) cookedFrequency.set(recipeId, (cookedFrequency.get(recipeId) ?? 0) + 1)
+      }
     } else if (event.type === 'leftover') {
       addRecent(leftovers, directRecipeRef(payload), event)
     } else if (event.type === 'restriction_change') {
@@ -793,7 +802,6 @@ export function compileFamilyMemory(input: CompileMemoryInput): CompiledMemory {
     lastSeenAt: fact.lastSeenAt,
   })).sort(sortSoftPreferences)
 
-  const cutoff = nowTime - recentDays * DAY_MS
   const recentHits = (map: Map<string, RecentHit>) => [...map.values()]
     .filter(hit => hit.time >= cutoff)
     .sort((a, b) => b.time - a.time || compareText(a.recipeId, b.recipeId))
@@ -895,7 +903,7 @@ export function compileFamilyMemory(input: CompileMemoryInput): CompiledMemory {
   if (!brief) throw new Error('无法生成记忆简报')
   brief.trace.push(`tokenEstimate:${brief.tokenEstimate}/${tokenBudget} truncated:${brief.truncated} overBudget:${brief.overBudget}`)
 
-  return {brief, facts, derivedFacts, pendingConfirmations}
+  return {brief, facts, derivedFacts, pendingConfirmations, recentRecipeFrequency: Object.fromEntries(cookedFrequency)}
 }
 
 /**

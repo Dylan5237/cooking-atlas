@@ -46,6 +46,14 @@ it('keeps event suggestions pending and audits owner confirmation and retraction
   const brief = async () => (await f.request('GET', `${briefPath}?spaceId=${f.a}`, f.member)).body
   expect(await brief()).toMatchObject({hardConstraints: [], pendingConfirmations: [{ingredient: '鸡蛋'}]})
 
+  // An imported unconfirmed fact must not resolve a pending event suggestion.
+  const unconfirmed = await f.prisma.familyFact.create({data: {
+    spaceId: f.a, subject: 'family', predicate: 'avoid', object: '鸡蛋', confidence: 1,
+    source: 'import', lastSeenAt: new Date(), evidenceEventIds: [suggested.body.id],
+  }})
+  expect(await brief()).toMatchObject({hardConstraints: [], pendingConfirmations: [{ingredient: '鸡蛋'}]})
+  await f.prisma.familyFact.delete({where: {id: unconfirmed.id}})
+
   const fact = await f.request('POST', factPath, f.owner, {
     spaceId: f.a, subject: 'family', predicate: 'avoid', object: '鸡蛋', confirmedByUser: true, evidenceEventIds: [suggested.body.id],
   })
@@ -66,14 +74,19 @@ it('keeps event suggestions pending and audits owner confirmation and retraction
   expect(JSON.stringify(audit.body)).not.toMatch(/家庭完整对话样例|https:\/\//)
 })
 
-it('keeps unconfirmed stored preferences out of the brief and hides cook-only facts from members', async () => {
+it('shows unconfirmed preferences as low-confidence soft signals and respects cook-only visibility', async () => {
   const soft = await f.request('POST', factPath, f.member, {spaceId: f.a, subject: 'family', predicate: 'likes', object: '土豆'})
   expect(soft.status).toBe(200)
   const brief = async (token: string) => (await f.request('GET', `${briefPath}?spaceId=${f.a}`, token)).body
-  expect((await brief(f.member)).softPreferences).toEqual([])
+  const memberBrief = await brief(f.member)
+  expect(memberBrief.softPreferences).toMatchObject([{object: '土豆', confidence: 0.5}])
+  expect(memberBrief.hardConstraints).not.toContainEqual(expect.objectContaining({ingredient: '土豆'}))
   const patch = (data: object) => f.request('PATCH', `${factPath}/${soft.body.id}`, f.owner, {spaceId: f.a, ...data})
+  expect((await patch({action: 'update', visibility: 'cook_only'})).status).toBe(200)
+  expect((await brief(f.member)).softPreferences).toEqual([])
+  expect((await brief(f.owner)).softPreferences).toMatchObject([{object: '土豆', confidence: 0.5}])
   expect((await patch({action: 'confirm', confirmedByUser: true})).status).toBe(200)
-  expect((await brief(f.member)).softPreferences).toMatchObject([{object: '土豆'}])
+  expect((await brief(f.owner)).softPreferences).toMatchObject([{object: '土豆', confidence: 1}])
   expect((await patch({action: 'update', visibility: 'cook_only', object: '山药'})).status).toBe(200)
   expect((await brief(f.member)).softPreferences).toEqual([])
   expect((await brief(f.owner)).softPreferences).toMatchObject([{object: '山药'}])

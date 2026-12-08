@@ -1,8 +1,9 @@
 import type {Prisma, WeeklyTable} from '@prisma/client'
 import type {MealPlanItem, Recipe} from '@cooking-atlas/shared'
+import {MEMORY_BRIEF_RECENT_DAYS} from '@cooking-atlas/family-memory'
 import {mealConstraintViolation} from '@cooking-atlas/meal-engine'
 import {buildShoppingList, FRIDGE_POSSIBLE_NOTE} from '@cooking-atlas/shopping-engine'
-import {audit, fail, isPrismaError, readMemoryBrief} from './memory-store.js'
+import {audit, fail, isPrismaError, readFamilyMemory} from './memory-store.js'
 import type {DayRequest, WeeklyDay, WeeklyPlan, WeeklyPlanInput} from './weekly-planner.js'
 
 export type WeeklySnapshot = MealPlanItem & {recipeId: string; recipeVersion: number}
@@ -60,16 +61,21 @@ export function validateRecipeIds(requests: DayRequest[], recipes: Map<string, R
 }
 
 export async function planningContext(db: Prisma.TransactionClient, spaceId: string, actorId: string, recipes: Recipe[]) {
-  const [brief, favorites, logs] = await Promise.all([
-    readMemoryBrief(db, spaceId, true),
+  const now = new Date()
+  const cutoff = new Date(now.valueOf() - MEMORY_BRIEF_RECENT_DAYS * 86_400_000)
+  const [{brief, recentRecipeFrequency: memoryFrequency}, favorites, logs] = await Promise.all([
+    readFamilyMemory(db, spaceId, true, now),
     db.recipeFavorite.findMany({where: {spaceId, userId: actorId}, select: {recipeId: true}}),
-    db.cookingLog.findMany({where: {spaceId}, orderBy: {cookedAt: 'desc'}, take: 50, select: {recipeId: true, cookedAt: true}}),
+    db.cookingLog.groupBy({by: ['recipeId'], where: {spaceId, cookedAt: {gte: cutoff, lte: now}}, _count: true}),
   ])
   const favoriteIds = new Set(favorites.map(row => row.recipeId))
   const likes = new Set(brief.softPreferences.filter(fact => fact.predicate === 'likes').map(fact => fact.object))
   const dislikes = new Set(brief.softPreferences.filter(fact => fact.predicate === 'dislikes').map(fact => fact.object))
   for (const recipe of recipes) if (likes.has(recipe.title) || likes.has(`菜谱:${recipe.id}`)) favoriteIds.add(recipe.id)
-  const cutoff = Date.parse(brief.generatedAt) - brief.recent.windowDays * 86400000
+  const recentRecipeFrequency = new Map(Object.entries(memoryFrequency))
+  for (const log of logs) {
+    recentRecipeFrequency.set(log.recipeId, (recentRecipeFrequency.get(log.recipeId) ?? 0) + log._count)
+  }
   const input: Omit<WeeklyPlanInput, 'weekStart' | 'days'> = {
     spaceId, recipes,
     profile: {
@@ -81,9 +87,8 @@ export async function planningContext(db: Prisma.TransactionClient, spaceId: str
     },
     favoriteRecipeIds: [...favoriteIds],
     dislikedRecipeIds: recipes.filter(recipe => dislikes.has(recipe.title) || dislikes.has(`菜谱:${recipe.id}`)).map(recipe => recipe.id),
-    recentRecipeIds: [...new Set([
-      ...brief.recent.cooked.map(hit => hit.recipeId), ...logs.filter(log => log.cookedAt.valueOf() >= cutoff).map(log => log.recipeId),
-    ])],
+    recentRecipeIds: [...new Set([...brief.recent.cooked.map(hit => hit.recipeId), ...recentRecipeFrequency.keys()])],
+    recentRecipeFrequency: Object.fromEntries(recentRecipeFrequency),
     leftoverRecipeIds: brief.recent.leftovers.map(hit => hit.recipeId),
     pantryNames: brief.pantry.map(item => item.name),
   }

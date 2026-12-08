@@ -65,10 +65,10 @@ export type WeeklyPlanInput = {
   profile: {
     defaultServings: number
     restrictions: {memberName: string; ingredient: string; type: 'allergy'|'avoid'; severity?: 'mild'|'strict'}[]
-    tastes?: string[]              // 家庭口味及已确认的正向偏好词
+    tastes?: string[]              // 家庭口味及简报中的正向偏好词
   }
   favoriteRecipeIds?: string[]
-  dislikedRecipeIds?: string[]    // 已确认不喜欢的菜谱，仅用于排序
+  dislikedRecipeIds?: string[]    // 简报中不喜欢的菜谱，仅用于排序
   recentRecipeIds?: string[]      // 最近实际做过；用于重复惩罚
   recentRecipeFrequency?: Record<string, number> // 每道菜近期实际制作次数，正整数
   leftoverRecipeIds?: string[]    // 已有剩菜；优先安排“剩菜日”
@@ -128,7 +128,7 @@ export type WeeklyPlan = {
 
 1. **逐日条件**：每天可不同人数、用餐成员、餐次、时间上限、主题、启用/跳过。
 2. **硬约束**：所有候选必须先过 `mealConstraintViolation`。校验全家限制和当天用餐成员的过敏与忌口。省略名单时校验所有成员，空名单时仅校验全家限制。限制记录的 `memberName` 留空表示全家限制。
-3. **口味与偏好**：家庭档案 + 已确认软偏好影响排序，不覆盖硬约束。
+3. **口味与偏好**：家庭档案和简报中的软偏好影响排序，不覆盖硬约束。简报中的未确认存储偏好保留为低置信度信号。
 4. **重复控制**：
    - 同一道菜 3 天内不重复；菜谱池不足时降级为警告并允许重复。
    - 同等条件下，近期实际制作次数越多，排名越低。提供正整数次数时按次数计，只有 `recentRecipeIds` 的菜按一次计。
@@ -219,6 +219,8 @@ export type WeeklyPlan = {
 - 生成周计划传周一 `weekStart`、可选 `theme` 与 `days: DayRequest[]`，省略日期使用默认安排。GET 可用 `weekStart` 筛选，返回最近创建的周计划在前（跨周按 `weekStart` 倒序）。生成、调整和重排返回 `WeeklyPlan` 与数据库元数据；数据库 `WeeklyTable.days` 保存日期请求、日期结果、食材快照和预览，客户端读取的 `days` 是七天数组。
 - 周计划 PATCH 传 `date` 和要改的 `DayRequest` 字段。`locked: true` 锁住该日现有菜单；`locked: false` 解锁，可同时传 `enabled: false` 等调整。重排传 `affectedDates`，跳过锁定和已确认日。确认传 `date`，返回 `{mealPlan, shoppingList, weekly}`。已确认日在 `weekly.days` 中带 `confirmedMealPlanId` 与 `shoppingListId`，重复确认返回同一菜单与采购清单。周计划修改可带当前 `version`，过期版本返回 409。
 - 重排时也会复核已有的未确认菜单。新硬约束与已排菜品冲突时，从菜单和采购预览中移除冲突项，保留提示；历史已确认菜单可通过原单回查。确认日菜单的食材与份量取自原周计划快照，确认前复核最新硬约束。
+- `presentMemberNames` 最多 20 个名字，去掉首尾空白后保存。锁定、确认与固定日重排按已保存的名单复核硬约束，采购预览也按各日用餐名单校验。
+- 近期烹饪次数按记忆简报的时间窗口累计 `CookingLog` 和带菜谱 ID 的 `cook` 事件。标记为未确认的烹饪事件不计入次数。
 - 周引擎集成使用 `@cooking-atlas/weekly-planner` 的 `planWeek(input)` 与 `replanWeek(input, previous, affectedDates)`，签名见 §2。工作区尚未安装该包时，生成、调整和重排返回 `503 WEEKLY_PLANNER_UNAVAILABLE`，已保存计划仍可查询和确认。
 
 ### 3.3 本地测试数据库

@@ -1,6 +1,6 @@
 import type {Ingredient, Recipe} from '@cooking-atlas/shared'
 import {describe, expect, it} from 'vitest'
-import {planWeek, replanWeek} from './index'
+import {planWeek, replanWeek, restrictionsForDay} from './index'
 import type {DayRequest, WeeklyDay, WeeklyPlanInput} from './index'
 
 const dates = [
@@ -58,6 +58,15 @@ function ids(day: WeeklyDay): string[] {
 }
 
 describe('weekly planner', () => {
+  it('scopes restrictions to normalized attendee names and always includes household restrictions', () => {
+    const familyRestrictions = [
+      ...restrictions, {memberName: '', ingredient: '芝麻'}, {ingredient: '芝麻'}, {memberName: 'Ａ布', ingredient: '花生'},
+    ]
+    expect(restrictionsForDay(familyRestrictions, {})).toEqual(['牛奶', '辣椒', '芝麻', '花生'])
+    expect(restrictionsForDay(familyRestrictions, {presentMemberNames: []})).toEqual(['芝麻'])
+    expect(restrictionsForDay(familyRestrictions, {presentMemberNames: [' a 布 ', '小安']})).toEqual(['牛奶', '芝麻', '花生'])
+  })
+
   it('fills missing requests for all seven dates with a balanced menu', () => {
     const plan = planWeek(input())
     expect(plan.days.map(day => day.date)).toEqual(dates)

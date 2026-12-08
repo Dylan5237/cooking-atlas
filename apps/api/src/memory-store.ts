@@ -39,6 +39,8 @@ export function restrictionSuggestion<T extends FoodEvent['payload']>(type: stri
 function compilerFact(row: FactRow): FamilyFactInput {
   return {
     ...row,
+    confidence: !row.confirmedByUser && (row.predicate === 'likes' || row.predicate === 'dislikes')
+      ? Math.min(row.confidence, 0.5) : row.confidence,
     subject: row.subject as FamilyFactInput['subject'],
     predicate: row.predicate as FamilyFactInput['predicate'],
     visibility: row.visibility as FamilyFactInput['visibility'],
@@ -52,11 +54,10 @@ function compilerFact(row: FactRow): FamilyFactInput {
   }
 }
 
-export async function readMemoryBrief(db: Prisma.TransactionClient, spaceId: string, includeCookOnly: boolean) {
-  const now = new Date()
+export async function readFamilyMemory(db: Prisma.TransactionClient, spaceId: string, includeCookOnly: boolean, now = new Date()) {
   const [eventRows, factRows, pantryRows] = await Promise.all([
     db.foodEvent.findMany({where: {spaceId}}),
-    db.familyFact.findMany({where: {spaceId, confirmedByUser: true, ...(!includeCookOnly && {visibility: 'family'})}}),
+    db.familyFact.findMany({where: {spaceId, ...(!includeCookOnly && {visibility: 'family'})}}),
     db.pantryItem.findMany({where: {spaceId, status: 'available'}}),
   ])
   const facts = factRows.map(compilerFact)
@@ -71,21 +72,25 @@ export async function readMemoryBrief(db: Prisma.TransactionClient, spaceId: str
     source: row.source as PantryItem['source'], expiresAt: row.expiresAt?.toISOString(),
   }))
   const defaultServings = facts
-    .filter(fact => fact.status === 'active' && fact.subject === 'family' && fact.predicate === 'portion')
+    .filter(fact => fact.confirmedByUser && fact.status === 'active' && fact.subject === 'family' && fact.predicate === 'portion')
     .filter(fact => !fact.expiresAt || Date.parse(fact.expiresAt) >= now.valueOf())
     .sort((a, b) => (b.lastConfirmedAt ?? '').localeCompare(a.lastConfirmedAt ?? '') || (a.id ?? '').localeCompare(b.id ?? ''))
     .map(fact => Number(fact.object))
     .find(value => Number.isInteger(value) && value >= 1 && value <= 50)
 
   // Hide suggestions whose evidence predates the owner's decision.
-  const resolved = new Map(facts.filter(fact => isHard(fact.predicate)).map(fact => [
+  const resolved = new Map(facts.filter(fact => fact.confirmedByUser && isHard(fact.predicate)).map(fact => [
     memoryFactKey(fact), Date.parse(fact.lastSeenAt ?? ''),
   ]))
-  const {brief} = compileFamilyMemory({spaceId, events, facts, pantry, profile: {defaultServings}, now})
+  const {brief, recentRecipeFrequency} = compileFamilyMemory({spaceId, events, facts, pantry, profile: {defaultServings}, now})
   brief.pendingConfirmations = brief.pendingConfirmations.filter(pending => {
     const key = memoryFactKey({spaceId, subject: pending.subject, predicate: pending.restrictionType, object: pending.ingredient})
     const settledAt = resolved.get(key)
     return settledAt === undefined || events.some(event => pending.evidenceEventIds.includes(event.id) && Date.parse(event.occurredAt) > settledAt)
   })
-  return brief
+  return {brief, recentRecipeFrequency}
+}
+
+export async function readMemoryBrief(db: Prisma.TransactionClient, spaceId: string, includeCookOnly: boolean) {
+  return (await readFamilyMemory(db, spaceId, includeCookOnly)).brief
 }
