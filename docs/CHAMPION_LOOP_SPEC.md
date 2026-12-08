@@ -50,6 +50,7 @@ export type DayRequest = {
   enabled?: boolean               // 默认 true；false = 出去吃/不安排
   mealType?: 'lunch' | 'dinner'   // 默认 dinner
   servings?: number               // 默认家庭默认人数
+  presentMemberNames?: string[]   // 省略表示全员，显式名单仅包含当日用餐成员
   maxMinutes?: number             // 默认工作日 30，周末 60；显式覆盖优先
   theme?: string                  // 清淡/快手/周末慢炖/有鱼/素食等
   lockedRecipeIds?: string[]      // 用户锁定，不重排
@@ -69,6 +70,7 @@ export type WeeklyPlanInput = {
   favoriteRecipeIds?: string[]
   dislikedRecipeIds?: string[]    // 已确认不喜欢的菜谱，仅用于排序
   recentRecipeIds?: string[]      // 最近实际做过；用于重复惩罚
+  recentRecipeFrequency?: Record<string, number> // 每道菜近期实际制作次数，正整数
   leftoverRecipeIds?: string[]    // 已有剩菜；优先安排“剩菜日”
   pantryNames?: string[]          // 只是“家里可能有”的提示，不当作确定库存
   days: DayRequest[]              // 1–7 天；缺失日期补默认
@@ -85,6 +87,7 @@ export type WeeklyDay = {
   status: 'planned' | 'locked' | 'skipped' | 'empty'
   mealType: 'lunch' | 'dinner'
   servings: number
+  presentMemberNames?: string[]   // 保留当日用餐名单，省略表示全员
   maxMinutes?: number
   theme?: string
   items: Array<{
@@ -123,17 +126,18 @@ export type WeeklyPlan = {
 
 不能只是“循环 7 次 `recommendMeal`”。至少实现以下上下文：
 
-1. **逐日条件**：每天可不同人数、餐次、时间上限、主题、启用/跳过。
-2. **硬约束**：所有候选必须先过 `mealConstraintViolation`；过敏/忌口 0 容忍。
+1. **逐日条件**：每天可不同人数、用餐成员、餐次、时间上限、主题、启用/跳过。
+2. **硬约束**：所有候选必须先过 `mealConstraintViolation`。校验全家限制和当天用餐成员的过敏与忌口。省略名单时校验所有成员，空名单时仅校验全家限制。限制记录的 `memberName` 留空表示全家限制。
 3. **口味与偏好**：家庭档案 + 已确认软偏好影响排序，不覆盖硬约束。
 4. **重复控制**：
    - 同一道菜 3 天内不重复；菜谱池不足时降级为警告并允许重复。
+   - 同等条件下，近期实际制作次数越多，排名越低。提供正整数次数时按次数计，只有 `recentRecipeIds` 的菜按一次计。
    - 有可选主菜时，连续两天使用不同的主菜角色。首道菜为本餐主菜，其余尽量保证荤/素/汤/主食结构。
 5. **家人点菜**：合规的 `requestedRecipeIds` 优先纳入。不合规或与整日锁定冲突时给出明确警告。点菜需要重复时保留点菜并提示。
 6. **食材复用**：优先选择与前一天/冰箱提示食材重叠的菜，减少采购种类；不得把 `pantryNames` 当确定数量。
 7. **工作日/周末时间**：默认工作日 30 分钟、周末 60 分钟；显式 `maxMinutes` 覆盖默认。
 8. **锁定**：新锁定按当日时间上限及饮食限制校验。重排保留已有锁定日的设置和合规菜谱。
-9. **局部重排**：`replanWeek(input, previous, affectedDates)` 只重算受影响且未锁定的日期，其他日期逐项复制。受影响日期要把前后未受影响的近邻菜作为重复控制上下文。最新饮食限制冲突或图鉴缺失的原菜谱须移除并提示，即使该日已锁定或未受影响。这类移除仅作安全校验，当天剩余菜单继续保留。
+9. **局部重排**：`replanWeek(input, previous, affectedDates)` 只重算受影响且未锁定的日期，其他日期逐项复制。受影响日期要把前后未受影响的近邻菜作为重复控制上下文。固定日按保存的用餐名单校验最新饮食限制。冲突或图鉴缺失的原菜谱须移除并提示，当天剩余菜单继续保留。
 10. **无合规菜谱**：该日 `status:'empty'`，写清原因（时间太紧/过敏冲突/图鉴不足），整体仍返回可用计划，不抛异常。
 11. **采购预览**：用 `buildShoppingList` 对全部已计划日生成合并预览；`pantryNames` 只作为 `note` 提示“家里可能有 · 请核对”，**不扣减数量、不伪造库存**。
 12. **确定性**：同一输入同一输出；不要依赖 `Math.random`/当前时间；`id` 可用 `week_<spaceId>_<weekStart>` 或稳定哈希。
@@ -152,6 +156,8 @@ export type WeeklyPlan = {
 - 工作日 30 分钟 / 周末 60 分钟；显式 20 分钟覆盖。
 - 同一道菜 3 天内不重复；菜谱不足时给警告。
 - 家人点菜合规纳入；不合规点菜给警告且不纳入。
+- 同一家庭可按每天用餐成员应用不同饮食限制，局部重排按已保存名单校验固定日。
+- 近期做过三次的菜，在其他条件相同的情况下排在做过一次的菜之后。
 - 锁定周三后重排，周三不变。
 - 临时加班把周三改为 20 分钟，只重排周三。
 - 关闭周六（出去吃）不生成菜。

@@ -10,6 +10,7 @@ export type DayRequest = {
   enabled?: boolean
   mealType?: 'lunch' | 'dinner'
   servings?: number
+  presentMemberNames?: string[]
   maxMinutes?: number
   theme?: string
   lockedRecipeIds?: string[]
@@ -29,6 +30,7 @@ export type WeeklyPlanInput = {
   favoriteRecipeIds?: string[]
   dislikedRecipeIds?: string[]
   recentRecipeIds?: string[]
+  recentRecipeFrequency?: Record<string, number>
   leftoverRecipeIds?: string[]
   pantryNames?: string[]
   days: DayRequest[]
@@ -41,6 +43,7 @@ export type WeeklyDay = {
   status: 'planned' | 'locked' | 'skipped' | 'empty'
   mealType: 'lunch' | 'dinner'
   servings: number
+  presentMemberNames?: string[]
   maxMinutes?: number
   theme?: string
   items: Array<{
@@ -87,8 +90,16 @@ const REPEAT_WINDOW = 3
 const normalize = (name: string) => name.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 const unique = <T>(values: T[]) => [...new Set(values)]
 
-function dietaryConstraints(restrictions: string[], theme?: string): MealConstraints {
-  const diet = normalize(theme ?? '')
+function dietaryConstraints(
+  familyRestrictions: WeeklyPlanInput['profile']['restrictions'],
+  day: Pick<WeeklyDay, 'presentMemberNames' | 'theme'>,
+): MealConstraints {
+  const present = day.presentMemberNames && new Set(day.presentMemberNames.map(normalize))
+  const restrictions = unique(familyRestrictions.filter(({memberName}) => {
+    const member = normalize(memberName)
+    return !present || !member || present.has(member)
+  }).map(({ingredient}) => ingredient))
+  const diet = normalize(day.theme ?? '')
   return {restrictions, vegetarian: /素食|素菜|vegetarian/.test(diet), vegan: /纯素|全素|vegan/.test(diet)}
 }
 
@@ -119,8 +130,12 @@ function checkSelections(
   })
 }
 
-function preserveDay(day: WeeklyDay, recipes: Map<string, Recipe>, restrictions: string[]): WeeklyDay {
-  const constraints = dietaryConstraints(restrictions, day.theme)
+function preserveDay(
+  day: WeeklyDay,
+  recipes: Map<string, Recipe>,
+  restrictions: WeeklyPlanInput['profile']['restrictions'],
+): WeeklyDay {
+  const constraints = dietaryConstraints(restrictions, day)
   const warnings: string[] = []
   const items = day.items.filter(item => {
     const recipe = recipes.get(item.recipeId)
@@ -137,6 +152,7 @@ function preserveDay(day: WeeklyDay, recipes: Map<string, Recipe>, restrictions:
   if (emptied) warnings.push('原有菜谱已无法安排，请检查家庭限制和图鉴后重排这一天。')
   return {
     ...day,
+    ...(day.presentMemberNames && {presentMemberNames: [...day.presentMemberNames]}),
     status: emptied ? 'empty' : day.status,
     items: items.map(item => ({...item, keyIngredients: [...item.keyIngredients]})),
     warnings: unique([...day.warnings, ...warnings]),
@@ -149,7 +165,6 @@ function prepareDay(
   request: DayRequest | undefined,
   input: WeeklyPlanInput,
   recipes: Map<string, Recipe>,
-  restrictions: string[],
 ): DaySlot {
   const enabled = request?.enabled ?? true
   const day: WeeklyDay = {
@@ -157,6 +172,7 @@ function prepareDay(
     status: enabled ? 'empty' : 'skipped',
     mealType: request?.mealType ?? 'dinner',
     servings: Math.max(1, Math.min(20, Math.floor((request?.servings ?? input.profile.defaultServings) || 1))),
+    presentMemberNames: request?.presentMemberNames?.slice(),
     maxMinutes: request?.maxMinutes ?? (dayIndex < 5 ? 30 : 60),
     theme: request?.theme,
     items: [],
@@ -166,7 +182,7 @@ function prepareDay(
   const slot: DaySlot = {day, candidates: [], requested: []}
   if (!enabled) return slot
 
-  const diet = dietaryConstraints(restrictions, day.theme)
+  const diet = dietaryConstraints(input.profile.restrictions, day)
   const constraints = {...diet, maxMinutes: day.maxMinutes}
   const requested = checkSelections(request?.requestedRecipeIds ?? [], recipes, constraints, '家人点菜未纳入', day.warnings)
   if (request?.lockedRecipeIds?.length) {
@@ -217,7 +233,7 @@ function themeScore(theme: string, recipe: Recipe, searchable: string): number {
   return searchable.includes(theme) ? 6 : 0
 }
 
-function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput): WeeklyDay {
+function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput, recent: Map<string, number>): WeeklyDay {
   const {day, candidates, requested} = slot
   const index = day.dayIndex
   const earlier = timeline.slice(0, index).flatMap(({day}) => day.items)
@@ -236,7 +252,6 @@ function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput): We
   const weekIngredients = ingredientNames(earlier.flatMap(item => item.keyIngredients))
   const favorites = new Set(input.favoriteRecipeIds)
   const dislikes = new Set(input.dislikedRecipeIds)
-  const recent = new Set(input.recentRecipeIds)
   const leftovers = new Set(input.leftoverRecipeIds)
   const tastes = unique((input.profile.tastes ?? []).map(normalize).filter(Boolean))
   const theme = normalize(day.theme ?? '')
@@ -248,7 +263,7 @@ function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput): We
     let score = themeScore(theme, recipe, searchable)
     if (favorites.has(recipe.id)) score += 5
     if (dislikes.has(recipe.id)) score -= 8
-    if (recent.has(recipe.id)) score -= 4
+    score -= 4 * (recent.get(recipe.id) ?? 0)
     if (used.has(recipe.id)) score -= 5
     if (leftovers.has(recipe.id) && !used.has(recipe.id)) score += leftoverDay ? 20 : 8
     score += 4 * tastes.filter(taste => searchable.includes(taste)).length
@@ -276,17 +291,18 @@ function planDay(slot: DaySlot, timeline: DaySlot[], input: WeeklyPlanInput): We
   const mealStaple = lead && dishRole(lead) === 'staple' && stapleKind(lead) === 'meal' ? lead : undefined
   // A single-serving meal has one dish slot. For larger meals, let the engine fill its usual roles.
   const singleDish = day.servings === 1 && !mealStaple ? lead : undefined
+  const constraints = {...dietaryConstraints(input.profile.restrictions, day), maxMinutes: day.maxMinutes}
   const selection = recommendMeal({
     recipes: ranked,
     servings: day.servings,
     mealType: day.mealType,
     favoriteRecipeIds: input.favoriteRecipeIds ?? [],
-    recentRecipeIds: unique([...recent, ...used, ...nearby]),
+    recentRecipeIds: unique([...recent.keys(), ...used, ...nearby]),
     requestedRecipeIds: [...requestedIds, ...(singleDish ? [singleDish.id] : [])],
     stapleRecipeId: mealStaple?.id,
     excludedRecipeIds: needsRepeats ? [] : [...nearby].filter(id => !requestedIds.has(id)),
-    restrictions: input.profile.restrictions.map(restriction => restriction.ingredient),
-    constraints: {...dietaryConstraints([], day.theme), maxMinutes: day.maxMinutes},
+    restrictions: constraints.restrictions,
+    constraints,
     allowNewSuggestions: false,
   })
   const items = selection.items.map(({recipe, reason}) => {
@@ -334,18 +350,21 @@ function buildWeek(input: WeeklyPlanInput, previous?: WeeklyPlan, affectedDates:
   const dates = validStart ? WEEKDAYS.map(i => new Date(start.getTime() + i * DAY_MS).toISOString().slice(0, 10)) : []
   const recipes = new Map(input.recipes.map(recipe => [recipe.id, recipe]))
   const requests = new Map(input.days.map(request => [request.date, request]))
-  const restrictions = unique(input.profile.restrictions.map(restriction => restriction.ingredient))
+  const recent = new Map((input.recentRecipeIds ?? []).map(id => [id, 1]))
+  for (const [id, count] of Object.entries(input.recentRecipeFrequency ?? {})) {
+    if (Number.isSafeInteger(count) && count > 0) recent.set(id, count)
+  }
   const oldDays = new Map(previous?.days.map(day => [day.date, day]))
   const affected = new Set(affectedDates)
   const timeline = dates.map((date, i): DaySlot => {
     const oldDay = oldDays.get(date)
     if (oldDay && (oldDay.status === 'locked' || !affected.has(date))) {
-      return {day: preserveDay(oldDay, recipes, restrictions), candidates: [], requested: []}
+      return {day: preserveDay(oldDay, recipes, input.profile.restrictions), candidates: [], requested: []}
     }
-    return prepareDay(date, WEEKDAYS[i], requests.get(date), input, recipes, restrictions)
+    return prepareDay(date, WEEKDAYS[i], requests.get(date), input, recipes)
   })
   for (const slot of timeline) {
-    if (slot.candidates.length) slot.day = planDay(slot, timeline, input)
+    if (slot.candidates.length) slot.day = planDay(slot, timeline, input, recent)
   }
   const id = previous?.id ?? `week_${input.spaceId}_${input.weekStart}`
   const days = timeline.map(slot => slot.day)

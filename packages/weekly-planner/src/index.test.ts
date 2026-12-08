@@ -33,6 +33,8 @@ function recipe(
 
 const dairy = recipe('dairy', '荤菜', [ingredient('牛肉'), ingredient('酱汁', 10, 'g', '含黄油')], {title: '奶香牛肉'})
 const spicy = recipe('spicy', '荤菜', [ingredient('豆瓣酱')], {title: '豆瓣排骨'})
+const peanut = recipe('peanut', '荤菜', [ingredient('花生')], {title: '花生鸡丁'})
+const peanutAllergy = {memberName: '小安', ingredient: '花生', type: 'allergy'} as const
 const library = [
   ...['荤菜', '素菜', '汤羹', '主食'].flatMap((category, role) =>
     Array.from({length: 7}, (_, day) => recipe(`dish-${role}-${day}`, category))),
@@ -85,6 +87,47 @@ describe('weekly planner', () => {
     }))
     expect(plan.days[0]).toMatchObject({mealType: 'lunch', servings: 5, theme: '素食', note: '全家午餐'})
     expect(plan.days[0].items).toMatchObject([{recipeId: 'veg', servings: 5}])
+  })
+
+  it('blocks a peanut dish on Monday when the allergic child is present', () => {
+    const {days} = planWeek(input({
+      profile: {defaultServings: 1, restrictions: [peanutAllergy]},
+      recipes: [peanut, recipe('safe')],
+      days: onlyDays({date: monday, presentMemberNames: ['小安'], requestedRecipeIds: [peanut.id]}),
+    }))
+    expect(days[0].presentMemberNames).toEqual(['小安'])
+    expect(ids(days[0])).toEqual(['safe'])
+    expect(days[0].warnings.join(' ')).toContain('家人点菜未纳入：花生鸡丁')
+  })
+
+  it('allows peanuts on Wednesday when the child is away and applies the attending adult’s restriction', () => {
+    const {days} = planWeek(input({
+      profile: {defaultServings: 1, restrictions: [peanutAllergy, restrictions[1]]},
+      recipes: [peanut, spicy],
+      days: onlyDays({date: wednesday, presentMemberNames: ['阿林'], requestedRecipeIds: [spicy.id]}),
+    }))
+    expect(days[2].presentMemberNames).toEqual(['阿林'])
+    expect(ids(days[2])).toEqual([peanut.id])
+    expect(days[2].warnings.join(' ')).toContain('家人点菜未纳入：豆瓣排骨')
+  })
+
+  it('applies all restrictions when attendance is omitted and keeps family-wide restrictions for an empty list', () => {
+    const {days} = planWeek(input({
+      profile: {
+        defaultServings: 1,
+        restrictions: [peanutAllergy, {...restrictions[1], memberName: ''}],
+      },
+      recipes: [peanut, spicy],
+      days: onlyDays(
+        {date: monday},
+        {date: wednesday, presentMemberNames: [], requestedRecipeIds: [spicy.id]},
+      ),
+    }))
+    expect(days[0].presentMemberNames).toBeUndefined()
+    expect(days[0].status).toBe('empty')
+    expect(days[2].presentMemberNames).toEqual([])
+    expect(ids(days[2])).toEqual([peanut.id])
+    expect(days[2].warnings.join(' ')).toContain('家人点菜未纳入：豆瓣排骨')
   })
 
   it('uses a theme to rank compliant candidates of the same role', () => {
@@ -182,6 +225,20 @@ describe('weekly planner', () => {
     expect(ids(planWeek({...base, recentRecipeIds: ['a']}).days[0])).toEqual(['b'])
   })
 
+  it('ranks a recipe made three times below a comparable recipe made once', () => {
+    const base = input({
+      recipes: [recipe('a'), recipe('b'), recipe('veg', '素菜'), recipe('soup', '汤羹')],
+      days: onlyDays({date: monday}),
+    })
+    const legacy = {...base, recentRecipeIds: ['a', 'b']}
+    expect(planWeek(legacy).days[0].items.find(item => item.role === 'main')?.recipeId).toBe('a')
+    for (const history of [base, legacy]) {
+      const {days} = planWeek({...history, recentRecipeFrequency: {a: 3, b: 1}})
+      expect(days[0].items.find(item => item.role === 'main')?.recipeId).toBe('b')
+      expect(ids(days[0])).not.toContain('a')
+    }
+  })
+
   it('prioritizes a compliant leftover on a leftover day', () => {
     const {days} = planWeek(input({
       recipes: [recipe('a'), recipe('b'), dairy],
@@ -214,6 +271,36 @@ describe('weekly planner', () => {
     expect(current.stats.lockedDays).toBe(1)
     expect(current.id).toBe(previous.id)
     expect(current.version).toBe(previous.version + 1)
+  })
+
+  it('revalidates locked and unaffected days against saved attendance and uses current attendance on recalculated days', () => {
+    const allPresent = ['小安', '阿林']
+    const adultOnly = ['阿林']
+    const original = input({
+      profile: {defaultServings: 1, restrictions: []},
+      recipes: [peanut],
+      days: onlyDays(
+        {date: monday, presentMemberNames: allPresent},
+        {date: wednesday, presentMemberNames: adultOnly, lockedRecipeIds: [peanut.id]},
+        {date: thursday, presentMemberNames: allPresent},
+      ),
+    })
+    const previous = planWeek(original)
+    expect(ids(previous.days[0])).toEqual([peanut.id])
+    const current = replanWeek({
+      ...original,
+      profile: {defaultServings: 1, restrictions: [peanutAllergy]},
+      days: onlyDays(
+        {date: monday, presentMemberNames: adultOnly},
+        {date: wednesday, presentMemberNames: allPresent},
+        {date: thursday, presentMemberNames: adultOnly, requestedRecipeIds: [peanut.id]},
+      ),
+    }, previous, [wednesday, thursday])
+    expect(current.days[0]).toMatchObject({status: 'empty', presentMemberNames: allPresent, items: []})
+    expect(current.days[0].warnings.join(' ')).toContain('过敏或忌口')
+    expect(current.days[2]).toEqual(previous.days[2])
+    expect(current.days[3]).toMatchObject({status: 'planned', presentMemberNames: adultOnly})
+    expect(ids(current.days[3])).toEqual([peanut.id])
   })
 
   it('rejects a locked dish failing dietary validation and retains the remaining locked dishes', () => {
