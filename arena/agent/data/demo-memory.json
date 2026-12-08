@@ -1,0 +1,215 @@
+{
+  "spaceId": "family-demo",
+  "now": "2026-12-08T12:00:00.000Z",
+  "profile": {
+    "defaultServings": 4,
+    "restrictions": [
+      {"memberName": "小满", "ingredient": "花生", "type": "allergy", "severity": "strict"},
+      {"memberName": "奶奶", "ingredient": "辣椒", "type": "avoid", "severity": "strict"}
+    ],
+    "pantry": ["番茄", "鸡蛋", "青菜", "大米", "生姜"]
+  },
+  "facts": [
+    {
+      "spaceId": "family-demo",
+      "subject": "family",
+      "predicate": "time_budget",
+      "object": "工作日 30 分钟",
+      "confidence": 0.8,
+      "lastSeenAt": "2026-11-20T12:00:00.000Z",
+      "source": "user"
+    },
+    {
+      "spaceId": "family-demo",
+      "subject": "family",
+      "predicate": "cooks_on",
+      "object": "爸爸",
+      "confidence": 0.9,
+      "lastSeenAt": "2026-11-20T12:00:00.000Z",
+      "source": "user"
+    },
+    {
+      "spaceId": "family-demo",
+      "subject": "family",
+      "predicate": "portion",
+      "object": "4 人",
+      "confidence": 0.9,
+      "lastSeenAt": "2026-11-20T12:00:00.000Z",
+      "source": "user"
+    }
+  ],
+  "events": [
+    {
+      "id": "ev-001",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-11-10T12:00:00.000Z",
+      "payload": {"recipeId": "r03", "recipeTitle": "冬瓜排骨汤"},
+      "source": "app"
+    },
+    {
+      "id": "ev-002",
+      "spaceId": "family-demo",
+      "type": "swap",
+      "occurredAt": "2026-11-11T12:00:00.000Z",
+      "payload": {
+        "removedRecipe": {"recipeId": "r08", "title": "麻婆豆腐"},
+        "addedRecipe": {"recipeId": "r02", "title": "蒜蓉西兰花"}
+      },
+      "source": "app"
+    },
+    {
+      "id": "ev-003",
+      "spaceId": "family-demo",
+      "type": "leftover",
+      "occurredAt": "2026-11-12T12:00:00.000Z",
+      "payload": {"recipeId": "r03", "recipeTitle": "冬瓜排骨汤"},
+      "source": "app"
+    },
+    {
+      "id": "ev-004",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-11-15T12:00:00.000Z",
+      "payload": {"recipeId": "r06", "recipeTitle": "清蒸鲈鱼"},
+      "source": "app"
+    },
+    {
+      "id": "ev-005",
+      "spaceId": "family-demo",
+      "type": "rating",
+      "occurredAt": "2026-11-16T12:00:00.000Z",
+      "payload": {"recipeId": "r06", "recipeTitle": "清蒸鲈鱼", "score": 5},
+      "source": "app"
+    },
+    {
+      "id": "ev-006",
+      "spaceId": "family-demo",
+      "type": "swap",
+      "occurredAt": "2026-11-18T12:00:00.000Z",
+      "payload": {
+        "removedRecipe": {"recipeId": "r14", "title": "莲藕花生排骨汤"},
+        "addedRecipe": {"recipeId": "r05", "title": "家常汤面"}
+      },
+      "source": "app"
+    },
+    {
+      "id": "ev-007",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-11-20T12:00:00.000Z",
+      "payload": {"recipeId": "r01", "recipeTitle": "番茄炒蛋"},
+      "source": "app"
+    },
+    {
+      "id": "ev-008",
+      "spaceId": "family-demo",
+      "type": "leftover",
+      "occurredAt": "2026-11-21T12:00:00.000Z",
+      "payload": {"recipeId": "r01", "recipeTitle": "番茄炒蛋"},
+      "source": "app"
+    },
+    {
+      "id": "ev-009",
+      "spaceId": "family-demo",
+      "type": "rating",
+      "occurredAt": "2026-11-22T12:00:00.000Z",
+      "payload": {"recipeId": "r02", "recipeTitle": "蒜蓉西兰花", "score": 5},
+      "source": "app"
+    },
+    {
+      "id": "ev-010",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-11-24T12:00:00.000Z",
+      "payload": {"recipeId": "r07", "recipeTitle": "土豆炖牛肉"},
+      "source": "app"
+    },
+    {
+      "id": "ev-011",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-11-28T12:00:00.000Z",
+      "payload": {"recipeId": "r10", "recipeTitle": "香菇青菜"},
+      "source": "app"
+    },
+    {
+      "id": "ev-012",
+      "spaceId": "family-demo",
+      "type": "swap",
+      "occurredAt": "2026-12-01T12:00:00.000Z",
+      "payload": {
+        "removedRecipe": {"recipeId": "r11", "title": "可乐鸡翅"},
+        "addedRecipe": {"recipeId": "r06", "title": "清蒸鲈鱼"}
+      },
+      "source": "app"
+    },
+    {
+      "id": "ev-013",
+      "spaceId": "family-demo",
+      "type": "note",
+      "occurredAt": "2026-12-02T12:00:00.000Z",
+      "payload": {
+        "text": "小满最近喝牛奶说肚子不舒服，先记一下，别自动当成过敏。",
+        "suggestedRestriction": {"memberName": "小满", "ingredient": "牛奶", "type": "allergy"}
+      },
+      "source": "voice"
+    },
+    {
+      "id": "ev-014",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-12-03T12:00:00.000Z",
+      "payload": {"recipeId": "r06", "recipeTitle": "清蒸鲈鱼"},
+      "source": "app"
+    },
+    {
+      "id": "ev-015",
+      "spaceId": "family-demo",
+      "type": "rating",
+      "occurredAt": "2026-12-03T19:00:00.000Z",
+      "payload": {"recipeId": "r06", "recipeTitle": "清蒸鲈鱼", "score": 5},
+      "source": "app"
+    },
+    {
+      "id": "ev-016",
+      "spaceId": "family-demo",
+      "type": "leftover",
+      "occurredAt": "2026-12-04T12:00:00.000Z",
+      "payload": {"recipeId": "r06", "recipeTitle": "清蒸鲈鱼"},
+      "source": "app"
+    },
+    {
+      "id": "ev-017",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-12-05T12:00:00.000Z",
+      "payload": {"recipeId": "r12", "recipeTitle": "南瓜粥"},
+      "source": "app"
+    },
+    {
+      "id": "ev-018",
+      "spaceId": "family-demo",
+      "type": "rating",
+      "occurredAt": "2026-12-06T12:00:00.000Z",
+      "payload": {"recipeId": "r10", "recipeTitle": "香菇青菜", "score": 4},
+      "source": "app"
+    },
+    {
+      "id": "ev-019",
+      "spaceId": "family-demo",
+      "type": "cook",
+      "occurredAt": "2026-12-07T12:00:00.000Z",
+      "payload": {"recipeId": "r02", "recipeTitle": "蒜蓉西兰花"},
+      "source": "app"
+    },
+    {
+      "id": "ev-020",
+      "spaceId": "family-demo",
+      "type": "leftover",
+      "occurredAt": "2026-12-07T19:00:00.000Z",
+      "payload": {"recipeId": "r02", "recipeTitle": "蒜蓉西兰花"},
+      "source": "app"
+    }
+  ]
+}
