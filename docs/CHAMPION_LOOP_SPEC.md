@@ -262,7 +262,7 @@ NODE_ENV=development
 
 ### 4.1 Agent
 
-- 新增 `plan_week` 工具：入参 weekStart/theme/days 概要，调用 `planWeek`，返回 `WeeklyPlan` 摘要；不自由生成菜谱。
+- 多日安排使用 `plan_week` 工具，传入周一 `weekStart`、可选的全周 `theme` 和最多 7 个 `DayRequest`。`planWeek` 从图鉴生成草稿，工具向模型返回逐日摘要和提醒，`FamilyAgentRun.weeklyPlan` 提供完整结果。无效周起始日或空图鉴返回工具错误。
 - 记忆工具保持 `get_family_memory`；硬约束只读档案/确认事实。
 - 工具面控制在 8 个以内；检测入口步数仍 ≤10。
 - 没有模型预算时，UI 可直接调用 `/api/weekly/plan` 或本地 `planWeek`；不伪装成模型结果。
