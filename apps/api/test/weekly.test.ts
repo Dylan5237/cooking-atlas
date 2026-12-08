@@ -1,5 +1,6 @@
 import {afterAll, beforeAll, beforeEach, expect, it, vi} from 'vitest'
-import type {WeeklyDay, WeeklyPlan, WeeklyPlanner, WeeklyPlanInput} from '../src/weekly-planner.js'
+import {planWeek as actualPlanWeek, replanWeek as actualReplanWeek} from '@cooking-atlas/weekly-planner'
+import type {DayRequest, WeeklyDay, WeeklyPlan, WeeklyPlanner, WeeklyPlanInput} from '../src/weekly-planner.js'
 import {memoryFixture} from './memory-fixture.js'
 
 const start = '2026-12-07'
@@ -51,6 +52,21 @@ async function plan(body = {}) {
   const result = await f.request('POST', '/api/weekly/plan', f.member, {spaceId: f.a, weekStart: start, ...body})
   expect(result.status, JSON.stringify(result.body)).toBe(200)
   return result.body
+}
+
+function onlyDays(...days: DayRequest[]) {
+  return Array.from({length: 7}, (_, index) => {
+    const date = new Date(Date.parse(start) + index * 86_400_000).toISOString().slice(0, 10)
+    return days.find(day => day.date === date) ?? {date, enabled: false}
+  })
+}
+
+async function createRecipe(title: string, ingredient: string) {
+  const result = await f.request('POST', '/api/recipes', f.owner, {
+    ...recipe, spaceId: f.a, title, ingredients: [{name: ingredient, quantity: 100, unit: 'g'}],
+  })
+  expect(result.status, JSON.stringify(result.body)).toBe(200)
+  return result.body.id as string
 }
 
 it('accepts member planning and scopes reads, writes, and recipe IDs to the authorized space', async () => {
@@ -128,4 +144,108 @@ it('atomically confirms a day from frozen snapshots, creates consistent shopping
   const audit = await f.request('GET', `/api/memory/audit?spaceId=${f.a}`, f.owner)
   expect(audit.body.filter((entry: {detail: {weeklyTableId?: string}}) => entry.detail.weeklyTableId === row.id))
     .toMatchObject([{action: 'weekly.confirm-day', detail: {date: start, mealPlanId: mealPlan.id}}, {action: 'weekly.plan'}])
+})
+
+it('passes counts from recent cooking logs and cook events to the planner', async () => {
+  for (let index = 0; index < 3; index++) {
+    const result = await f.request('POST', '/api/cooking-logs', f.member, {spaceId: f.a, recipeId})
+    expect(result.status, JSON.stringify(result.body)).toBe(200)
+    if (index === 2) {
+      await f.prisma.cookingLog.update({where: {id: result.body.id}, data: {cookedAt: new Date(Date.now() - 30 * 86_400_000)}})
+    }
+  }
+  const event = async (daysAgo: number, payload: object) => {
+    const result = await f.request('POST', '/api/memory/events', f.member, {
+      spaceId: f.a, type: 'cook', source: 'app', payload,
+      occurredAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+    })
+    expect(result.status, JSON.stringify(result.body)).toBe(200)
+  }
+  await event(1, {recipeId})
+  await event(2, {recipe: {id: recipeId}, confirmedByUser: true})
+  await event(3, {recipeId, confirmedByUser: false})
+  await event(30, {recipeId})
+  await event(-1, {recipeId})
+
+  await plan()
+  expect(planWeek.mock.lastCall?.[0].recentRecipeIds).toEqual([recipeId])
+  expect(planWeek.mock.lastCall?.[0].recentRecipeFrequency).toEqual({[recipeId]: 4})
+})
+
+it('checks the saved attendees when locking and confirming, and keeps allowed peanut dishes in shopping', async () => {
+  const peanutId = await createRecipe('花生小菜', '花生')
+  planWeek.mockImplementationOnce(actualPlanWeek)
+  const row = await plan({days: onlyDays(
+    {date: start, servings: 1, presentMemberNames: [' 阿布 '], requestedRecipeIds: [peanutId]},
+    {date: tuesday, servings: 1, presentMemberNames: ['小安'], requestedRecipeIds: [peanutId]},
+  )})
+  expect(row.days[0]).toMatchObject({presentMemberNames: ['阿布'], items: [{recipeId: peanutId}]})
+  expect(row.days[1]).toMatchObject({presentMemberNames: ['小安'], items: [{recipeId: peanutId}]})
+  const allergen = await f.request('POST', '/api/memory/facts', f.owner, {
+    spaceId: f.a, subject: 'member:小安', predicate: 'allergy', object: '花生', confirmedByUser: true,
+  })
+  expect(allergen.status).toBe(200)
+
+  const base = `/api/weekly/${row.id}`
+  const lock = (date: string) => f.request('PATCH', base, f.owner, {spaceId: f.a, date, locked: true})
+  const confirm = (date: string) => f.request('POST', `${base}/confirm-day`, f.owner, {spaceId: f.a, date})
+  expect(await lock(tuesday)).toMatchObject({status: 422, body: {error: 'MEAL_CONSTRAINT_CONFLICT'}})
+  expect(await confirm(tuesday)).toMatchObject({status: 422, body: {error: 'MEAL_CONSTRAINT_CONFLICT'}})
+
+  const locked = await lock(start)
+  expect(locked.status, JSON.stringify(locked.body)).toBe(200)
+  expect(locked.body.days[0]).toMatchObject({status: 'locked', items: [{recipeId: peanutId}]})
+  expect(locked.body.days[1]).toMatchObject({status: 'empty', items: []})
+  expect(locked.body.days[1].warnings).toContainEqual(expect.stringContaining('过敏'))
+  expect(locked.body.shoppingPreview).toMatchObject([{name: '花生', quantity: 50, sourceRecipeIds: [peanutId]}])
+
+  const confirmed = await confirm(start)
+  expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200)
+  expect(confirmed.body.mealPlan.items).toMatchObject([{recipeId: peanutId, plannedServings: 1}])
+  expect(confirmed.body.shoppingList.items).toMatchObject([{name: '花生', quantity: 50, sourceRecipeIds: [peanutId]}])
+
+  replanWeek.mockImplementationOnce(actualReplanWeek)
+  const replanned = await f.request('POST', `${base}/replan`, f.owner, {spaceId: f.a, affectedDates: [wednesday]})
+  expect(replanned.status, JSON.stringify(replanned.body)).toBe(200)
+  expect(replanned.body.days[0]).toEqual(confirmed.body.weekly.days[0])
+  expect(replanned.body.shoppingPreview).toMatchObject([{name: '花生', quantity: 50, sourceRecipeIds: [peanutId]}])
+})
+
+it('persists the planner’s safety removals on both unaffected and locked days', async () => {
+  const sesameId = await createRecipe('芝麻拌菜', '芝麻')
+  const safeId = await createRecipe('清炒西兰花', '西兰花')
+  const recipeIds = [sesameId, safeId]
+  planWeek.mockImplementationOnce(actualPlanWeek)
+  const row = await plan({days: onlyDays(
+    {date: start, servings: 3, requestedRecipeIds: recipeIds},
+    {date: tuesday, servings: 3, presentMemberNames: [], lockedRecipeIds: recipeIds},
+  )})
+  const expectOriginal = (day: WeeklyDay) => expect(day.items.map(item => item.recipeId)).toEqual(expect.arrayContaining(recipeIds))
+  expectOriginal(row.days[0])
+  expectOriginal(row.days[1])
+  expect(row.days[1].status).toBe('locked')
+  const allergen = await f.request('POST', '/api/memory/facts', f.owner, {
+    spaceId: f.a, subject: 'family', predicate: 'allergy', object: '芝麻', confirmedByUser: true,
+  })
+  expect(allergen.status).toBe(200)
+
+  replanWeek.mockImplementationOnce(actualReplanWeek)
+  const replanned = await f.request('POST', `/api/weekly/${row.id}/replan`, f.owner, {
+    spaceId: f.a, version: row.version, affectedDates: [tuesday, wednesday],
+  })
+  expect(replanned.status, JSON.stringify(replanned.body)).toBe(200)
+  expect(replanWeek.mock.lastCall?.[2]).toEqual([wednesday])
+  for (const dayIndex of [0, 1]) {
+    const day = replanned.body.days[dayIndex]
+    expect(day.status).toBe(row.days[dayIndex].status)
+    expect(day.items).toEqual(row.days[dayIndex].items.filter((item: {recipeId: string}) => item.recipeId !== sesameId))
+    expect(day.warnings).toContainEqual(expect.stringContaining('原菜谱已移除'))
+  }
+  expect(replanned.body.shoppingPreview).not.toContainEqual(expect.objectContaining({name: '芝麻'}))
+  expect(replanned.body.shoppingPreview).toContainEqual(expect.objectContaining({name: '西兰花'}))
+  const saved = await f.request('GET', `/api/weekly?spaceId=${f.a}&weekStart=${start}`, f.member)
+  expect(saved.body).toContainEqual(replanned.body)
+  const confirmed = await f.request('POST', `/api/weekly/${row.id}/confirm-day`, f.owner, {spaceId: f.a, date: tuesday})
+  expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200)
+  expect(confirmed.body.mealPlan.items).toMatchObject([{recipeId: safeId, recipeVersion: 1}])
 })

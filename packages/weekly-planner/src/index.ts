@@ -1,7 +1,9 @@
-import {dishRole, mealConstraintViolation, recommendMeal, stapleKind} from '@cooking-atlas/meal-engine'
+import {dishRole, mealConstraintViolation, recommendMeal, restrictionsForDay, stapleKind} from '@cooking-atlas/meal-engine'
 import type {MealConstraints} from '@cooking-atlas/meal-engine'
 import type {MealPlanItem, Recipe, ShoppingItem} from '@cooking-atlas/shared'
 import {buildShoppingList, FRIDGE_POSSIBLE_NOTE, isPlainCookingWater} from '@cooking-atlas/shopping-engine'
+
+export {restrictionsForDay} from '@cooking-atlas/meal-engine'
 
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
@@ -94,11 +96,7 @@ function dietaryConstraints(
   familyRestrictions: WeeklyPlanInput['profile']['restrictions'],
   day: Pick<WeeklyDay, 'presentMemberNames' | 'theme'>,
 ): MealConstraints {
-  const present = day.presentMemberNames && new Set(day.presentMemberNames.map(normalize))
-  const restrictions = unique(familyRestrictions.filter(({memberName}) => {
-    const member = normalize(memberName)
-    return !present || !member || present.has(member)
-  }).map(({ingredient}) => ingredient))
+  const restrictions = restrictionsForDay(familyRestrictions, day)
   const diet = normalize(day.theme ?? '')
   return {restrictions, vegetarian: /素食|素菜|vegetarian/.test(diet), vegan: /纯素|全素|vegan/.test(diet)}
 }

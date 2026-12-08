@@ -1,6 +1,7 @@
 import type {Prisma, Recipe as RecipeRow, WeeklyTable} from '@prisma/client'
 import type {FastifyInstance} from 'fastify'
 import type {Recipe} from '@cooking-atlas/shared'
+import {restrictionsForDay} from '@cooking-atlas/meal-engine'
 import {buildShoppingList} from '@cooking-atlas/shopping-engine'
 import {z} from 'zod'
 import type {FamilyRouteAccess} from './memory-store.js'
@@ -18,6 +19,7 @@ const dayRequest = z.object({
   enabled: z.boolean().optional(),
   mealType: z.enum(['lunch', 'dinner']).optional(),
   servings: z.number().int().min(1).max(50).optional(),
+  presentMemberNames: z.array(id).max(20).optional(),
   maxMinutes: z.number().int().min(1).max(2880).optional(),
   theme: theme.nullable().optional(),
   lockedRecipeIds: z.array(id).max(20).optional(),
@@ -61,26 +63,47 @@ export function registerWeeklyRoutes(api: FastifyInstance, {prisma, user, member
     const previous = weekResponse(row, state)
     const planned = planner.replanWeek({...input, weekStart: previous.weekStart, days: state.requests}, previous, affectedDates)
     const plannedByDate = new Map(planned.days.map(day => [day.date, day]))
-    const restrictions = input.profile.restrictions.map(hard => hard.ingredient)
+    const affected = new Set(affectedDates)
     const snapshots = {...state.snapshots}
     const days = state.days.map(day => {
       if (day.confirmedMealPlanId) return day
       const changed = plannedByDate.get(day.date)
       if (!changed) fail(502, 'PLANNER_RETURNED_INCOMPLETE_WEEK')
-      const prior = new Map(state.snapshots[day.date].map(item => [item.recipeId, item]))
-      const plannedSnapshots = affectedDates.includes(day.date) ? snapshotDay(changed, recipes)
-        : changed.items.map(item => prior.get(item.recipeId) ?? fail(502, 'PLANNER_CHANGED_UNAFFECTED_DAY'))
-      const safe = plannedSnapshots.map(item => !snapshotConflict(row.spaceId, item, restrictions))
-      snapshots[day.date] = plannedSnapshots.filter((_, index) => safe[index])
-      if (safe.every(Boolean)) return changed
-      const items = changed.items.filter((_, index) => safe[index])
-      return {...changed, items, status: items.length ? changed.status : 'empty' as const,
-        warnings: [...changed.warnings, '原菜单含已确认过敏或忌口食材，请重新安排这一天。']}
+      const fixed = day.status === 'locked' || !affected.has(day.date)
+      const retainedIds = new Set(changed.items.map(item => item.recipeId))
+      const savedSnapshots = state.snapshots[day.date]
+      if (fixed && changed.items.some(item => !savedSnapshots.some(saved => saved.recipeId === item.recipeId))) {
+        fail(502, 'PLANNER_CHANGED_UNAFFECTED_DAY')
+      }
+      // The planner may drop dishes from a fixed day. Keep surviving items and snapshots in their saved order.
+      const candidate = fixed ? {...day, items: day.items.filter(item => retainedIds.has(item.recipeId)), warnings: changed.warnings} : changed
+      const plannedSnapshots = fixed ? savedSnapshots.filter(item => retainedIds.has(item.recipeId)) : snapshotDay(candidate, recipes)
+      const restrictions = restrictionsForDay(input.profile.restrictions, candidate)
+      const safe = plannedSnapshots.filter(item => !snapshotConflict(row.spaceId, item, restrictions))
+      snapshots[day.date] = safe
+      const safeIds = new Set(safe.map(item => item.recipeId))
+      const items = candidate.items.filter(item => safeIds.has(item.recipeId))
+      const warnings = safe.length < plannedSnapshots.length
+        ? [...candidate.warnings, '原菜单含已确认过敏或忌口食材，请重新安排这一天。']
+        : candidate.warnings
+      const hadMenu = (fixed ? day.items : changed.items).length > 0
+      const status = hadMenu && !items.length ? 'empty' as const : candidate.status
+      return {...candidate, items, status, warnings}
     })
-    const shoppingItems = Object.values(snapshots).flat().filter(item => !snapshotConflict(row.spaceId, item, restrictions))
+    const shoppingItems = days.flatMap(day => {
+      const restrictions = restrictionsForDay(input.profile.restrictions, day)
+      return snapshots[day.date].filter(item => !snapshotConflict(row.spaceId, item, restrictions))
+    })
     const items = days.flatMap(day => day.items)
     return {
       ...state, days, snapshots, shoppingPreview: snapshotPreview(row, input, shoppingItems),
+      requests: state.requests.map(request => {
+        const before = state.days.find(day => day.date === request.date)
+        const after = before && days[before.dayIndex]
+        return before?.status === 'locked' && after && after.items.length < before.items.length
+          ? {...request, lockedRecipeIds: after.items.map(item => item.recipeId)}
+          : request
+      }),
       warnings: days.flatMap(day => day.warnings.map(warning => `${day.date} ${warning}`)),
       stats: {
         plannedDays: days.filter(day => day.items.length).length,
@@ -141,9 +164,9 @@ export function registerWeeklyRoutes(api: FastifyInstance, {prisma, user, member
       if (day.confirmedMealPlanId) fail(409, 'WEEKLY_DAY_CONFIRMED')
       if (locked === true) {
         if (Object.keys(change).length !== 1 || !day.enabled || !day.items.length) fail(400, 'INVALID_WEEKLY_LOCK')
-        if (day.status === 'locked') return weekResponse(row, state)
         const brief = await readMemoryBrief(tx, spaceId, true)
-        checkSnapshots(spaceId, state.snapshots[day.date], brief.hardConstraints.map(hard => hard.ingredient))
+        checkSnapshots(spaceId, state.snapshots[day.date], restrictionsForDay(brief.hardConstraints, day))
+        if (day.status === 'locked') return weekResponse(row, state)
         day.status = 'locked'
       } else if (day.status === 'locked' && locked !== false) {
         fail(409, 'WEEKLY_DAY_LOCKED')
@@ -197,7 +220,7 @@ export function registerWeeklyRoutes(api: FastifyInstance, {prisma, user, member
       if (!day.enabled || !day.items.length) fail(409, 'WEEKLY_DAY_HAS_NO_MENU')
       const items = state.snapshots[date]
       const brief = await readMemoryBrief(tx, spaceId, true)
-      checkSnapshots(spaceId, items, brief.hardConstraints.map(hard => hard.ingredient))
+      checkSnapshots(spaceId, items, restrictionsForDay(brief.hardConstraints, day))
       const now = new Date()
       const title = `${date} ${day.mealType === 'lunch' ? '午餐' : '晚餐'}`
       const mealPlan = await tx.mealPlan.create({data: {
