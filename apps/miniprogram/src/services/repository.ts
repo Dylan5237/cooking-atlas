@@ -8,7 +8,8 @@ import type{ShoppingBuildOptions}from'@cooking-atlas/shopping-engine'
 import{apiRequest,getActiveSpaceId,getAccessToken}from'./api'
 
 export type CookingLog={id:string;spaceId:string;recipeId:string;mealPlanId?:string|null;cookedAt:string;photos:string[];notes:string;rating?:number|null;createdById:string}
-export type Store={recipes:Recipe[];requests:MealRequest[];plan:MealPlan|null;shopping:ShoppingList|null;favoriteIds:string[];cookingLogs:CookingLog[];sampleCoverIds?:string[]}
+type ConfirmedMeal={mealPlan:MealPlan;shoppingList:ShoppingList}
+export type Store={recipes:Recipe[];requests:MealRequest[];plan:MealPlan|null;shopping:ShoppingList|null;favoriteIds:string[];cookingLogs:CookingLog[];sampleCoverIds?:string[];weeklyMeals?:Record<string,ConfirmedMeal>}
 const KEY='cooking-atlas-demo'
 const empty:Store={recipes:[],requests:[],plan:null,shopping:null,favoriteIds:[],cookingLogs:[]}
 // 演示模式从空菜单开始：点菜→确认→采购的完整流程由本地引擎跑通并持久化
@@ -37,6 +38,7 @@ function mapLog(l:any):CookingLog{
 // ---------- 内存缓存：同步读（UI 渲染），异步刷新（bootstrap/写后） ----------
 let cache:Store=isDemoMode()?readDemo():empty
 let nextDemoPlan=0
+let nextDemoLog=0
 function readDemo():Store{
  let stored:Store|null
  try{stored=Taro.getStorageSync(KEY) as Store|null}catch{return demoInitial}
@@ -236,12 +238,18 @@ export const repository={
 
  /** owner 确认菜单：快照项 servings=原配方份数、plannedServings=本项计划份数（缺省整桌人数）。
   *  API 与 demo 同一语义；采购换算 = 原用量 × plannedServings / servings（shopping-engine）。 */
- async confirmPlan(input:{title:string;mealType:'lunch'|'dinner';servings:number;recipeIds:string[];portions?:Record<string,number>;constraints?:MealConstraints}):Promise<MealPlan>{
+ async confirmPlan(input:{title:string;mealType:'lunch'|'dinner';servings:number;recipeIds:string[];portions?:Record<string,number>;constraints?:MealConstraints},
+  demoWeek?:{key:string;pantryNames:string[]}):Promise<MealPlan>{
   const uniqueIds=[...new Set(input.recipeIds)]
   if(!uniqueIds.length)throw new Error('请先选择菜品。')
   if(isDemoMode()){
    const now=new Date().toISOString()
-   const constraints=withFamilyRestrictions(input.constraints)
+   const saved=demoWeek && cache.weeklyMeals?.[demoWeek.key]
+   if(saved){
+    cache=writeDemo({...cache,plan:saved.mealPlan,shopping:saved.shoppingList})
+    return saved.mealPlan
+   }
+   const constraints=demoWeek ? input.constraints || {restrictions:[]} : withFamilyRestrictions(input.constraints)
    const items=uniqueIds.map(id=>{
     const r=cache.recipes.find(x=>x.id===id)
     if(!r)throw new Error('菜谱已不存在，请重新选择。')
@@ -250,6 +258,12 @@ export const repository={
     return{recipeId:id,recipeTitle:r.title,servings:r.servings||2,plannedServings:input.portions?.[id]||input.servings,source:'library' as const,snapshotIngredients:r.ingredients.map(ingredient=>({...ingredient})),recipeVersion:r.version||1}
    })
    const plan:MealPlan={id:`p${Date.now().toString(36)}-${++nextDemoPlan}`,spaceId:'family-demo',title:input.title,mealType:input.mealType,servings:input.servings,status:'confirmed',items,createdAt:now,confirmedAt:now}
+   if(demoWeek){
+    const shopping=buildShoppingList(plan,{fridgeItems:demoWeek.pantryNames})
+    const weeklyMeals={...cache.weeklyMeals,[demoWeek.key]:{mealPlan:plan,shoppingList:shopping}}
+    cache=writeDemo({...cache,plan,shopping,weeklyMeals})
+    return plan
+   }
    const requests=cache.requests.map(q=>q.status==='submitted'&&q.recipeIds.some(id=>uniqueIds.includes(id))?{...q,status:'included' as const}:q)
    cache=writeDemo({...cache,plan,requests});return plan
   }
@@ -258,6 +272,15 @@ export const repository={
   const plan=mapPlan(p)
   cache={...cache,plan}
   return plan
+ },
+
+ useWeeklyMeal(space:string, mealPlan:MealPlan, shoppingList:ShoppingList):ShoppingList{
+  if(spaceId()!==space || mealPlan?.spaceId!==space || shoppingList?.spaceId!==space || shoppingList.mealPlanId!==mealPlan.id){
+   throw new Error('家庭或买菜清单已变化，请重新打开本周安排。')
+  }
+  const list=mapList(shoppingList)
+  cache={...cache,plan:mapPlan(mealPlan),shopping:list}
+  return list
  },
 
  async generateShopping(planId:string,prestock?:ShoppingBuildOptions):Promise<ShoppingList>{
@@ -291,7 +314,9 @@ export const repository={
   if(isDemoMode()){
    if(!cache.shopping)throw new Error('NO_SHOPPING_LIST')
    const list:ShoppingList={...cache.shopping,items:cache.shopping.items.map(i=>i.id===itemId?{...i,...patch}:i),updatedAt:new Date().toISOString()}
-   cache={...cache,shopping:list};writeDemo(cache);return list
+   const key=Object.keys(cache.weeklyMeals||{}).find(id=>cache.weeklyMeals?.[id].shoppingList.id===list.id)
+   const weeklyMeals=key?{...cache.weeklyMeals,[key]:{...cache.weeklyMeals![key],shoppingList:list}}:cache.weeklyMeals
+   cache=writeDemo({...cache,shopping:list,weeklyMeals});return list
   }
   const{note,...apiPatch}=patch
   const l=await apiRequest<any>('/api/shopping-lists/'+cache.shopping!.id+'/items/'+itemId,'PATCH',{spaceId:spaceId(),...apiPatch})
@@ -316,7 +341,7 @@ export const repository={
 
  async addCookingLog(input:{recipeId:string;mealPlanId?:string;notes?:string;rating?:number;photos?:string[]}):Promise<CookingLog>{
   if(isDemoMode()){
-   const log:CookingLog={id:'l'+Date.now().toString(36),spaceId:'family-demo',recipeId:input.recipeId,mealPlanId:input.mealPlanId||null,cookedAt:new Date().toISOString(),photos:input.photos||[],notes:input.notes||'',rating:input.rating,createdById:'demo'}
+   const log:CookingLog={id:`l${Date.now().toString(36)}-${++nextDemoLog}`,spaceId:'family-demo',recipeId:input.recipeId,mealPlanId:input.mealPlanId||null,cookedAt:new Date().toISOString(),photos:input.photos||[],notes:input.notes||'',rating:input.rating,createdById:'demo'}
    cache={...cache,cookingLogs:[log,...cache.cookingLogs]};writeDemo(cache);return log
   }
   const l=await apiRequest<any>('/api/cooking-logs','POST',{spaceId:spaceId(),...input})

@@ -13,9 +13,11 @@
     "build:h5:arena": "cross-env TARO_OUTPUT_ROOT=dist-h5 TARO_APP_DEMO_MODE=true TARO_APP_AGENT_API_URL=/ taro build --type h5"
   },
   "dependencies": {
+    "@cooking-atlas/family-memory": "0.1.0",
     "@cooking-atlas/meal-engine": "0.1.0",
     "@cooking-atlas/shared": "0.1.0",
     "@cooking-atlas/shopping-engine": "0.1.0",
+    "@cooking-atlas/weekly-planner": "0.1.0",
     "@tarojs/components": "4.1.5",
     "@tarojs/plugin-platform-weapp": "4.1.5",
     "@tarojs/react": "4.1.5",

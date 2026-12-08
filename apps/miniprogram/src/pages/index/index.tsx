@@ -3,6 +3,14 @@ import { View, Text, Input, Textarea, Button, Image, Canvas } from '@tarojs/comp
 import Taro, { useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import { repository, isDemoMode } from '../../services/repository'
 import {
+  appendCookingMemory, changeWeekDay, confirmWeekDay, cookingMemoryEvents, createWeek,
+  removeMemoryFact, resolveSuggestion, saveMemorySetup,
+} from '../../services/weekly'
+import type { DayChange, MemorySetup } from '../../services/weekly'
+import { displayShoppingHint } from '../../services/weeklyUi'
+import { useWeeklyTable } from '../../state/useWeeklyTable'
+import { demoFamilyProfile } from '../../state/demo'
+import {
   ensureSession,
   joinSpaceByCode,
   uploadImage,
@@ -41,11 +49,15 @@ import TopToast from '../../components/TopToast'
 import Sheet from '../../components/Sheet'
 import Icon from '../../components/Icon'
 import { Cover } from '../../components/Cover'
+import WeekStrip from '../../components/WeekStrip'
+import WeeklyPlanSheet from '../../components/WeeklyPlanSheet'
+import MemoryCard, { MemorySetupForm, needsMemorySetup } from '../../components/MemoryCard'
 import type { Recipe, ShoppingItem } from '@cooking-atlas/shared'
 import './index.scss'
+import '../../styles/weekly.scss'
 
 type Tab = 'home' | 'menu' | 'shop' | 'profile'
-type SheetKind = null | 'detail' | 'add' | 'browse' | 'review' | 'log' | 'staple'
+type SheetKind = null | 'detail' | 'add' | 'browse' | 'review' | 'log' | 'staple' | 'weekly'
 type Role = 'owner' | 'member'
 type CoverAction = 'keep' | 'replace' | 'clear'
 type MenuSource = 'none' | 'agent' | 'local' | 'manual'
@@ -189,6 +201,7 @@ export default function Index() {
   const [logDishIds, setLogDishIds] = useState<string[]>([])
   const [logRating, setLogRating] = useState(0)
   const [logNotes, setLogNotes] = useState('')
+  const [logLeftovers, setLogLeftovers] = useState<string[]>([])
   // 试用码
   const [trialRequired, setTrialRequired] = useState(false)
   const [trialCode, setTrialCode] = useState('')
@@ -212,6 +225,26 @@ export default function Index() {
   const hero = recipes.length ? recipes[normHeroIdx] : null
   const isSampleCover = (id: string) => isDemoMode() && (store.sampleCoverIds || []).includes(id)
   const demoProf = useMemo(() => demoProfile(), [])
+  const familySpaceId = isDemoMode() ? demoFamilyProfile.spaceId : session?.space.id ?? ''
+  const familyActorId = isDemoMode() ? 'demo' : session?.user.id ?? ''
+  const { weekStart, week, memory } = useWeeklyTable(familySpaceId, familyActorId, tab)
+  const [weeklyBusy, setWeeklyBusy] = useState(false)
+  const weeklyActionRef = useRef(false)
+  const runWeeklyAction = async (action: () => Promise<void>) => {
+    if (!familySpaceId || weeklyActionRef.current) return false
+    weeklyActionRef.current = true
+    setWeeklyBusy(true)
+    try {
+      await action()
+      return true
+    } catch (e) {
+      notify(errText(e), 'warn')
+      return false
+    } finally {
+      weeklyActionRef.current = false
+      if (isMountedRef.current) setWeeklyBusy(false)
+    }
+  }
 
   const promptHints = useMemo(
     () => parsePromptHints(agentText, recipes, isDemoMode() ? demoProf.pantry : []),
@@ -317,6 +350,34 @@ export default function Index() {
       Taro.pageScrollTo({ scrollTop: 0, duration: 0 })
     } catch { /* ignore */ }
   }
+
+  const openWeek = () => {
+    if (!familySpaceId) { notify('请先进入家庭图鉴', 'warn'); return }
+    setSheet('weekly')
+  }
+
+  const generateWeek = () => runWeeklyAction(async () => {
+    week.setData(await createWeek(familySpaceId, weekStart, memory.data?.brief))
+  })
+
+  const editWeekDay = (date: string, change?: DayChange) => runWeeklyAction(async () => {
+    if (week.data) week.setData(await changeWeekDay(week.data, date, change))
+  })
+
+  const setupMemory = (setup: MemorySetup) => runWeeklyAction(async () => {
+    if (!memory.data) return
+    try { await saveMemorySetup(memory.data, setup) } finally { await memory.reload() }
+  })
+
+  const shopForWeekDay = (date: string) => runWeeklyAction(async () => {
+    if (!week.data) return
+    const { weekly, shopping } = await confirmWeekDay(week.data, date)
+    week.setData(weekly)
+    refresh()
+    setSheet(null)
+    switchTab('shop')
+    notify(`这天的清单有 ${shopping.items.filter(item => item.status === 'needed').length} 项待准备食材`, 'success')
+  })
 
   const stopActiveAgentRequest = () => {
     agentSeqRef.current += 1
@@ -1255,7 +1316,7 @@ export default function Index() {
     }
     const lines = needed.map(i => {
       const qty = formatShoppingQuantity(i.quantity, i.unit)
-      const hint = isPossibleStockNote(i.note) ? `（${i.note!.replace(' · 请核对够不够', '，核对够不够')}）` : ''
+      const hint = isPossibleStockNote(i.note) ? `（${displayShoppingHint(i.note)}）` : ''
       return `${i.name} ${qty}${hint}`
     })
     Taro.setClipboardData({
@@ -1336,26 +1397,47 @@ export default function Index() {
   const openLog = () => {
     if (!plan) return
     setLogDishIds(plan.items.map(i => i.recipeId).filter(Boolean) as string[])
-    setLogRating(0); setLogNotes('')
+    setLogRating(0); setLogNotes(''); setLogLeftovers([])
     setSheet('log')
   }
 
   const saveLog = async () => {
-    if (!plan) return
+    if (!plan || busy) return
     if (!logDishIds.length) { notify('先勾出这次实际做了哪几道菜', 'warn'); return }
+    const savedIds: string[] = []
+    const events: ReturnType<typeof cookingMemoryEvents> = []
+    let logError: unknown
     try {
       setBusy(true)
       for (const recipeId of logDishIds) {
-        await repository.addCookingLog({
+        const log = await repository.addCookingLog({
           recipeId, mealPlanId: plan.id, notes: logNotes,
           rating: logRating > 0 ? logRating : undefined, photos: [],
         })
+        savedIds.push(recipeId)
+        events.push(...cookingMemoryEvents(log, plan.items.find(item => item.recipeId === recipeId)?.recipeTitle,
+          logLeftovers.includes(recipeId)))
       }
-      setLogNotes(''); setSheet(null); refresh()
-      notify(`记好啦，保存了 ${logDishIds.length} 道菜的做菜记录`, 'success')
     } catch (e) {
-      notify(friendlyErrorMessage(e, '记录没保存成功，请再试一次'), 'warn')
-    } finally { setBusy(false) }
+      logError = e
+    }
+    if (savedIds.length) {
+      refresh()
+      setLogDishIds(ids => ids.filter(id => !savedIds.includes(id)))
+    }
+    if (!logError) { setLogNotes(''); setSheet(null) }
+    const writeFeedback = async (retry: boolean) => {
+      try {
+        await appendCookingMemory(events, retry)
+        if (events.length) void memory.reload()
+        if (logError) notify(savedIds.length ? `已保存 ${savedIds.length} 道，剩下的请再试一次` :
+          friendlyErrorMessage(logError, '记录没保存成功，请再试一次'), 'warn')
+        else notify(`记好啦，保存了 ${savedIds.length} 道菜的做菜记录`, 'success')
+      } catch {
+        notify(`已保存 ${savedIds.length} 道做菜记录，家庭记忆还未同步`, 'warn', '重试同步', () => { void writeFeedback(true) })
+      }
+    }
+    try { await writeFeedback(false) } finally { setBusy(false) }
   }
 
   /* ---------------- 家庭空间 / 试用 ---------------- */
@@ -1550,6 +1632,7 @@ export default function Index() {
 
     {/* ===== 点菜 ===== */}
     {tab === 'menu' && <View key='menu' className='tab-pane'>
+      <WeekStrip weekStart={weekStart} plan={week.data} loading={week.loading} onOpen={openWeek} />
       <MenuTab
         isOwner={isOwner}
         menuMode={menuMode}
@@ -1650,7 +1733,7 @@ export default function Index() {
       {/* 家庭成员与忌口 */}
       <View className='panel' style={{ marginTop: rpx(26) }}>
         <View className='panel-top'>
-          <Text>家庭成员与忌口</Text>
+          <Text>家庭成员</Text>
           <Text className='mini'>{isDemoMode() ? '示例家庭' : '家庭规则'}</Text>
         </View>
         {isDemoMode() ? <View>
@@ -1659,17 +1742,28 @@ export default function Index() {
               <Text key={m.id} className='pill'>{m.name} · {m.role}</Text>
             ))}
           </View>
-          <View className='chips' style={{ marginTop: rpx(6) }}>
-            {demoProf.restrictions.map((r, idx) => (
-              <Text key={idx} className='pill warm'>{r.memberName}忌{r.ingredient}</Text>
-            ))}
-          </View>
           <Text className='mini'>{demoProf.tastes.join('；')}</Text>
-          <Text className='mini' style={{ marginTop: rpx(6) }}>家里常备：{demoProf.pantry.join('、')}</Text>
+          <Text className='mini' style={{ marginTop: rpx(6) }}>家里可能有 · 请核对：{demoProf.pantry.join('、')}</Text>
         </View> : (
           <Text className='mini'>当前图鉴由掌勺者维护菜谱和忌口限制，选菜和搭配时会自动检查。</Text>
         )}
       </View>
+
+      <MemoryCard memory={memory.data} loading={memory.loading} error={memory.error} busy={weeklyBusy}
+        isOwner={isOwner} recipes={recipes} onReload={memory.reload}
+        onSuggest={(item, confirm) => runWeeklyAction(async () => {
+          if (!memory.data) return
+          await resolveSuggestion(memory.data, familyActorId, item, confirm)
+          await memory.reload()
+        })}
+        onRemove={fact => runWeeklyAction(async () => {
+          const decision = await Taro.showModal({title: '移除这条家庭记忆？', content: fact.object})
+          if (!decision.confirm) return
+          await removeMemoryFact(fact)
+          await memory.reload()
+        })}
+        onSetup={setupMemory}
+      />
 
       {isDemoMode() && <View className='panel' style={{ marginTop: rpx(20) }}>
         <View className='panel-top'><Text>切换身份，体验不同功能</Text><Text className='mini'>演示功能</Text></View>
@@ -1898,6 +1992,15 @@ export default function Index() {
       </View>}
     </Sheet>
 
+    <WeeklyPlanSheet open={sheet === 'weekly'} weekStart={weekStart} plan={week.data} loading={week.loading}
+      error={week.error} busy={weeklyBusy} isOwner={isOwner} recipes={recipes} memoryLoading={memory.loading}
+      setup={isOwner && memory.data && needsMemorySetup(memory.data) ? (
+        <MemorySetupForm key={familySpaceId} memory={memory.data} busy={weeklyBusy || memory.loading} onSave={setupMemory} />
+      ) : undefined}
+      onClose={() => setSheet(null)} onLoad={week.reload} onGenerate={generateWeek}
+      onChangeDay={editWeekDay} onConfirm={shopForWeekDay}
+    />
+
     {/* ===== 弹层：掌勺者确认菜单 ===== */}
     <ConfirmMenuSheet
       open={sheet === 'review'}
@@ -1946,9 +2049,19 @@ export default function Index() {
         })}
       </View>
       <View className='star-row'>
-        <Text className='mini' style={{ marginRight: rpx(16) }}>打个分（选填）</Text>
+        <Text className='mini' style={{ marginRight: rpx(16) }}>好吃吗？（选填）</Text>
         {[1, 2, 3, 4, 5].map(n => <Text key={n} className={`star ${logRating >= n ? 'on' : ''}`} onClick={() => setLogRating(v => v === n ? 0 : n)}>★</Text>)}
       </View>
+      {!!logDishIds.length && <View>
+        <Text className='mini'>哪些还有剩？（选填）</Text>
+        <View className='chips'>
+          {plan?.items.filter(item => logDishIds.includes(item.recipeId)).map(item =>
+            <Text key={item.recipeId} className={`chip${logLeftovers.includes(item.recipeId) ? ' on' : ''}`}
+              onClick={() => setLogLeftovers(ids => ids.includes(item.recipeId) ? ids.filter(id => id !== item.recipeId) : [...ids, item.recipeId])}>
+              {item.recipeTitle}
+            </Text>)}
+        </View>
+      </View>}
       <Textarea className='field area' placeholder='火候怎么样、咸淡合适吗、家里人喜不喜欢……' value={logNotes} onInput={e => setLogNotes(e.detail.value)} />
     </Sheet>
 

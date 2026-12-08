@@ -3,6 +3,7 @@ import Taro from '@tarojs/taro'
 import { View, Text, Button } from '@tarojs/components'
 import type { MealPlan, Recipe, ShoppingItem, ShoppingList } from '@cooking-atlas/shared'
 import { classifyShoppingItem, formatShoppingQuantity, isPossibleStockNote } from '@cooking-atlas/shopping-engine'
+import {displayShoppingHint} from '../services/weeklyUi'
 import Icon from './Icon'
 
 /**
@@ -167,7 +168,7 @@ export default function ShoppingTab({
         )}
         {possibleStock && (
           <View className='stock-hint-pill'>
-            <Text>{item.note}</Text>
+            <Text>{displayShoppingHint(item.note)}</Text>
           </View>
         )}
       </View>
