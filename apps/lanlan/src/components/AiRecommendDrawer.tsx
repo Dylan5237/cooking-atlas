@@ -5,16 +5,17 @@ import type { Dish } from '../../contract'
 import { ApiError, callAi } from '../lib/api'
 import { useApp } from '../state/AppContext'
 import '../styles/dinner-flow.css'
+import '../styles/ux-polish.css'
 import { Drawer } from './Drawer'
 import { DishFallbackCard } from './DishFallbackCard'
 import { PhotoFrame } from './PhotoFrame'
 import { RefreshIcon, SparkleIcon, SwapIcon } from './Icons'
 
-const QUICK_PROMPTS = [
-  '清淡好消化，30 分钟内开饭',
-  '两菜一汤，带个下饭荤菜',
-  '家里剩菜不多，快手解决',
-  '周末慢慢炖一道硬菜',
+const QUICK_PROMPTS: Array<{ text: string; maxMinutes?: number }> = [
+  { text: '清淡好消化，30 分钟内开饭', maxMinutes: 30 },
+  { text: '两菜一汤，带个下饭荤菜' },
+  { text: '家里剩菜不多，快手解决' },
+  { text: '周末慢慢炖一道硬菜' },
 ]
 
 const TABLE_TIME_OPTIONS: Array<{ label: string; val: number | undefined }> = [
@@ -26,11 +27,134 @@ const TABLE_TIME_OPTIONS: Array<{ label: string; val: number | undefined }> = [
   { label: '90分钟内', val: 90 },
 ]
 
+const PANTRY_ALIAS_GROUPS: string[][] = [
+  ['番茄', '西红柿'],
+  ['土豆', '马铃薯'],
+  ['大蒜', '蒜', '蒜瓣', '蒜末', '蒜蓉', '蒜泥'],
+  ['生姜', '姜', '姜片', '姜丝', '姜末', '老姜'],
+  ['小葱', '葱', '香葱', '葱花', '大葱', '葱段'],
+  ['鸡蛋', '土鸡蛋', '蛋', '蛋液'],
+  ['青菜', '油菜', '小白菜', '上海青'],
+  ['食用油', '植物油'],
+  ['食盐', '盐', '精盐'],
+  ['大米', '粳米', '米'],
+  ['猪肉', '瘦肉', '五花肉', '里脊肉', '肉丝', '肉末', '肉片', '肉'],
+]
+
+const PANTRY_TOKEN_STOP = /什么|怎么|就|做|吃|买|喝/
+
+function normalizeTokenName(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '')
+}
+
+function parseCnNumToken(token: string): number | null {
+  if (/^\d+$/.test(token)) return Number(token)
+  const digits: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+  if (token === '十') return 10
+  if (token.length === 1) return digits[token] ?? null
+  if (token.includes('十')) {
+    const [tensRaw, onesRaw] = token.split('十')
+    const tens = tensRaw ? digits[tensRaw] : 1
+    const ones = onesRaw ? digits[onesRaw] : 0
+    if (tens === undefined || ones === undefined) return null
+    return tens * 10 + ones
+  }
+  return null
+}
+
+function extractTextMinutes(text: string): number | null {
+  if (!text.trim()) return null
+  const found: number[] = []
+  let working = text
+  if (/(?:一个半|1个半)\s*(?:小时|钟)/.test(working)) {
+    found.push(90)
+    working = working.replace(/(?:一个半|1个半)\s*(?:小时|钟)/g, '')
+  }
+  if (/(?:半|半个)\s*(?:小时|钟)/.test(working)) found.push(30)
+  if (/一刻钟/.test(working)) found.push(15)
+  const digitMinutes = working.match(/(\d{1,3})\s*(?:分钟|min)/i)
+  if (digitMinutes) found.push(Number(digitMinutes[1]))
+  const cnMinutes = working.match(/([一二两三四五六七八九十]{1,3})\s*(?:分钟|min)/i)
+  if (cnMinutes) {
+    const val = parseCnNumToken(cnMinutes[1])
+    if (val !== null) found.push(val)
+  }
+  const hours = working.match(/(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:个)?\s*小时/)
+  if (hours) {
+    const val = parseCnNumToken(hours[1])
+    if (val !== null) found.push(val * 60)
+  }
+  const valid = found.filter(n => Number.isFinite(n) && n > 0 && n <= 1440)
+  return valid.length ? Math.min(...valid) : null
+}
+
+function extractMentionedIngredients(text: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const pattern = /(?:家里|家中|冰箱里?|厨房里?)(?:还)?(?:有|剩下?|存着|放着|现有|还剩)\s*([^，。；,.;!?！？\n]+)/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(text))) {
+    for (const part of match[1].split(/以及|还有|和|、|与|跟/)) {
+      let token = part.trim().replace(/^(?:还有|还|有|剩下?)\s*/, '')
+      for (let i = 0; i < 2; i++) {
+        token = token.replace(
+          /^(?:一些|一点|半|几|[一二两三四五六七八九十\d]+)(?:[颗根个块片把碗杯勺斤克条只棵瓣头朵袋包盒瓶罐撮])?/,
+          '',
+        )
+      }
+      token = token.replace(/[的了]$/, '').trim()
+      if (!token || token.length > 12) continue
+      if (!/^[一-龥A-Za-z][一-龥A-Za-z0-9]*$/.test(token) || PANTRY_TOKEN_STOP.test(token)) continue
+      const normalized = normalizeTokenName(token)
+      if (seen.has(normalized)) continue
+      seen.add(normalized)
+      out.push(token)
+      if (out.length >= 20) return out
+    }
+  }
+  return out
+}
+
+function detectUsesPantryText(text: string): boolean {
+  return /冰箱|存货|库存|现有食材|家中食材|家里食材|清库存|清冰箱|消耗掉|用掉|有什么食材|(?:家里|家中)(?:还?有|还剩|剩|存的|现有|存货)/.test(
+    text,
+  )
+}
+
+function tokenMatchesIngredient(term: string, ingredientName: string): boolean {
+  const target = normalizeTokenName(term)
+  const ing = normalizeTokenName(ingredientName)
+  if (!target || !ing) return false
+  if (ing === target) return true
+  const group = PANTRY_ALIAS_GROUPS.find(list =>
+    list.some(alias => normalizeTokenName(alias) === target),
+  )
+  if (group && group.some(alias => normalizeTokenName(alias) === ing)) return true
+  if (target.length >= 2 && ing.includes(target)) return true
+  if (ing.length >= 2 && target.includes(ing)) return true
+  return false
+}
+
+function dishUsesTerm(dish: Dish, term: string): boolean {
+  return dish.ingredients.some(item => tokenMatchesIngredient(term, item.name))
+}
+
+function splitMessageSentences(message: string): string[] {
+  return message
+    .split(/(?<=[。！？!?])\s*/)
+    .map(s => s.trim())
+    .filter(Boolean)
+}
+
 type RecommendResult = {
   source: 'ai' | 'local'
+  requestedExternal: boolean
   message: string
   dishIds: string[]
   lockedIds: string[]
+  appliedText: string
+  appliedMaxMinutes: number | undefined
+  appliedUseHistory: boolean
   suggestion?: string
 }
 
@@ -97,7 +221,7 @@ function mergeLockedIds(candidateIds: string[], lockedIds: string[], activeMap: 
 }
 
 export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
-  const { state, tray, setTrayDishes, executeCommand, isCommandBusy } = useApp()
+  const { state, isOnline, tray, setTrayDishes, executeCommand, isCommandBusy } = useApp()
 
   const [text, setText] = useState('')
   const [maxMinutes, setMaxMinutes] = useState<number | undefined>(undefined)
@@ -267,9 +391,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
 
       setResult({
         source: res.source,
+        requestedExternal: useConsent,
         message: res.message,
         dishIds: finalIds,
         lockedIds: initialKeepIds.filter(id => latestMap.has(id)),
+        appliedText: text.trim(),
+        appliedMaxMinutes: maxMinutes,
+        appliedUseHistory: useHistory,
         suggestion: res.suggestion,
       })
       setWishSentForSuggestion(false)
@@ -391,9 +519,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       const nextLocked = prevResult.lockedIds.map(id => (id === targetId ? nextDishId : id))
       setResult({
         source: res.source,
+        requestedExternal: effectiveConsent,
         message: res.message,
         dishIds: updatedDishIds,
         lockedIds: nextLocked.filter(id => latestMap.has(id)),
+        appliedText: prevResult.appliedText,
+        appliedMaxMinutes: prevResult.appliedMaxMinutes,
+        appliedUseHistory: prevResult.appliedUseHistory,
         suggestion: res.suggestion ?? prevResult.suggestion,
       })
       if (res.suggestion && res.suggestion !== prevResult.suggestion) {
@@ -500,9 +632,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       triedTableExcludedRef.current = [...new Set([...triedTableExcludedRef.current, ...next.finalIds])]
       setResult({
         source: res.source,
+        requestedExternal: effectiveConsent,
         message: res.message,
         dishIds: next.finalIds,
         lockedIds: lockedIds.filter(id => latestMap.has(id)),
+        appliedText: prevResult.appliedText,
+        appliedMaxMinutes: prevResult.appliedMaxMinutes,
+        appliedUseHistory: prevResult.appliedUseHistory,
         suggestion: res.suggestion,
       })
       setWishSentForSuggestion(false)
@@ -562,9 +698,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
         }
         setResult({
           source: res.source,
+          requestedExternal: false,
           message: res.message,
           dishIds: finalIds,
           lockedIds,
+          appliedText: prevResult.appliedText,
+          appliedMaxMinutes: prevResult.appliedMaxMinutes,
+          appliedUseHistory: prevResult.appliedUseHistory,
           suggestion: res.suggestion,
         })
       } catch (err) {
@@ -623,6 +763,38 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
         .filter((d): d is Dish => Boolean(d))
     : []
 
+  const textDetectedMinutes = extractTextMinutes(text)
+  const formEffectiveMinutes =
+    maxMinutes !== undefined && textDetectedMinutes !== null
+      ? Math.min(maxMinutes, textDetectedMinutes)
+      : maxMinutes ?? textDetectedMinutes ?? undefined
+  const formMentionedIngredients = extractMentionedIngredients(text)
+
+  const appliedTextValue = result ? result.appliedText : text.trim()
+  const resultTextMinutes = extractTextMinutes(appliedTextValue)
+  const resultEffectiveMinutes = result
+    ? result.appliedMaxMinutes !== undefined && resultTextMinutes !== null
+      ? Math.min(result.appliedMaxMinutes, resultTextMinutes)
+      : result.appliedMaxMinutes ?? resultTextMinutes ?? undefined
+    : undefined
+
+  const isFallbackLocal = Boolean(
+    result &&
+      result.source === 'local' &&
+      (result.requestedExternal ||
+        /外部模型.*(?:失败|超时|异常|不合规|未采用)|未配置外部模型/.test(result.message)),
+  )
+  const messageSentences = result ? splitMessageSentences(result.message) : []
+  const fallbackLeadReason = isFallbackLocal ? messageSentences[0] ?? '外部模型暂时不可用，已改用内置规则配餐。' : null
+
+  const resultMentionedTokens = result ? extractMentionedIngredients(result.appliedText) : []
+  const resultUsesPantry = result
+    ? detectUsesPantryText(result.appliedText) || /家中食材清单/.test(result.message)
+    : false
+  const storedPantryList = state.pantry
+    .map(item => item.trim())
+    .filter(Boolean)
+
   const lockedSet = new Set(result?.lockedIds ?? [])
 
   return (
@@ -677,9 +849,27 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
         </div>
       ) : !result ? (
         <div className="df-stack">
+          {!isOnline ? (
+            <div className="df-inline-banner df-inline-banner-amber" role="status">
+              <strong>当前设备处于离线状态</strong>
+              <span>
+                暂时连不上餐厅服务器，无法在线执行配餐；联网后可直接按「本店规则」或授权外部 AI 挑选，也可先关闭抽屉在菜单手动挑菜。
+              </span>
+            </div>
+          ) : !state.ai.text ? (
+            <div className="ux-mode-guide">
+              <div>
+                <strong>本店规则配一桌（无需外发数据）</strong>
+              </div>
+              <span>
+                当前未开启外部 AI，将直接使用本店规则：只从自家菜单里按你的风格条件、整桌合计时限、个人收藏与常备清单挑选，绝不虚构菜品或库存。
+              </span>
+            </div>
+          ) : null}
+
           <div className="field" style={{ marginBottom: 0 }}>
             <label className="field-label" htmlFor="ai-rec-text">
-              <span>今晚想吃什么风格</span>
+              <span>今晚想吃什么风格（本次条件）</span>
               <span className="field-hint">可留空按默认家常口味搭</span>
             </label>
             <textarea
@@ -687,24 +877,44 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               className="textarea"
               rows={2}
               maxLength={300}
-              placeholder="例如：清淡点、想喝汤、冰箱还有两个鸡蛋…"
+              placeholder="例如：清淡点、想喝汤、家里还有洋葱和瘦肉…"
               value={text}
               onChange={e => setText(e.target.value)}
             />
           </div>
 
           <div className="df-chip-row">
-            {QUICK_PROMPTS.map(snippet => (
+            {QUICK_PROMPTS.map(preset => (
               <button
-                key={snippet}
+                key={preset.text}
                 type="button"
-                className={`cat-chip ${text === snippet ? 'active' : ''}`}
+                className={`cat-chip ${text === preset.text ? 'active' : ''}`}
                 style={{ border: '1px solid var(--line-hairline)' }}
-                onClick={() => setText(snippet)}
+                onClick={() => {
+                  setText(preset.text)
+                  if (preset.maxMinutes !== undefined) {
+                    setMaxMinutes(preset.maxMinutes)
+                  }
+                }}
               >
-                {snippet}
+                {preset.text}
               </button>
             ))}
+          </div>
+
+          <div className="ux-rec-pantry-note">
+            {formMentionedIngredients.length > 0 && (
+              <div style={{ marginBottom: 4, color: 'var(--ink-primary)' }}>
+                <strong>本次文字提到的手头食材：</strong>
+                {formMentionedIngredients.join('、')}（仅用于本次匹配，不改动常备清单）
+              </div>
+            )}
+            <div>
+              <strong>小馆常备清单（库存）：</strong>
+              {storedPantryList.length > 0
+                ? `${storedPantryList.slice(0, 6).join('、')}${storedPantryList.length > 6 ? ` 等 ${storedPantryList.length} 项` : ''}（仅在文字提到家里/冰箱有存菜时优先参考）`
+                : '当前为空；不会把未登记食材当成库存，也不虚构家中存菜。'}
+            </div>
           </div>
 
           <div className="field" style={{ marginBottom: 0 }}>
@@ -724,6 +934,19 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 </button>
               ))}
             </div>
+            {textDetectedMinutes !== null && maxMinutes === undefined && (
+              <div className="ux-rec-hint-line">
+                已识别文字里的「{textDetectedMinutes} 分钟内」，将按整桌合计不超过 {textDetectedMinutes} 分钟挑选。
+              </div>
+            )}
+            {formEffectiveMinutes !== undefined &&
+              maxMinutes !== undefined &&
+              textDetectedMinutes !== null &&
+              textDetectedMinutes < maxMinutes && (
+                <div className="ux-rec-hint-line">
+                  文字中提到了更紧的「{textDetectedMinutes} 分钟」，本次将按较严上限 {formEffectiveMinutes} 分钟筛选。
+                </div>
+              )}
           </div>
 
           {activeTrayIds.length > 0 && (
@@ -760,9 +983,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
           </label>
 
           <div className="df-consent-panel">
-            <div className="df-consent-title">使用外部 AI 时会发送什么</div>
+            <div className="df-consent-title">
+              {state.ai.text ? '外部 AI 授权与失败回退说明' : '外部 AI 能力说明（当前未配置）'}
+            </div>
             <div className="df-consent-body">
-              开启外部 AI 时，会发送你这次填的条件和时限，以及在架候选菜的菜名、分类、耗时和食材名；若文字里提到冰箱或家里存菜，会一并发送家庭常备清单；勾选上方偏好参考时，会附上你的汇总分类偏好。账号、口令、邀请码、照片和餐后评价原文不会随此请求发送，输入框内请勿填写隐私。
+              {state.ai.text
+                ? '仅当你勾选下方同意后，才会发送本次条件、时限、在架候选菜（菜名、分类、耗时、食材名），以及提到存菜时的小馆常备清单和汇总分类偏好。账号、口令、邀请码、照片和餐后评价原文绝不发送。若未勾选或外部模型连接失败，将自动按本店规则配餐。'
+                : '本店目前未配置外部 AI 模型，不会外发任何信息。你可以直接点击「按本店规则配一桌」完成挑选；如果仍点「尝试外部 AI 配餐」，系统也会立刻转入本店规则并明确说明。'}
             </div>
             <label className="df-consent-check">
               <input
@@ -774,7 +1001,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               />
               <div>
                 <div className="df-consent-check-title">本次同意发送上述配餐信息</div>
-                <div className="df-consent-check-hint">仅本次打开有效，关掉抽屉后需要重新勾选</div>
+                <div className="df-consent-check-hint">
+                  仅本次打开有效，关掉抽屉后需要重新勾选；不勾选也可直接使用下方「本店规则」
+                </div>
               </div>
             </label>
           </div>
@@ -798,39 +1027,73 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             </div>
           ) : (
             <div className="df-stack-sm">
-              <button
-                type="button"
-                className="btn btn-primary btn-block"
-                disabled={!consent}
-                onClick={() => void runInitialRecommend(true)}
-              >
-                <SparkleIcon size={16} />
-                <span>
-                  {state.ai.text
-                    ? '同意并请 AI 搭一桌'
-                    : '尝试外部 AI 配餐（未配置时改用本地规则）'}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={() => void runInitialRecommend(false)}
-              >
-                不用外部 AI，直接按本店规则配一桌
-              </button>
+              {!state.ai.text ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-block"
+                    disabled={!isOnline}
+                    onClick={() => void runInitialRecommend(false)}
+                  >
+                    按本店规则配一桌（不外发）
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-block"
+                    disabled={!consent || !isOnline}
+                    onClick={() => void runInitialRecommend(true)}
+                  >
+                    <SparkleIcon size={16} />
+                    <span>尝试外部 AI 配餐（未配置时自动转本地规则）</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-block"
+                    disabled={!consent || !isOnline}
+                    onClick={() => void runInitialRecommend(true)}
+                  >
+                    <SparkleIcon size={16} />
+                    <span>同意并请 AI 搭一桌</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-block"
+                    disabled={!isOnline}
+                    onClick={() => void runInitialRecommend(false)}
+                  >
+                    不用外部 AI，直接按本店规则配一桌
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
       ) : (
         <div className="df-stack">
-          {/* 结果头部：突出整桌用时、道数与时限，弱化后台回执 */}
+          {/* 外部模型失败/未配置时，顶部第一时间显式提醒回退事实 */}
+          {isFallbackLocal && (
+            <div className="ux-fallback-banner" role="status">
+              <div className="ux-fallback-head">
+                <span className="tag tag-amber ux-tag-nowrap">已回退本店规则</span>
+                <span>{fallbackLeadReason}</span>
+              </div>
+              <div>
+                未采用外部 AI 结果，以下搭配仅按本店在架菜单与内置规则挑选，绝不虚构菜品或库存。
+              </div>
+            </div>
+          )}
+
+          {/* 结果头部：突出整桌用时、道数与时限 */}
           <div className="df-rec-hero">
             <div className="df-rec-hero-top">
               <span className={`tag ${result.source === 'ai' ? 'tag-olive' : 'tag-amber'}`}>
-                {result.source === 'ai' ? 'AI 搭配' : '本店规则搭配'}
+                {result.source === 'ai' ? '外部 AI 搭配' : '本店规则搭配'}
               </span>
-              {maxMinutes && (
-                <span className="tag tabular">整桌限 {maxMinutes} 分钟内</span>
+              {resultEffectiveMinutes !== undefined && (
+                <span className="tag tabular">整桌限 {resultEffectiveMinutes} 分钟内</span>
               )}
             </div>
             <div className="df-rec-total tabular">
@@ -838,17 +1101,84 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 ? `推荐 ${recommendedDishes.length} 道 · ${tableSummary.headline}`
                 : '当前条件暂无刚好合适的菜'}
             </div>
-            {(text.trim() || result.lockedIds.length > 0) && (
+            {(result.appliedText || result.lockedIds.length > 0) && (
               <div className="df-rec-sub">
-                {text.trim() ? `按「${text.trim()}」挑选` : '按家常口味搭配'}
+                {result.appliedText ? `按「${result.appliedText}」挑选` : '按家常口味搭配'}
                 {result.lockedIds.length > 0 ? ` · 已保留 ${result.lockedIds.length} 道已选菜` : ''}
               </div>
             )}
           </div>
 
           {recommendedDishes.length > 0 && (
-            <EnergySummary energy={sumEnergy(recommendedDishes.map(dish => dishEnergy(dish, 2)))} servings={2} compact />
+            <EnergySummary
+              energy={sumEnergy(recommendedDishes.map(dish => dishEnergy(dish, 2)))}
+              servings={2}
+              compact
+              scopeLabel="本桌合计"
+            />
           )}
+
+          {/* 条件与库存透明对照卡：清楚区分本次条件提到食材 vs 小馆常备清单 */}
+          <div className="ux-rec-audit">
+            <div className="ux-rec-audit-title">本次条件与库存使用说明</div>
+
+            <div className="ux-rec-audit-row" style={{ borderTop: 0, paddingTop: 0 }}>
+              <span className="ux-rec-audit-label">本次输入条件</span>
+              <div className="ux-rec-audit-val">
+                {result.appliedText || '默认家常口味'}
+                {resultEffectiveMinutes !== undefined ? ` · 整桌 ≤ ${resultEffectiveMinutes} 分钟` : ' · 不限总时长'}
+                {result.appliedUseHistory ? ' · 参考本人收藏与评分' : ' · 未参考个人历史'}
+                {result.source === 'local' ? ' · 未外发任何信息' : ''}
+              </div>
+            </div>
+
+            {resultMentionedTokens.length > 0 && (
+              <div className="ux-rec-audit-row">
+                <span className="ux-rec-audit-label">本次文字提到的手头食材（未写入常备清单）</span>
+                <div className="ux-rec-token-list">
+                  {resultMentionedTokens.map(token => {
+                    const matched = recommendedDishes.some(d => dishUsesTerm(d, token))
+                    return (
+                      <span
+                        key={token}
+                        className={`tag ${matched ? 'tag-olive' : ''}`}
+                      >
+                        {token} · {matched ? '本桌已用' : '本桌未用'}
+                      </span>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="ux-rec-audit-row">
+              <span className="ux-rec-audit-label">小馆常备清单（长期库存）</span>
+              {!resultUsesPantry ? (
+                <div className="ux-rec-audit-val" style={{ color: 'var(--ink-secondary)' }}>
+                  本次条件未触发库存优先匹配，未按常备清单加权。
+                </div>
+              ) : storedPantryList.length === 0 ? (
+                <div className="ux-rec-audit-val" style={{ color: 'var(--ink-secondary)' }}>
+                  小馆常备清单为空（系统不虚构家中存菜，仅优先看上方你本次提到的食材）。
+                </div>
+              ) : (
+                <div className="ux-rec-token-list">
+                  {storedPantryList.map(item => {
+                    const matched = recommendedDishes.some(d => dishUsesTerm(d, item))
+                    return (
+                      <span
+                        key={item}
+                        className={`tag ${matched ? 'tag-olive' : ''}`}
+                      >
+                        {item} · {matched ? '本桌已用' : '常备未用'}
+                      </span>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
           {loading && (
             <div className="df-rec-swap-bar">
               <span>
@@ -944,7 +1274,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 <button
                   type="button"
                   className={`df-pill-btn ${preserveExtraTrayOnAdopt ? 'active' : ''}`}
-                  style={{ minHeight: 38, fontSize: 13 }}
+                  style={{ minHeight: 44, fontSize: 13 }}
                   onClick={() => setPreserveExtraTrayOnAdopt(true)}
                 >
                   和这桌一起保留
@@ -952,7 +1282,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 <button
                   type="button"
                   className={`df-pill-btn ${!preserveExtraTrayOnAdopt ? 'active' : ''}`}
-                  style={{ minHeight: 38, fontSize: 13 }}
+                  style={{ minHeight: 44, fontSize: 13 }}
                   onClick={() => setPreserveExtraTrayOnAdopt(false)}
                 >
                   只用这桌替换
@@ -978,12 +1308,18 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             </div>
           )}
 
-          {result.message && (
+          {messageSentences.length > 0 && (
             <details className="df-disclosure">
               <summary className="df-disclosure-summary">
-                <span>查看这次配餐的处理明细</span>
+                <span>查看完整处理回执（{messageSentences.length} 条）</span>
               </summary>
-              <div className="df-disclosure-body">{result.message}</div>
+              <div className="df-disclosure-body">
+                <ul className="ux-disclosure-list">
+                  {messageSentences.map((line, idx) => (
+                    <li key={idx}>{line}</li>
+                  ))}
+                </ul>
+              </div>
             </details>
           )}
         </div>
