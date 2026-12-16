@@ -531,20 +531,6 @@ export function MenuPage({
   const hasMore = filteredDishes.length > visibleLimit
   const hoursInfo = formatHoursLabel(state.hours)
 
-  function handleToggleTray(dish: Dish) {
-    const wasSelected = selectedSet.has(dish.id)
-    const activeDishIds = new Set(activeDishes.map(d => d.id))
-    const currentActiveCount = tray.dishIds.filter(id => activeDishIds.has(id)).length
-    const nextCount = wasSelected ? Math.max(0, currentActiveCount - 1) : currentActiveCount + 1
-    toggleTrayDish(dish.id)
-    pushToast(
-      wasSelected
-        ? { kind: 'info', text: `已从今晚待点单移出「${dish.title}」` }
-        : { kind: 'success', text: `已加入今晚待点单「${dish.title}」（共 ${nextCount} 道）` },
-      wasSelected ? 1800 : 2000,
-    )
-  }
-
   async function copyInviteText(code: string) {
     const text = `${state?.name ?? '兰兰餐厅'}今晚开张啦，凭邀请码 ${code} 入座点菜：${window.location.origin}/welcome`
     try {
@@ -762,7 +748,7 @@ export function MenuPage({
               className={`order-pill-btn ${selected ? 'selected' : ''}`}
               aria-label={selected ? `从今晚点单移出 ${dish.title}` : `把 ${dish.title} 点进今晚`}
               aria-pressed={selected}
-              onClick={() => handleToggleTray(dish)}
+              onClick={() => toggleTrayDish(dish.id)}
             >
               {selected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
             </button>
@@ -854,7 +840,7 @@ export function MenuPage({
                 type="button"
                 className={`btn btn-sm ${selected ? 'btn-olive' : 'btn-primary'}`}
                 aria-pressed={selected}
-                onClick={() => handleToggleTray(dish)}
+                onClick={() => toggleTrayDish(dish.id)}
               >
                 {selected ? <CheckIcon size={16} /> : <PlusIcon size={16} />}
                 <span>{selected ? '已在今晚' : '点进今晚'}</span>
@@ -1287,7 +1273,7 @@ export function MenuPage({
                       className={`order-pill-btn ${selected ? 'selected' : ''}`}
                       aria-label={selected ? `从今晚点单移出 ${dish.title}` : `把 ${dish.title} 点进今晚`}
                       aria-pressed={selected}
-                      onClick={() => handleToggleTray(dish)}
+                      onClick={() => toggleTrayDish(dish.id)}
                     >
                       {selected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
                     </button>

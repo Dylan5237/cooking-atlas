@@ -599,7 +599,7 @@ html {
 }
 
 .toast-item {
-  pointer-events: auto;
+  pointer-events: none;
   width: 100%;
   max-width: 460px;
   display: flex;
@@ -612,6 +612,10 @@ html {
   color: var(--ink-inverse);
   font-size: 14px;
   box-shadow: var(--shadow-tray);
+}
+
+.toast-item button {
+  pointer-events: auto;
 }
 
 .toast-item.error {

@@ -107,6 +107,9 @@ export function AppShell({
 
   return (
     <div className={`app-shell ${keyboardOpen ? 'keyboard-open' : ''}`}>
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {trayCount ? `待点单已选 ${trayCount} 道菜` : '待点单已清空'}
+      </span>
       {syncIssue !== 'none' && (
         <div className={`sync-banner ${syncIssue === 'offline' ? 'offline' : ''}`}>
           <span>

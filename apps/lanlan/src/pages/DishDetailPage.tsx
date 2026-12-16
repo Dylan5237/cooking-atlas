@@ -59,7 +59,6 @@ export function DishDetailPage({
     executeCommand,
     isCommandBusy,
     openLightbox,
-    pushToast,
   } = useApp()
 
   const dish = state?.dishes.find(d => d.id === dishId) ?? null
@@ -148,20 +147,6 @@ export function DishDetailPage({
   const chefNoteInfo = findLatestChefNote(state, stats)
   const historySlice = sliceDishHistory(stats?.history ?? [], historyVisible)
 
-  function handleToggleOrder() {
-    if (!state || !dish) return
-    const activeIds = new Set(state.dishes.filter(d => !d.archived).map(d => d.id))
-    const currentCount = tray.dishIds.filter(id => activeIds.has(id)).length
-    const nextCount = isSelected ? Math.max(0, currentCount - 1) : currentCount + 1
-    toggleTrayDish(dish.id)
-    pushToast(
-      isSelected
-        ? { kind: 'info', text: `已从今晚待点单移出「${dish.title}」` }
-        : { kind: 'success', text: `已加入今晚待点单「${dish.title}」（共 ${nextCount} 道）` },
-      isSelected ? 1800 : 2000,
-    )
-  }
-
   return (
     <div className="dish-detail-page">
       <header className="page-topbar">
@@ -247,7 +232,7 @@ export function DishDetailPage({
               type="button"
               className={`btn btn-block ${isSelected ? 'btn-olive' : 'btn-primary'}`}
               aria-pressed={isSelected}
-              onClick={handleToggleOrder}
+              onClick={() => toggleTrayDish(dish.id)}
             >
               {isSelected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
               <span>{isSelected ? '已在今晚待点单（点击移出）' : '点进今晚菜单'}</span>

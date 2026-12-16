@@ -723,8 +723,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const toggleTrayDish = useCallback((dishId: string) => {
+    if (tray.dishIds.length >= 30 && !tray.dishIds.includes(dishId)) {
+      pushToast({ kind: 'info', text: '一桌最多点 30 道，请先移出一道菜。' })
+      return
+    }
     updateTray(prev => {
       const exists = prev.dishIds.includes(dishId)
+      if (!exists && prev.dishIds.length >= 30) return prev
       return {
         ...prev,
         dishIds: exists
@@ -732,7 +737,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : [...prev.dishIds, dishId],
       }
     })
-  }, [updateTray])
+  }, [updateTray, tray.dishIds, pushToast])
 
   const setTrayDishes = useCallback((dishIds: string[]) => {
     updateTray(prev => ({
