@@ -14,7 +14,7 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 const SCRYPT_N = 16384
 const SCRYPT_R = 8
-const SCRYPT_P = 1
+const SCRYPT_P = 5
 const SCRYPT_KEYLEN = 64
 const SCRYPT_MAXMEM = 64 * 1024 * 1024
 const SALT_BYTES = 16

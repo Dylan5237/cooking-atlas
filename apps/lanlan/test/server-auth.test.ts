@@ -1,12 +1,13 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, scryptSync } from 'node:crypto'
 import { createRequire } from 'node:module'
 import type * as NodeSqlite from 'node:sqlite'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify'
 import { buildApp } from '../server/app'
+import { verifyPassword } from '../server/auth'
 
 const nodeRequire = createRequire(import.meta.url)
 const { DatabaseSync } = nodeRequire('node:sqlite') as typeof NodeSqlite
@@ -302,7 +303,7 @@ describe('口令、会话与注销', () => {
     expect(users[0].username).toBe('chef_hash')
     expect(users[1].username).toBe('taster_hash')
     for (const user of users) {
-      expect(user.password_hash).toMatch(/^scrypt\$16384\$8\$1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/)
+      expect(user.password_hash).toMatch(/^scrypt\$16384\$8\$5\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/)
       expect(user.password_hash).not.toContain('password123')
     }
     const chefSalt = users[0].password_hash.split('$')[4]
@@ -346,6 +347,49 @@ describe('口令、会话与注销', () => {
     // 另一成员的会话不受影响
     const tasterState = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: taster.cookie } })
     expect(tasterState.statusCode).toBe(200)
+  })
+
+  it('旧版 p=1 合成散列仍可登录，正确口令通过、错误口令被拒', async () => {
+    const legacySalt = Buffer.from('synthetic-legacy-salt-01')
+    const legacyHash = scryptSync('synthetic-old-pass-1', legacySalt, 64, {
+      N: 16384,
+      r: 8,
+      p: 1,
+      maxmem: 64 * 1024 * 1024,
+    })
+    const legacyStored = [
+      'scrypt',
+      '16384',
+      '8',
+      '1',
+      legacySalt.toString('base64url'),
+      legacyHash.toString('base64url'),
+    ].join('$')
+    expect(legacyStored).toMatch(/^scrypt\$16384\$8\$1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/)
+    expect(await verifyPassword('synthetic-old-pass-1', legacyStored)).toBe(true)
+    expect(await verifyPassword('synthetic-old-pass-2', legacyStored)).toBe(false)
+
+    const { app, dbPath } = await openApp()
+    const chef = await createChef(app, 'chef_legacy_hash')
+    const db = new DatabaseSync(dbPath)
+    db.prepare('UPDATE users SET password_hash = ? WHERE username = ?').run(legacyStored, 'chef_legacy_hash')
+    db.close()
+
+    const wrong = await postJson(app, '/lanlan-api/auth', {
+      action: 'login',
+      username: 'chef_legacy_hash',
+      password: 'synthetic-old-pass-2',
+    })
+    expect(wrong.statusCode).toBe(401)
+    expect(wrong.json().error).toBe('INVALID_CREDENTIALS')
+    const ok = await postJson(app, '/lanlan-api/auth', {
+      action: 'login',
+      username: 'chef_legacy_hash',
+      password: 'synthetic-old-pass-1',
+    })
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json().id).toBe(chef.state.id)
+    expect(ok.json().me.role).toBe('chef')
   })
 
   it('错误口令 401、未登录 401、过期会话失效并被清理', async () => {
