@@ -1,0 +1,94 @@
+/* =========================================================
+   兰兰餐厅 · 欢迎页首次开店指引局部样式（仅由 WelcomePage 引入）
+   ========================================================= */
+
+.wl-guide-card {
+  margin-top: 4px;
+  padding: 12px 14px;
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+  border-left: 2.5px solid var(--accent);
+  border-radius: var(--radius-control);
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.wl-guide-landing {
+  margin-top: 6px;
+}
+
+.wl-guide-head {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  letter-spacing: 0.02em;
+}
+
+.wl-guide-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.wl-guide-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.58;
+  color: var(--ink-secondary);
+}
+
+.wl-guide-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wl-guide-step > span:last-child {
+  min-width: 0;
+}
+
+.wl-guide-num {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.wl-guide-code {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: var(--radius-tag);
+  background: var(--bg-surface);
+  border: 1px solid var(--line-hairline);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.wl-guide-foot {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-hairline);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-tertiary);
+}
+
+@media (max-width: 359px) {
+  .wl-guide-card {
+    padding: 10px 12px;
+  }
+}

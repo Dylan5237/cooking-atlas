@@ -6,6 +6,7 @@ import { clearAllMenuViewStates } from '../lib/menuViewState'
 import { useApp } from '../state/AppContext'
 import '../styles/editorial.css'
 import '../styles/menu-ux.css'
+import '../styles/welcome-guide.css'
 import {
   BistroWelcomeIllustration,
   EditorialDivider,
@@ -87,7 +88,7 @@ export function WelcomePage({ onSuccess }: Props) {
         return
       }
       if (setupRequired && !setupCode.trim()) {
-        setError('开店码为必填项：请在部署电脑上运行开店助手，粘贴复制的开店码')
+        setError('开店码为必填项：请在管理电脑的单独交付目录双击 open.cmd，等助手复制开店码并打开网站后，回到这里粘贴')
         return
       }
       payload = {
@@ -219,8 +220,24 @@ export function WelcomePage({ onSuccess }: Props) {
                     style={{ marginTop: 2 }}
                     onClick={() => switchMode('login')}
                   >
-                    换设备登录 · 已有账号
+                    已有账号登录
                   </button>
+                  {setupRequired ? (
+                    <section className="wl-guide-card wl-guide-landing" aria-label="首次开店指引">
+                      <h2 className="wl-guide-head">首次开店需要开店码</h2>
+                      <p className="wl-guide-copy">
+                        主厨首次开店，请在管理电脑找到单独交付目录里的{' '}
+                        <code className="wl-guide-code">open.cmd</code> 并双击运行：开店助手会自动复制开店码并打开网站，在打开的页面点「开一家餐厅」粘贴即可。
+                      </p>
+                      <p className="wl-guide-foot">
+                        开好后用同一账号即可在手机选「已有账号登录」；第二位成员请用主厨在小馆设置分享的邀请码入座。
+                      </p>
+                    </section>
+                  ) : (
+                    <p className="welcome-closed-note">
+                      主厨先点「开一家餐厅」挂牌营业，开好后在小馆设置分享邀请码，第二位即可凭邀请码入座。
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -279,7 +296,7 @@ export function WelcomePage({ onSuccess }: Props) {
                       className={`tab-underline-item ${mode === 'login' ? 'active' : ''}`}
                       onClick={() => switchMode('login')}
                     >
-                      换设备登录
+                      已有账号登录
                     </button>
                   </>
                 )}
@@ -300,6 +317,9 @@ export function WelcomePage({ onSuccess }: Props) {
                     value={inviteInput}
                     onChange={e => setInviteInput(extractInviteCode(e.target.value))}
                   />
+                  <p className="field-guide">
+                    由主厨在小馆设置中分享的一次性邀请码，24 小时内有效，第二位成员凭此入座。
+                  </p>
                 </div>
               )}
 
@@ -340,13 +360,37 @@ export function WelcomePage({ onSuccess }: Props) {
                         autoCorrect="off"
                         autoCapitalize="none"
                         spellCheck={false}
-                        placeholder="粘贴复制的开店码"
+                        placeholder="粘贴由 open.cmd 复制的开店码"
                         value={setupCode}
                         onChange={e => setSetupCode(e.target.value)}
                       />
-                      <p id="wl-setup-guide" className="field-guide">
-                        在部署电脑上运行开店助手，粘贴复制的开店码
-                      </p>
+                      <div id="wl-setup-guide" className="wl-guide-card">
+                        <p className="wl-guide-head">如何拿到开店码</p>
+                        <ol className="wl-guide-steps">
+                          <li className="wl-guide-step">
+                            <span className="wl-guide-num" aria-hidden="true">01</span>
+                            <span>
+                              在管理电脑打开单独交付目录，双击{' '}
+                              <code className="wl-guide-code">open.cmd</code>，开店助手会自动复制开店码并打开网站。
+                            </span>
+                          </li>
+                          <li className="wl-guide-step">
+                            <span className="wl-guide-num" aria-hidden="true">02</span>
+                            <span>
+                              在打开的页面点「开一家餐厅」，把开店码粘贴到上方输入框，再设好主厨账号和口令。
+                            </span>
+                          </li>
+                          <li className="wl-guide-step">
+                            <span className="wl-guide-num" aria-hidden="true">03</span>
+                            <span>
+                              开店完成后，用同一账号在手机选「已有账号登录」即可日常使用；第二位成员请用主厨分享的邀请码入座。
+                            </span>
+                          </li>
+                        </ol>
+                        <p className="wl-guide-foot">
+                          粘贴完成后建议清理剪贴板历史；开店码仅首次建店使用一次。
+                        </p>
+                      </div>
                     </div>
                   )}
                 </>
