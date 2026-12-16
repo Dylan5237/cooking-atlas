@@ -1,4 +1,4 @@
-import { parseConstraints, extractMentionedPantry, ingredientMatches } from '../../shared/mealConditions'
+import { parseConstraints, extractMentionedPantry, ingredientMatches, conflictsWithAvoidance } from '../../shared/mealConditions'
 import { dishEnergy, sumEnergy } from '../../shared/energy'
 import { EnergySummary } from './EnergySummary'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -64,6 +64,10 @@ function mentionedIngredients(text: string): string[] {
 
 function dishUsesTerm(dish: Dish, term: string): boolean {
   return dish.ingredients.some(item => ingredientMatches(term, item.name))
+}
+
+function isKeptAvoidConflictError(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.code === 'KEPT_AVOID_CONFLICT'
 }
 
 function splitMessageSentences(message: string): string[] {
@@ -163,6 +167,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null)
   const [swappingDishId, setSwappingDishId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [keptAvoidConflictError, setKeptAvoidConflictError] = useState(false)
   const [inlineNotice, setInlineNotice] = useState<string | null>(null)
   const [result, setResult] = useState<RecommendResult | null>(null)
 
@@ -209,6 +214,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       setPendingAction(null)
       setSwappingDishId(null)
       setError(null)
+      setKeptAvoidConflictError(false)
       setInlineNotice(null)
       setResult(null)
       setWishSentForSuggestion(false)
@@ -219,6 +225,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     setConsent(false)
     setLastUsedConsent(false)
     setError(null)
+    setKeptAvoidConflictError(false)
     setInlineNotice(null)
     setPreserveExtraTrayOnAdopt(true)
     setKeepTrayDishes(activeTrayIds.length > 0 && activeTrayIds.length <= 3)
@@ -251,6 +258,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     setLoading(false)
     setPendingAction(null)
     setSwappingDishId(null)
+    setKeptAvoidConflictError(false)
     if (result) {
       setError(null)
       setInlineNotice('已取消这次请求，已为你保留当前搭配。')
@@ -330,6 +338,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
 
   async function runInitialRecommend(useConsent: boolean) {
     setError(null)
+    setKeptAvoidConflictError(false)
     setInlineNotice(null)
     if (useConsent && !consent) {
       setError('请先勾选下方的外发同意项，或直接用本店规则配一桌。')
@@ -383,6 +392,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       if (reqSeqRef.current !== seq || !isOpenRef.current) return
       if (err instanceof ApiError && err.code === 'ABORTED') {
         setError('已取消本次配餐请求。')
+      } else if (isKeptAvoidConflictError(err)) {
+        setError(err.message)
+        setKeptAvoidConflictError(true)
       } else {
         const msg = err instanceof ApiError ? err.message : '智能配餐暂时没连上'
         setError(`${msg}。可以直接用本店规则配一桌，或关闭后手动挑菜。`)
@@ -406,6 +418,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     const fullExclude = [...new Set([...prevTried, targetId])]
 
     setError(null)
+    setKeptAvoidConflictError(false)
     setInlineNotice(null)
 
     const seq = ++reqSeqRef.current
@@ -506,6 +519,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       if (reqSeqRef.current !== seq || !isOpenRef.current) return
       if (err instanceof ApiError && err.code === 'ABORTED') {
         setInlineNotice('已取消换菜，已为你保留当前搭配。')
+      } else if (isKeptAvoidConflictError(err)) {
+        setError(err.message)
+        setKeptAvoidConflictError(true)
       } else {
         const msg = err instanceof ApiError ? err.message : '换菜请求暂时没连上'
         setError(`${msg}，已为你保留当前这桌搭配。`)
@@ -538,6 +554,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     ]
 
     setError(null)
+    setKeptAvoidConflictError(false)
     setInlineNotice(null)
 
     const seq = ++reqSeqRef.current
@@ -617,6 +634,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       if (reqSeqRef.current !== seq || !isOpenRef.current) return
       if (err instanceof ApiError && err.code === 'ABORTED') {
         setInlineNotice('已取消换一桌，已为你保留当前搭配。')
+      } else if (isKeptAvoidConflictError(err)) {
+        setError(err.message)
+        setKeptAvoidConflictError(true)
       } else {
         const msg = err instanceof ApiError ? err.message : '换一桌请求暂时没连上'
         setError(`${msg}，已为你保留当前这桌搭配。`)
@@ -637,6 +657,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     }
     const prevResult = result
     setError(null)
+    setKeptAvoidConflictError(false)
     setInlineNotice(null)
     const seq = ++reqSeqRef.current
     abortRef.current?.abort()
@@ -680,7 +701,10 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
         })
       } catch (err) {
         if (reqSeqRef.current !== seq || !isOpenRef.current) return
-        if (!(err instanceof ApiError && err.code === 'ABORTED')) {
+        if (isKeptAvoidConflictError(err)) {
+          setError(err.message)
+          setKeptAvoidConflictError(true)
+        } else if (!(err instanceof ApiError && err.code === 'ABORTED')) {
           setError('本地规则重试失败，已保留当前搭配。')
         }
       } finally {
@@ -695,12 +719,33 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
 
   function handleAdoptTable() {
     if (!result || result.dishIds.length === 0) return
-    const extraExisting = activeTrayIds.filter(id => !result.dishIds.includes(id))
+    const constraints = parseConstraints(result.appliedText)
+    const latestMap = getLatestActiveMap()
+    const latestResultDishes: Dish[] = []
+    for (const id of result.dishIds) {
+      const dish = latestMap.get(id)
+      if (!dish) return
+      latestResultDishes.push(dish)
+    }
+    if (latestResultDishes.some(dish => conflictsWithAvoidance(dish, constraints))) return
+
+    const extraExisting = tray.dishIds.filter(id => latestMap.has(id) && !result.dishIds.includes(id))
+    const extraHasConflict = extraExisting.some(id => {
+      const dish = latestMap.get(id)
+      return dish ? conflictsWithAvoidance(dish, constraints) : false
+    })
+    const mergeExtras = preserveExtraTrayOnAdopt && !extraHasConflict
     const finalDishIds =
-      preserveExtraTrayOnAdopt && extraExisting.length > 0
-        ? [...extraExisting, ...result.dishIds]
-        : result.dishIds
-    if (finalDishIds.length > 30 || finalDishIds.some(id => !activeDishMap.has(id))) return
+      mergeExtras && extraExisting.length > 0 ? [...extraExisting, ...result.dishIds] : result.dishIds
+    if (finalDishIds.length > 30 || finalDishIds.some(id => !latestMap.has(id))) return
+    if (
+      finalDishIds.some(id => {
+        const dish = latestMap.get(id)
+        return dish ? conflictsWithAvoidance(dish, constraints) : true
+      })
+    ) {
+      return
+    }
     setTrayDishes(finalDishIds)
     onClose()
     onOrderReady()
@@ -723,6 +768,8 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     if (res.ok) setWishSentForSuggestion(true)
   }
 
+  const appliedTextValue = result ? result.appliedText : composedText
+  const resultConstraints = parseConstraints(appliedTextValue)
   const recommendedDishes = (result?.dishIds ?? [])
     .map(id => activeDishMap.get(id))
     .filter((d): d is NonNullable<typeof d> => Boolean(d))
@@ -734,9 +781,25 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
         .map(id => activeDishMap.get(id))
         .filter((d): d is Dish => Boolean(d))
     : []
-
-  const tooManyDishes = recommendedDishes.length + (preserveExtraTrayOnAdopt ? extraTrayDishes.length : 0) > 30
-  const menuChanged = result && recommendedDishes.length !== result.dishIds.length
+  const conflictingExtraTrayDishes = result
+    ? extraTrayDishes.filter(dish => conflictsWithAvoidance(dish, resultConstraints))
+    : []
+  const hasConflictingExtraTray = conflictingExtraTrayDishes.length > 0
+  const conflictingExtraTitles = [...new Set(conflictingExtraTrayDishes.map(dish => dish.title))]
+  const mergeExtraWithResult = preserveExtraTrayOnAdopt && !hasConflictingExtraTray
+  const tooManyDishes =
+    recommendedDishes.length + (mergeExtraWithResult ? extraTrayDishes.length : 0) > 30
+  const missingResultTitles = result
+    ? result.dishIds
+        .filter(id => !activeDishMap.has(id))
+        .map(id => state.dishes.find(dish => dish.id === id)?.title ?? '已下架菜品')
+    : []
+  const resultAvoidConflictDishes = result
+    ? recommendedDishes.filter(dish => conflictsWithAvoidance(dish, resultConstraints))
+    : []
+  const resultAvoidConflictIds = new Set(resultAvoidConflictDishes.map(dish => dish.id))
+  const resultInvalidForAdopt =
+    missingResultTitles.length > 0 || resultAvoidConflictDishes.length > 0
   const formConstraints = parseConstraints(composedText)
   const textDetectedMinutes = formConstraints.maxMinutes
   const formEffectiveMinutes =
@@ -749,8 +812,6 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     ...formConstraints.avoidTerms.filter(term => !(term === '辣' && formConstraints.avoidSpicy)),
   ]
 
-  const appliedTextValue = result ? result.appliedText : composedText
-  const resultConstraints = parseConstraints(appliedTextValue)
   const resultTextMinutes = resultConstraints.maxMinutes
   const resultEffectiveMinutes = result
     ? result.appliedMaxMinutes !== undefined && resultTextMinutes !== null
@@ -804,6 +865,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               onClick={() => {
                 setResult(null)
                 setError(null)
+                setKeptAvoidConflictError(false)
                 setInlineNotice(null)
               }}
             >
@@ -821,7 +883,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={loading || recommendedDishes.length === 0 || tooManyDishes || Boolean(menuChanged)}
+              disabled={loading || recommendedDishes.length === 0 || tooManyDishes || resultInvalidForAdopt}
               onClick={handleAdoptTable}
             >
               就按这桌点单
@@ -1053,7 +1115,10 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
           </div>}
 
           {error && (
-            <div className="df-inline-banner df-inline-banner-amber">
+            <div
+              className="df-inline-banner df-inline-banner-amber"
+              role={keptAvoidConflictError ? 'alert' : undefined}
+            >
               <span>{error}</span>
             </div>
           )}
@@ -1270,18 +1335,23 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
           )}
 
           {error && (
-            <div className="df-inline-banner df-inline-banner-amber">
+            <div
+              className="df-inline-banner df-inline-banner-amber"
+              role={keptAvoidConflictError ? 'alert' : undefined}
+            >
               <span>{error}</span>
-              <div className="df-banner-actions">
-                <button
-                  type="button"
-                  className="btn btn-compact btn-secondary"
-                  disabled={loading}
-                  onClick={handleRetryLocalInResult}
-                >
-                  改用本店规则重试
-                </button>
-              </div>
+              {!keptAvoidConflictError && (
+                <div className="df-banner-actions">
+                  <button
+                    type="button"
+                    className="btn btn-compact btn-secondary"
+                    disabled={loading}
+                    onClick={handleRetryLocalInResult}
+                  >
+                    改用本店规则重试
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1311,6 +1381,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                           <span className="df-dish-title">{dish.title}</span>
                           {isLocked && <span className="tag tag-accent">原已选</span>}
                           {hasKeptConflict && <span className="tag tag-amber">与本次条件冲突</span>}
+                          {resultAvoidConflictIds.has(dish.id) && (
+                            <span className="tag tag-amber">与本次忌口冲突</span>
+                          )}
                         </div>
                         <div className="df-dish-sub tabular">
                           {dish.category || '家常菜'}
@@ -1334,32 +1407,61 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             </ul>
           )}
 
-          {menuChanged && <div className="notice notice-amber" role="status">有菜刚下架了，请换一桌或重新挑菜。</div>}
+          {resultInvalidForAdopt && (
+            <div className="notice notice-amber" role="alert">
+              这桌里的
+              {[
+                ...missingResultTitles.map(title => `「${title}」已下架`),
+                ...resultAvoidConflictDishes.map(dish => `「${dish.title}」现在与本次忌口冲突`),
+              ].join('、')}
+              ，不能采纳；请点「换一桌」或「改条件」重新配餐后再点单。
+            </div>
+          )}
           {tooManyDishes && <div className="notice notice-amber" role="status">合起来超过一桌 30 道的上限。可以先精简待点单，或只用新搭配。</div>}
           {extraTrayDishes.length > 0 && (
-            <div className="df-inline-banner">
-              <div>
-                待点单里已有「{extraTrayDishes.map(d => d.title).slice(0, 3).join('、')}
-                {extraTrayDishes.length > 3 ? ` 等 ${extraTrayDishes.length} 道` : ''}」，点单时怎么处理？
-              </div>
-              <div className="df-chip-row">
-                <button
-                  type="button"
-                  className={`df-pill-btn ${preserveExtraTrayOnAdopt ? 'active' : ''}`}
-                  style={{ minHeight: 44, fontSize: 13 }}
-                  onClick={() => setPreserveExtraTrayOnAdopt(true)}
-                >
-                  和这桌一起保留
-                </button>
-                <button
-                  type="button"
-                  className={`df-pill-btn ${!preserveExtraTrayOnAdopt ? 'active' : ''}`}
-                  style={{ minHeight: 44, fontSize: 13 }}
-                  onClick={() => setPreserveExtraTrayOnAdopt(false)}
-                >
-                  只用这桌替换
-                </button>
-              </div>
+            <div className="df-inline-banner" role={hasConflictingExtraTray ? 'alert' : undefined}>
+              {hasConflictingExtraTray ? (
+                <>
+                  <div>
+                    待点单里的「{conflictingExtraTitles.join('、')}」与本次忌口冲突，不能和这桌合并；只能点「只用这桌替换」，采纳前不会更改待点单。
+                  </div>
+                  <div className="df-chip-row">
+                    <button
+                      type="button"
+                      className="df-pill-btn active"
+                      style={{ minHeight: 44, fontSize: 13 }}
+                      onClick={() => setPreserveExtraTrayOnAdopt(false)}
+                    >
+                      只用这桌替换
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    待点单里已有「{extraTrayDishes.map(d => d.title).slice(0, 3).join('、')}
+                    {extraTrayDishes.length > 3 ? ` 等 ${extraTrayDishes.length} 道` : ''}」，点单时怎么处理？
+                  </div>
+                  <div className="df-chip-row">
+                    <button
+                      type="button"
+                      className={`df-pill-btn ${preserveExtraTrayOnAdopt ? 'active' : ''}`}
+                      style={{ minHeight: 44, fontSize: 13 }}
+                      onClick={() => setPreserveExtraTrayOnAdopt(true)}
+                    >
+                      和这桌一起保留
+                    </button>
+                    <button
+                      type="button"
+                      className={`df-pill-btn ${!preserveExtraTrayOnAdopt ? 'active' : ''}`}
+                      style={{ minHeight: 44, fontSize: 13 }}
+                      onClick={() => setPreserveExtraTrayOnAdopt(false)}
+                    >
+                      只用这桌替换
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 

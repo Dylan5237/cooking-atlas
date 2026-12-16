@@ -46,7 +46,7 @@ const sampleDishes: Dish[] = [
   makeDish('d-greens', '清炒时蔬', 8, ['青菜']),
 ]
 
-function makeState(aiText = true): State {
+function makeState(aiText = true, dishes: Dish[] = sampleDishes): State {
   return {
     id: 'rest-1',
     me,
@@ -54,7 +54,7 @@ function makeState(aiText = true): State {
     hours: '主厨下班后',
     pantry: ['鸡蛋', '大米'],
     members: [me],
-    dishes: sampleDishes,
+    dishes,
     meals: [],
     wishes: [],
     favorites: {},
@@ -89,22 +89,26 @@ afterEach(async () => {
 async function setupDrawer(options: {
   trayIds?: string[]
   aiText?: boolean
+  state?: State
   onClose?: () => void
   onOrderReady?: () => void
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const state = makeState(options.aiText ?? true)
+  let state = options.state ?? makeState(options.aiText ?? true)
+  const tray = { dishIds: options.trayIds ?? [], date: '2026-12-16', slot: 'dinner', note: '' }
   const setTrayDishes = vi.fn()
   const executeCommand = vi.fn().mockResolvedValue({ ok: true, state })
-
-  vi.mocked(useApp).mockReturnValue({
-    state,
-    isOnline: true,
-    tray: { dishIds: options.trayIds ?? [], date: '2026-12-16', slot: 'dinner', note: '' },
-    setTrayDishes,
-    executeCommand,
-    isCommandBusy: () => false,
-  } as unknown as ReturnType<typeof useApp>)
+  const applyAppMock = () => {
+    vi.mocked(useApp).mockReturnValue({
+      state,
+      isOnline: true,
+      tray,
+      setTrayDishes,
+      executeCommand,
+      isCommandBusy: () => false,
+    } as unknown as ReturnType<typeof useApp>)
+  }
+  applyAppMock()
 
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -115,13 +119,34 @@ async function setupDrawer(options: {
   const onOrderReady = options.onOrderReady ?? vi.fn()
 
   const render = async (open: boolean) => {
+    applyAppMock()
     await act(async () => {
       root.render(createElement(AiRecommendDrawer, { open, onClose, onOrderReady }))
     })
   }
 
+  const updateState = async (nextState: State) => {
+    state = nextState
+    applyAppMock()
+    await act(async () => {
+      root.render(createElement(AiRecommendDrawer, { open: true, onClose, onOrderReady }))
+    })
+  }
+
   await render(true)
-  return { host, render, setTrayDishes, onClose, onOrderReady }
+  return { host, render, updateState, setTrayDishes, onClose, onOrderReady }
+}
+
+function findSwitchCheckbox(host: HTMLElement, labelText: string): HTMLInputElement {
+  const label = [...host.querySelectorAll('label')].find(el => el.textContent?.includes(labelText))
+  if (!label) throw new Error(`missing switch: ${labelText}`)
+  return label.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+}
+
+async function setCheckbox(input: HTMLInputElement, checked: boolean) {
+  await act(async () => {
+    if (input.checked !== checked) input.click()
+  })
 }
 
 async function setTextarea(host: HTMLElement, value: string) {
@@ -317,5 +342,183 @@ describe('AiRecommendDrawer LL-17 预设与冲突展示', () => {
     expect(conflictBox.textContent).toContain('保留的已选菜与本次条件有冲突')
     expect(conflictBox.textContent).toContain('保留的「麻婆豆腐」不完全符合本次约束，仍保留。')
     expect(host.textContent).toContain('与本次条件冲突')
+  })
+})
+
+describe('AiRecommendDrawer 采纳与忌口闭环', () => {
+  test('待点单含忌口菜时服务端 400 直接显示冲突与操作，取消带上后采纳不合回冲突菜', async () => {
+    const dishes = [
+      makeDish('d-onion-egg', '洋葱炒鸡蛋', 12, ['洋葱', '鸡蛋']),
+      makeDish('d-greens', '空心菜', 8, ['空心菜']),
+      makeDish('d-onion-pork', '洋葱炒瘦肉', 15, ['洋葱', '瘦肉']),
+    ]
+    const conflictMessage =
+      '待点单里的「洋葱炒鸡蛋」与本次忌口冲突；如需重新配餐，请取消“带上待点单”后再试，待点单保持不变。'
+    vi.mocked(callAi).mockRejectedValueOnce(new ApiError(400, 'KEPT_AVOID_CONFLICT', conflictMessage))
+
+    const { host, setTrayDishes, onClose, onOrderReady } = await setupDrawer({
+      state: makeState(true, dishes),
+      trayIds: ['d-onion-egg', 'd-greens'],
+    })
+    expect(findButton(host, '自己去挑菜')).toBeTruthy()
+    await setTextarea(host, '今天不吃鸡蛋')
+    const keepToggle = findSwitchCheckbox(host, '带上待点单')
+    expect(keepToggle.checked).toBe(true)
+
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(vi.mocked(callAi).mock.calls[0][0]).toMatchObject({
+      keepIds: ['d-onion-egg', 'd-greens'],
+    })
+    const formError = host.querySelector('[role="alert"]')!
+    expect(formError.textContent).toContain('洋葱炒鸡蛋')
+    expect(formError.textContent).toContain('取消“带上待点单”')
+    expect(formError.textContent).toContain('待点单保持不变')
+    expect(host.textContent).not.toContain('可以直接用本店规则配一桌')
+    expect(setTrayDishes).not.toHaveBeenCalled()
+
+    await setCheckbox(keepToggle, false)
+    vi.mocked(callAi).mockResolvedValueOnce({
+      source: 'local',
+      message: '已用内置规则配餐。',
+      dishIds: ['d-onion-pork', 'd-greens'],
+    })
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(vi.mocked(callAi).mock.calls[1][0]).not.toHaveProperty('keepIds')
+    expect(host.textContent).toContain('洋葱炒瘦肉')
+    expect(host.textContent).toContain('空心菜')
+
+    const conflictBanner = [...host.querySelectorAll('.df-inline-banner')].find(el =>
+      el.textContent?.includes('不能和这桌合并'),
+    )
+    expect(conflictBanner?.textContent).toContain('洋葱炒鸡蛋')
+    expect(conflictBanner?.textContent).toContain('与本次忌口冲突')
+    expect(conflictBanner?.textContent).toContain('只用这桌')
+    expect(conflictBanner?.textContent).toContain('采纳前不会更改待点单')
+    expect([...host.querySelectorAll('button')].some(b => b.textContent?.includes('和这桌一起保留'))).toBe(false)
+    expect(setTrayDishes).not.toHaveBeenCalled()
+
+    await clickButton(host, '就按这桌点单')
+    expect(setTrayDishes).toHaveBeenCalledTimes(1)
+    expect(setTrayDishes).toHaveBeenCalledWith(['d-onion-pork', 'd-greens'])
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onOrderReady).toHaveBeenCalledTimes(1)
+  })
+
+  test('无冲突待点单仍可选只用这桌或一起保留，采纳前不改待点单', async () => {
+    vi.mocked(callAi).mockResolvedValue({
+      source: 'local',
+      message: '已用内置规则配餐。',
+      dishIds: ['d-onion-pork', 'd-soup'],
+    })
+    const { host, setTrayDishes, onClose } = await setupDrawer({ trayIds: ['d-greens'] })
+    await setTextarea(host, '不吃辣')
+    await setCheckbox(findSwitchCheckbox(host, '带上待点单'), false)
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(host.textContent).toContain('待点单里已有「清炒时蔬」，点单时怎么处理？')
+    expect(findButton(host, '和这桌一起保留')).toBeTruthy()
+    expect(findButton(host, '只用这桌替换')).toBeTruthy()
+    expect(setTrayDishes).not.toHaveBeenCalled()
+
+    await clickButton(host, '只用这桌替换')
+    expect(setTrayDishes).not.toHaveBeenCalled()
+    await clickButton(host, '就按这桌点单')
+    expect(setTrayDishes).toHaveBeenLastCalledWith(['d-onion-pork', 'd-soup'])
+
+    await clickButton(host, '和这桌一起保留')
+    await clickButton(host, '就按这桌点单')
+    expect(setTrayDishes).toHaveBeenLastCalledWith(['d-greens', 'd-onion-pork', 'd-soup'])
+    expect(setTrayDishes).toHaveBeenCalledTimes(2)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  test('结果内菜同步下架时阻止采纳并明确重新配餐', async () => {
+    vi.mocked(callAi).mockResolvedValue({
+      source: 'local',
+      message: '已用内置规则配餐。',
+      dishIds: ['d-onion-pork', 'd-soup'],
+    })
+    const { host, updateState, setTrayDishes, onClose } = await setupDrawer()
+    await setTextarea(host, '今天想吃点家常菜')
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(findButton(host, '就按这桌点单').disabled).toBe(false)
+
+    await updateState(
+      makeState(true, sampleDishes.map(d => (d.id === 'd-soup' ? { ...d, archived: true } : d))),
+    )
+    expect(findButton(host, '就按这桌点单').disabled).toBe(true)
+    const notice = host.querySelector('.notice-amber[role="alert"]')!
+    expect(notice.textContent).toContain('「番茄蛋汤」已下架')
+    expect(notice.textContent).toContain('重新配餐')
+    await act(async () => {
+      findButton(host, '就按这桌点单').click()
+    })
+    expect(setTrayDishes).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  test('结果内菜同步后变成忌口时阻止采纳并明确重新配餐', async () => {
+    vi.mocked(callAi).mockResolvedValue({
+      source: 'local',
+      message: '已用内置规则配餐。',
+      dishIds: ['d-onion-pork', 'd-greens'],
+    })
+    const { host, updateState, setTrayDishes, onClose } = await setupDrawer()
+    await setTextarea(host, '今天不吃鸡蛋')
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(findButton(host, '就按这桌点单').disabled).toBe(false)
+
+    await updateState(
+      makeState(
+        true,
+        sampleDishes.map(d =>
+          d.id === 'd-onion-pork'
+            ? {
+                ...d,
+                ingredients: ['洋葱', '瘦肉', '鸡蛋'].map(name => ({ name, quantity: 100, unit: '克' })),
+              }
+            : d,
+        ),
+      ),
+    )
+    expect(findButton(host, '就按这桌点单').disabled).toBe(true)
+    const notice = host.querySelector('.notice-amber[role="alert"]')!
+    expect(notice.textContent).toContain('「洋葱炒瘦肉」现在与本次忌口冲突')
+    expect(notice.textContent).toContain('重新配餐')
+    expect(host.textContent).toContain('与本次忌口冲突')
+    await act(async () => {
+      findButton(host, '就按这桌点单').click()
+    })
+    expect(setTrayDishes).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  test('结果页换菜遇服务端明确冲突时直接显示且不提供本店规则重试', async () => {
+    vi.mocked(callAi)
+      .mockResolvedValueOnce({
+        source: 'local',
+        message: '已用内置规则配餐。',
+        dishIds: ['d-onion-pork', 'd-greens'],
+      })
+      .mockRejectedValueOnce(
+        new ApiError(
+          400,
+          'KEPT_AVOID_CONFLICT',
+          '待点单里的「洋葱炒鸡蛋」与本次忌口冲突；如需重新配餐，请取消“带上待点单”后再试，待点单保持不变。',
+        ),
+      )
+    const { host, setTrayDishes } = await setupDrawer()
+    await setTextarea(host, '今天不吃鸡蛋')
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    await clickButton(host, '换一道')
+
+    const alert = host.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain('洋葱炒鸡蛋')
+    expect(alert.textContent).toContain('取消“带上待点单”')
+    expect(alert.textContent).toContain('待点单保持不变')
+    expect([...host.querySelectorAll('button')].some(b => b.textContent?.includes('改用本店规则重试'))).toBe(false)
+    expect(host.textContent).not.toContain('可以直接用本店规则配一桌')
+    expect(host.textContent).toContain('洋葱炒瘦肉')
+    expect(host.textContent).toContain('清炒时蔬')
+    expect(setTrayDishes).not.toHaveBeenCalled()
   })
 })
