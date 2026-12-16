@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AuthInput } from '../../contract'
 import { ApiError } from '../lib/api'
 import { extractInviteCode } from '../lib/domainView'
+import { clearAllMenuViewStates } from '../lib/menuViewState'
 import { useApp } from '../state/AppContext'
 import '../styles/editorial.css'
 import {
@@ -34,6 +35,10 @@ export function WelcomePage({ onSuccess }: Props) {
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    clearAllMenuViewStates()
+  }, [])
 
   useEffect(() => {
     if (registrationClosed && mode === 'create') {
@@ -116,6 +121,7 @@ export function WelcomePage({ onSuccess }: Props) {
     setSubmitting(true)
     try {
       const nextState = await loginOrJoin(payload)
+      clearAllMenuViewStates()
       if (mode === 'create') {
         pushToast({ kind: 'success', text: `${nextState.name}开张啦` })
       } else if (mode === 'join') {

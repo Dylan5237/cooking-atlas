@@ -1,8 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Dish } from '../../contract'
 import { formatCountdown } from '../lib/date'
 import { getFavoritesSet, isChef } from '../lib/domainView'
-import { readStorageJson, writeStorageJson } from '../lib/storage'
+import {
+  clampScrollTarget,
+  defaultMenuViewState,
+  isMenuLocationPath,
+  isSameMenuViewState,
+  MENU_PAGE_BATCH,
+  reconcileMenuViewState,
+  resolveInitialMenuViewState,
+  writeMenuViewState,
+  type MenuFilterSegment,
+  type MenuViewMode,
+  type MenuViewState,
+} from '../lib/menuViewState'
+import { storageIdentityOf, type StorageIdentity } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/editorial.css'
 import {
@@ -27,9 +40,6 @@ import {
   SparkleIcon,
 } from '../components/Icons'
 
-type FilterSegment = 'all' | 'signature' | 'favorite' | 'recent' | 'frequent' | 'archived'
-type ViewMode = 'grid' | 'list'
-
 type Props = {
   initialSegment?: string | null
   initialQuery?: string | null
@@ -37,9 +47,6 @@ type Props = {
   onOpenSettings: () => void
   onOpenWishes: () => void
 }
-
-const VIEW_MODE_KEY = 'lanlan:menu:viewMode:v1'
-const PAGE_BATCH = 40
 
 export function MenuPage({
   initialSegment,
@@ -60,53 +67,12 @@ export function MenuPage({
     pushToast,
   } = useApp()
 
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    readStorageJson<ViewMode>(VIEW_MODE_KEY, 'grid'),
-  )
-  const [segment, setSegment] = useState<FilterSegment>(() => {
-    if (
-      initialSegment === 'signature' ||
-      initialSegment === 'favorite' ||
-      initialSegment === 'recent' ||
-      initialSegment === 'frequent' ||
-      initialSegment === 'archived'
-    ) {
-      return initialSegment
-    }
-    return 'all'
-  })
-  const [category, setCategory] = useState<string>('全部')
-  const [query, setQuery] = useState(initialQuery ?? '')
-  const [searchOpen, setSearchOpen] = useState(() => Boolean(initialQuery?.trim()))
-  const [visibleLimit, setVisibleLimit] = useState(PAGE_BATCH)
-  const [nowTick, setNowTick] = useState(() => Date.now())
-
-  const searchInputRef = useRef<HTMLInputElement | null>(null)
-
-  useEffect(() => {
-    writeStorageJson(VIEW_MODE_KEY, viewMode)
-  }, [viewMode])
-
-  useEffect(() => {
-    setVisibleLimit(PAGE_BATCH)
-  }, [segment, category, query])
-
-  useEffect(() => {
-    if (!state?.invite) return
-    const timer = window.setInterval(() => setNowTick(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [Boolean(state?.invite)])
-
-  useEffect(() => {
-    if (searchOpen) {
-      const id = window.requestAnimationFrame(() => searchInputRef.current?.focus())
-      return () => window.cancelAnimationFrame(id)
-    }
-  }, [searchOpen])
-
   const chef = state ? isChef(state) : false
-  const favSet = useMemo(() => (state ? getFavoritesSet(state) : new Set<string>()), [state])
-  const selectedSet = useMemo(() => new Set(tray.dishIds), [tray.dishIds])
+  const identity = useMemo<StorageIdentity | null>(
+    () => (state ? storageIdentityOf(state) : null),
+    [state?.id, state?.me.id],
+  )
+  const identityKey = identity ? `${identity.restaurantId}:${identity.memberId}` : null
 
   const activeDishes = useMemo(
     () => (state ? state.dishes.filter(d => !d.archived) : []),
@@ -125,11 +91,149 @@ export function MenuPage({
     return ['全部', ...Array.from(set)]
   }, [activeDishes])
 
+  const [viewState, setViewState] = useState<MenuViewState>(() => {
+    if (!identity) return defaultMenuViewState()
+    return resolveInitialMenuViewState(identity, {
+      initialSegment,
+      initialQuery,
+      isChef: chef,
+      activeCount: activeDishes.length,
+      archivedCount: archivedDishes.length,
+      categories,
+    })
+  })
+  const [nowTick, setNowTick] = useState(() => Date.now())
+
+  const { segment, category, query, searchOpen, viewMode, visibleLimit } = viewState
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const shouldFocusSearchRef = useRef(false)
+  const identityRef = useRef<StorageIdentity | null>(identity)
+  identityRef.current = identity
+  const prevIdentityKeyRef = useRef<string | null>(identityKey)
+  const prevUrlHintRef = useRef(`${initialSegment ?? ''}\u0000${initialQuery ?? ''}`)
+  const latestViewRef = useRef<MenuViewState>(viewState)
+  latestViewRef.current = viewState
+  const lastMenuScrollYRef = useRef<number>(viewState.scrollY)
+  const pendingScrollYRef = useRef<number | null>(viewState.scrollY > 0 ? viewState.scrollY : null)
+  const restoringScrollRef = useRef<boolean>(viewState.scrollY > 0)
+  const scrollTimerRef = useRef<number | null>(null)
+
+  const persistSnapshot = useCallback((snapshot: MenuViewState) => {
+    const owner = identityRef.current
+    if (!owner) return
+    writeMenuViewState(owner, snapshot)
+  }, [])
+
+  const cancelPendingScrollRestore = useCallback(() => {
+    pendingScrollYRef.current = null
+    restoringScrollRef.current = false
+  }, [])
+
+  const applyUserViewChange = useCallback(
+    (
+      updater: (prev: MenuViewState) => MenuViewState,
+      options: { resetScroll?: boolean; keepPendingRestore?: boolean } = {},
+    ) => {
+      if (options.resetScroll) {
+        cancelPendingScrollRestore()
+        lastMenuScrollYRef.current = 0
+      } else if (!options.keepPendingRestore) {
+        cancelPendingScrollRestore()
+      }
+
+      setViewState(prev => {
+        const nextRaw = updater(prev)
+        const next: MenuViewState = options.resetScroll
+          ? { ...nextRaw, scrollY: 0 }
+          : { ...nextRaw, scrollY: lastMenuScrollYRef.current }
+        latestViewRef.current = next
+        persistSnapshot(next)
+        return isSameMenuViewState(prev, next) ? prev : next
+      })
+    },
+    [cancelPendingScrollRestore, persistSnapshot],
+  )
+
   useEffect(() => {
-    if (category !== '全部' && !categories.includes(category)) {
-      setCategory('全部')
+    if (!identity || !identityKey) return
+    const nextUrlHint = `${initialSegment ?? ''}\u0000${initialQuery ?? ''}`
+    const identityChanged = prevIdentityKeyRef.current !== identityKey
+    const urlChanged = prevUrlHintRef.current !== nextUrlHint
+    if (!identityChanged && !urlChanged) return
+
+    prevIdentityKeyRef.current = identityKey
+    prevUrlHintRef.current = nextUrlHint
+
+    const resolved = resolveInitialMenuViewState(identity, {
+      initialSegment,
+      initialQuery,
+      isChef: chef,
+      activeCount: activeDishes.length,
+      archivedCount: archivedDishes.length,
+      categories,
+    })
+    latestViewRef.current = resolved
+    lastMenuScrollYRef.current = resolved.scrollY
+    pendingScrollYRef.current = resolved.scrollY > 0 ? resolved.scrollY : null
+    restoringScrollRef.current = resolved.scrollY > 0
+    setViewState(resolved)
+    writeMenuViewState(identity, resolved)
+  }, [
+    identity,
+    identityKey,
+    initialSegment,
+    initialQuery,
+    chef,
+    activeDishes.length,
+    archivedDishes.length,
+    categories,
+  ])
+
+  useEffect(() => {
+    if (!identity) return
+    const reconciled = reconcileMenuViewState(viewState, {
+      isChef: chef,
+      activeCount: activeDishes.length,
+      archivedCount: archivedDishes.length,
+      categories,
+    })
+    if (!isSameMenuViewState(viewState, reconciled)) {
+      if (reconciled.scrollY === 0 && viewState.scrollY !== 0) {
+        cancelPendingScrollRestore()
+        lastMenuScrollYRef.current = 0
+      }
+      latestViewRef.current = reconciled
+      setViewState(reconciled)
+      writeMenuViewState(identity, reconciled)
     }
-  }, [categories, category])
+  }, [
+    identity,
+    viewState,
+    chef,
+    activeDishes.length,
+    archivedDishes.length,
+    categories,
+    cancelPendingScrollRestore,
+  ])
+
+  useEffect(() => {
+    if (!state?.invite) return
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [Boolean(state?.invite)])
+
+  useEffect(() => {
+    if (searchOpen && shouldFocusSearchRef.current) {
+      shouldFocusSearchRef.current = false
+      const id = window.requestAnimationFrame(() => searchInputRef.current?.focus())
+      return () => window.cancelAnimationFrame(id)
+    }
+    shouldFocusSearchRef.current = false
+  }, [searchOpen])
+
+  const favSet = useMemo(() => (state ? getFavoritesSet(state) : new Set<string>()), [state])
+  const selectedSet = useMemo(() => new Set(tray.dishIds), [tray.dishIds])
 
   const dishNotesText = useMemo(() => {
     const map = new Map<string, string>()
@@ -190,16 +294,240 @@ export function MenuPage({
     return list
   }, [state, segment, activeDishes, archivedDishes, favSet, dishStats, category, query, dishNotesText])
 
+  const isPureEmpty = Boolean(state) && activeDishes.length === 0 && segment !== 'archived'
+  const isEarlyMenu = activeDishes.length > 0 && activeDishes.length <= 3
+  const showFullSearchBar =
+    !isPureEmpty &&
+    (!isEarlyMenu || searchOpen || Boolean(query.trim()) || archivedDishes.length > 0)
+
+  const flushScrollToStorage = useCallback(() => {
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current)
+      scrollTimerRef.current = null
+    }
+    const owner = identityRef.current
+    if (!owner) return
+    writeMenuViewState(owner, {
+      ...latestViewRef.current,
+      scrollY: lastMenuScrollYRef.current,
+    })
+  }, [])
+
+  // 恢复百菜列表或筛选结果返回时的滚动位置；使用最多 3 帧 rAF 覆盖 router.ts 的同步 scrollTo(0)
+  useLayoutEffect(() => {
+    if (!state) return
+    const targetY = pendingScrollYRef.current
+    if (targetY === null || targetY <= 0) {
+      restoringScrollRef.current = false
+      return
+    }
+    if (isPureEmpty || filteredDishes.length === 0) {
+      pendingScrollYRef.current = null
+      restoringScrollRef.current = false
+      lastMenuScrollYRef.current = 0
+      return
+    }
+
+    let cancelled = false
+    let rafId = 0
+
+    const abortRestore = () => {
+      cancelled = true
+      restoringScrollRef.current = false
+      pendingScrollYRef.current = null
+      if (rafId) window.cancelAnimationFrame(rafId)
+    }
+
+    const listenerOpts: AddEventListenerOptions = { passive: true, once: true }
+    window.addEventListener('wheel', abortRestore, listenerOpts)
+    window.addEventListener('touchstart', abortRestore, listenerOpts)
+    window.addEventListener('pointerdown', abortRestore, listenerOpts)
+    window.addEventListener('keydown', abortRestore, listenerOpts)
+
+    const applyScroll = () => {
+      if (cancelled || !isMenuLocationPath(window.location.pathname)) {
+        abortRestore()
+        return true
+      }
+      const docHeight = document.documentElement.scrollHeight
+      const clamped = clampScrollTarget(targetY, docHeight, window.innerHeight)
+      window.scrollTo({ top: clamped, behavior: 'auto' })
+      lastMenuScrollYRef.current = clamped
+      return Math.abs(window.scrollY - targetY) <= 2 && docHeight - window.innerHeight >= targetY - 2
+    }
+
+    const settledNow = applyScroll()
+    if (settledNow) {
+      pendingScrollYRef.current = null
+      restoringScrollRef.current = false
+    } else {
+      let attempt = 0
+      const step = () => {
+        if (cancelled) return
+        attempt += 1
+        const done = applyScroll()
+        if (done || attempt >= 3) {
+          pendingScrollYRef.current = null
+          restoringScrollRef.current = false
+          return
+        }
+        rafId = window.requestAnimationFrame(step)
+      }
+      rafId = window.requestAnimationFrame(step)
+    }
+
+    return () => {
+      cancelled = true
+      if (rafId) window.cancelAnimationFrame(rafId)
+      window.removeEventListener('wheel', abortRestore)
+      window.removeEventListener('touchstart', abortRestore)
+      window.removeEventListener('pointerdown', abortRestore)
+      window.removeEventListener('keydown', abortRestore)
+    }
+  }, [state, isPureEmpty, filteredDishes.length, visibleLimit, viewMode])
+
+  // 仅当地址仍在 /menu 且不处于恢复期时记录滚动位置；卸载时复用 lastMenuScrollYRef 避免被 router.ts 的 scrollTo(0) 覆盖
+  useEffect(() => {
+    if (!state) return
+
+    const onScroll = () => {
+      if (restoringScrollRef.current || !isMenuLocationPath(window.location.pathname)) return
+      const y = Math.max(0, Math.round(window.scrollY))
+      lastMenuScrollYRef.current = y
+      latestViewRef.current = { ...latestViewRef.current, scrollY: y }
+      if (scrollTimerRef.current !== null) return
+      scrollTimerRef.current = window.setTimeout(() => {
+        scrollTimerRef.current = null
+        if (!isMenuLocationPath(window.location.pathname)) return
+        const owner = identityRef.current
+        if (!owner) return
+        writeMenuViewState(owner, {
+          ...latestViewRef.current,
+          scrollY: lastMenuScrollYRef.current,
+        })
+      }, 120)
+    }
+
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      flushScrollToStorage()
+    }
+  }, [state, flushScrollToStorage])
+
+  function snapshotScrollBeforeLeave() {
+    if (isMenuLocationPath(window.location.pathname) && !restoringScrollRef.current) {
+      const y = Math.max(0, Math.round(window.scrollY))
+      lastMenuScrollYRef.current = y
+      latestViewRef.current = { ...latestViewRef.current, scrollY: y }
+    }
+    flushScrollToStorage()
+  }
+
+  function handleSelectSegment(nextSegment: MenuFilterSegment) {
+    if (nextSegment === segment) return
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        segment: nextSegment,
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function handleSelectCategory(nextCategory: string) {
+    if (nextCategory === category) return
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        category: nextCategory,
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function handleQueryChange(nextQuery: string) {
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        query: nextQuery,
+        searchOpen: prev.searchOpen || Boolean(nextQuery.trim()),
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+  }
+
+  function handleClearSearch() {
+    if (query) {
+      applyUserViewChange(
+        prev => ({
+          ...prev,
+          query: '',
+          searchOpen: isEarlyMenu ? false : prev.searchOpen,
+          visibleLimit: MENU_PAGE_BATCH,
+        }),
+        { resetScroll: true },
+      )
+    } else if (isEarlyMenu) {
+      applyUserViewChange(prev => ({ ...prev, searchOpen: false }))
+    }
+  }
+
+  function handleResetFilters() {
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        segment: 'all',
+        category: '全部',
+        query: '',
+        searchOpen: false,
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function handleSetViewMode(nextMode: MenuViewMode) {
+    if (nextMode === viewMode) return
+    applyUserViewChange(prev => ({ ...prev, viewMode: nextMode }))
+  }
+
+  function handleLoadMore() {
+    if (isMenuLocationPath(window.location.pathname) && !restoringScrollRef.current) {
+      lastMenuScrollYRef.current = Math.max(0, Math.round(window.scrollY))
+    }
+    applyUserViewChange(
+      prev => ({ ...prev, visibleLimit: prev.visibleLimit + MENU_PAGE_BATCH }),
+      { keepPendingRestore: true },
+    )
+  }
+
+  function handleOpenDishItem(dishId: string) {
+    snapshotScrollBeforeLeave()
+    onOpenDish(dishId)
+  }
+
+  function handleOpenSettingsPage() {
+    snapshotScrollBeforeLeave()
+    onOpenSettings()
+  }
+
+  function handleOpenWishesPage() {
+    snapshotScrollBeforeLeave()
+    onOpenWishes()
+  }
+
   if (!state) return null
 
   const displayedDishes = filteredDishes.slice(0, visibleLimit)
   const hasMore = filteredDishes.length > visibleLimit
   const hasRestBanner = /休|停|关/.test(state.hours)
-  const isPureEmpty = activeDishes.length === 0 && segment !== 'archived'
-  const isEarlyMenu = activeDishes.length > 0 && activeDishes.length <= 3
-  const showFullSearchBar =
-    !isPureEmpty &&
-    (!isEarlyMenu || searchOpen || Boolean(query.trim()) || archivedDishes.length > 0)
 
   async function copyInviteText(code: string) {
     const text = `${state?.name ?? '兰兰餐厅'}今晚开张啦，凭邀请码 ${code} 入座点菜：${window.location.origin}/welcome`
@@ -234,16 +562,15 @@ export function MenuPage({
       { lockKey: `wish:${clean}`, successText: `已把「${clean}」放进许愿池` },
     )
     if (res.ok) {
-      setQuery('')
-      setSearchOpen(false)
-      onOpenWishes()
+      handleResetFilters()
+      handleOpenWishesPage()
     }
   }
 
   const signatureCount = activeDishes.filter(d => d.signature).length
   const favoriteCount = activeDishes.filter(d => favSet.has(d.id)).length
 
-  const segmentTabs: { key: FilterSegment; label: string; count?: number }[] = [
+  const segmentTabs: { key: MenuFilterSegment; label: string; count?: number }[] = [
     { key: 'all', label: '全部', count: activeDishes.length },
     { key: 'signature', label: '招牌', count: signatureCount },
     { key: 'favorite', label: '收藏', count: favoriteCount },
@@ -254,7 +581,7 @@ export function MenuPage({
       : []),
   ]
 
-  const compactTabs: { key: FilterSegment; label: string; count?: number }[] = [
+  const compactTabs: { key: MenuFilterSegment; label: string; count?: number }[] = [
     { key: 'all', label: '全部', count: activeDishes.length },
     ...(signatureCount > 0 ? [{ key: 'signature' as const, label: '招牌', count: signatureCount }] : []),
     { key: 'favorite', label: '收藏', count: favoriteCount },
@@ -297,7 +624,7 @@ export function MenuPage({
           aria-label="切换为画册视图"
           aria-pressed={viewMode === 'grid'}
           title="画册视图"
-          onClick={() => setViewMode('grid')}
+          onClick={() => handleSetViewMode('grid')}
         >
           <GridIcon size={16} />
         </button>
@@ -307,7 +634,7 @@ export function MenuPage({
           aria-label="切换为目录视图"
           aria-pressed={viewMode === 'list'}
           title="目录视图"
-          onClick={() => setViewMode('list')}
+          onClick={() => handleSetViewMode('list')}
         >
           <ListIcon size={16} />
         </button>
@@ -342,7 +669,7 @@ export function MenuPage({
         <button
           type="button"
           className="dish-card-thumb"
-          onClick={() => onOpenDish(dish.id)}
+          onClick={() => handleOpenDishItem(dish.id)}
         >
           {dish.photo ? (
             <PhotoFrame
@@ -361,7 +688,7 @@ export function MenuPage({
             type="button"
             className="dish-card-info"
             style={{ textAlign: 'left', minHeight: 40 }}
-            onClick={() => onOpenDish(dish.id)}
+            onClick={() => handleOpenDishItem(dish.id)}
           >
             <h3 className="dish-card-title">
               {fav && (
@@ -429,7 +756,7 @@ export function MenuPage({
         <button
           type="button"
           className="dish-feature-media"
-          onClick={() => onOpenDish(dish.id)}
+          onClick={() => handleOpenDishItem(dish.id)}
         >
           {dish.photo ? (
             <PhotoFrame
@@ -448,7 +775,7 @@ export function MenuPage({
             <button
               type="button"
               style={{ textAlign: 'left', flex: 1, minWidth: 0 }}
-              onClick={() => onOpenDish(dish.id)}
+              onClick={() => handleOpenDishItem(dish.id)}
             >
               <h2 className="dish-feature-title">
                 {fav && (
@@ -471,7 +798,7 @@ export function MenuPage({
               type="button"
               className="btn btn-ghost btn-compact"
               style={{ paddingLeft: 2 }}
-              onClick={() => onOpenDish(dish.id)}
+              onClick={() => handleOpenDishItem(dish.id)}
             >
               <span>看做法</span>
               <ChevronRightIcon size={15} />
@@ -546,7 +873,7 @@ export function MenuPage({
               type="button"
               className="icon-btn"
               aria-label="小馆设置"
-              onClick={onOpenSettings}
+              onClick={handleOpenSettingsPage}
             >
               <SettingsIcon size={19} />
             </button>
@@ -567,11 +894,10 @@ export function MenuPage({
                 className={`menu-search-input ${query || isEarlyMenu ? 'has-value' : ''}`}
                 placeholder="搜菜名、食材或笔记"
                 value={query}
-                onChange={e => setQuery(e.target.value)}
+                onChange={e => handleQueryChange(e.target.value)}
                 onKeyDown={e => {
                   if (e.key === 'Escape') {
-                    if (query) setQuery('')
-                    else if (isEarlyMenu) setSearchOpen(false)
+                    handleClearSearch()
                   }
                 }}
               />
@@ -580,10 +906,7 @@ export function MenuPage({
                   type="button"
                   className="menu-search-clear"
                   aria-label={query ? '清除搜索' : '收起搜索'}
-                  onClick={() => {
-                    if (query) setQuery('')
-                    else setSearchOpen(false)
-                  }}
+                  onClick={handleClearSearch}
                 >
                   <CloseIcon size={15} />
                 </button>
@@ -618,7 +941,7 @@ export function MenuPage({
                   role="tab"
                   aria-selected={segment === tab.key}
                   className={`tab-underline-item ${segment === tab.key ? 'active' : ''}`}
-                  onClick={() => setSegment(tab.key)}
+                  onClick={() => handleSelectSegment(tab.key)}
                 >
                   <span>{tab.label}</span>
                   {tab.count !== undefined && <span className="tab-count">{tab.count}</span>}
@@ -641,7 +964,10 @@ export function MenuPage({
                 className="menu-tool-icon"
                 aria-label="展开搜索"
                 title="搜索菜单"
-                onClick={() => setSearchOpen(true)}
+                onClick={() => {
+                  shouldFocusSearchRef.current = true
+                  applyUserViewChange(prev => ({ ...prev, searchOpen: true }))
+                }}
               >
                 <SearchIcon size={17} />
               </button>
@@ -650,7 +976,7 @@ export function MenuPage({
                 className="menu-tool-icon"
                 aria-label={viewMode === 'grid' ? '切换为目录视图' : '切换为画册视图'}
                 title={viewMode === 'grid' ? '目录视图' : '画册视图'}
-                onClick={() => setViewMode(m => (m === 'grid' ? 'list' : 'grid'))}
+                onClick={() => handleSetViewMode(viewMode === 'grid' ? 'list' : 'grid')}
               >
                 {viewMode === 'grid' ? <ListIcon size={17} /> : <GridIcon size={17} />}
               </button>
@@ -666,7 +992,7 @@ export function MenuPage({
                   role="tab"
                   aria-selected={segment === tab.key}
                   className={`tab-underline-item ${segment === tab.key ? 'active' : ''}`}
-                  onClick={() => setSegment(tab.key)}
+                  onClick={() => handleSelectSegment(tab.key)}
                 >
                   <span>{tab.label}</span>
                   {tab.count !== undefined && <span className="tab-count">{tab.count}</span>}
@@ -681,7 +1007,7 @@ export function MenuPage({
                     key={cat}
                     type="button"
                     className={`cat-chip ${category === cat ? 'active' : ''}`}
-                    onClick={() => setCategory(cat)}
+                    onClick={() => handleSelectCategory(cat)}
                   >
                     {cat}
                   </button>
@@ -731,7 +1057,20 @@ export function MenuPage({
                       <button
                         type="button"
                         className="btn btn-secondary btn-block"
-                        onClick={() => { setSegment('archived'); setQuery(''); setCategory('全部') }}
+                        onClick={() => {
+                          applyUserViewChange(
+                            prev => ({
+                              ...prev,
+                              segment: 'archived',
+                              category: '全部',
+                              query: '',
+                              searchOpen: false,
+                              visibleLimit: MENU_PAGE_BATCH,
+                            }),
+                            { resetScroll: true },
+                          )
+                          window.scrollTo({ top: 0, behavior: 'auto' })
+                        }}
                       >
                         查看已归档的 {archivedDishes.length} 道菜
                       </button>
@@ -757,7 +1096,7 @@ export function MenuPage({
                   <button
                     type="button"
                     className="btn btn-primary btn-block"
-                    onClick={onOpenWishes}
+                    onClick={handleOpenWishesPage}
                   >
                     <span>先许个今晚想吃的愿</span>
                   </button>
@@ -788,10 +1127,7 @@ export function MenuPage({
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    setCategory('全部')
-                    setSegment('all')
-                    setQuery('')
-                    setSearchOpen(false)
+                    handleResetFilters()
                   }}
                 >
                   看全部菜单
@@ -851,7 +1187,7 @@ export function MenuPage({
                 <div key={dish.id} className="dish-list-row">
                   <button
                     type="button"
-                    onClick={() => onOpenDish(dish.id)}
+                    onClick={() => handleOpenDishItem(dish.id)}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -948,7 +1284,7 @@ export function MenuPage({
               <button
                 type="button"
                 className="btn btn-compact btn-ghost"
-                onClick={onOpenWishes}
+                onClick={handleOpenWishesPage}
               >
                 <span>去许愿池点新菜</span>
                 <ChevronRightIcon size={14} />
@@ -962,7 +1298,7 @@ export function MenuPage({
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => setVisibleLimit(v => v + PAGE_BATCH)}
+              onClick={handleLoadMore}
             >
               继续展开更多（剩余 {filteredDishes.length - visibleLimit} 道）
             </button>
