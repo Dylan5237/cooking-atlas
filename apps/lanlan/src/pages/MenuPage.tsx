@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Dish } from '../../contract'
-import { formatCountdown } from '../lib/date'
-import { getFavoritesSet, isChef } from '../lib/domainView'
+import type { Dish, Meal } from '../../contract'
+import {
+  chinaDateOffset,
+  chinaToday,
+  formatCountdown,
+  formatMealDaySlot,
+} from '../lib/date'
+import { getFavoritesSet, getMemberName, isChef } from '../lib/domainView'
 import {
   clampScrollTarget,
   defaultMenuViewState,
@@ -20,6 +25,7 @@ import { storageIdentityOf, type StorageIdentity } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/editorial.css'
 import '../styles/menu-ux.css'
+import '../styles/menu-handshake.css'
 import {
   EditorialDivider,
   EmptyMenuIllustration,
@@ -47,6 +53,19 @@ type Props = {
   onOpenDish: (id: string) => void
   onOpenSettings: () => void
   onOpenWishes: () => void
+  onOpenTonight?: (to: string) => void
+}
+
+function compareIncomingRequestedMeals(a: Meal, b: Meal, today: string): number {
+  const bucket = (d: string) => (d === today ? 0 : d > today ? 1 : 2)
+  const ba = bucket(a.date)
+  const bb = bucket(b.date)
+  if (ba !== bb) return ba - bb
+  if (a.date !== b.date) {
+    return ba === 1 ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)
+  }
+  if (a.slot !== b.slot) return a.slot === 'lunch' ? -1 : 1
+  return b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt)
 }
 
 export function MenuPage({
@@ -55,6 +74,7 @@ export function MenuPage({
   onOpenDish,
   onOpenSettings,
   onOpenWishes,
+  onOpenTonight,
 }: Props) {
   const {
     state,
@@ -235,6 +255,13 @@ export function MenuPage({
 
   const favSet = useMemo(() => (state ? getFavoritesSet(state) : new Set<string>()), [state])
   const selectedSet = useMemo(() => new Set(tray.dishIds), [tray.dishIds])
+  const incomingRequestedMeals = useMemo(() => {
+    if (!state || !chef) return []
+    const today = chinaToday()
+    return state.meals
+      .filter(m => m.status === 'requested' && m.by !== state.me.id)
+      .sort((a, b) => compareIncomingRequestedMeals(a, b, today))
+  }, [state, chef])
 
   const dishNotesText = useMemo(() => {
     const map = new Map<string, string>()
@@ -524,6 +551,11 @@ export function MenuPage({
     onOpenWishes()
   }
 
+  function handleOpenIncomingMeal(mealId: string) {
+    snapshotScrollBeforeLeave()
+    onOpenTonight?.(`/tonight?meal=${encodeURIComponent(mealId)}`)
+  }
+
   if (!state) return null
 
   const displayedDishes = filteredDishes.slice(0, visibleLimit)
@@ -587,6 +619,43 @@ export function MenuPage({
     ...(signatureCount > 0 ? [{ key: 'signature' as const, label: '招牌', count: signatureCount }] : []),
     { key: 'favorite', label: '收藏', count: favoriteCount },
   ]
+
+  function renderIncomingRequestedBanner() {
+    if (!state || incomingRequestedMeals.length === 0) return null
+    const primaryMeal = incomingRequestedMeals[0]
+    const today = chinaToday()
+    const tomorrow = chinaDateOffset(1)
+    const yesterday = chinaDateOffset(-1)
+    const daySlot = formatMealDaySlot(primaryMeal, today, tomorrow, yesterday)
+    const submitterName = getMemberName(state, primaryMeal.by)
+    const dishCount = primaryMeal.dishIds.length || primaryMeal.requestedIds.length
+
+    return (
+      <aside className="mh-incoming-wrap" aria-label="待接点单提醒">
+        <div className="mh-incoming-bar">
+          <div className="mh-incoming-copy">
+            <div className="mh-incoming-title tabular">
+              <span className="mh-incoming-dot" aria-hidden="true" />
+              <span>{submitterName}点了{daySlot} · {dishCount} 道</span>
+            </div>
+            {incomingRequestedMeals.length > 1 && (
+              <div className="mh-incoming-sub tabular">
+                共 {incomingRequestedMeals.length} 笔待接单 · 优先查看{daySlot}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn btn-compact btn-primary mh-incoming-cta"
+            onClick={() => handleOpenIncomingMeal(primaryMeal.id)}
+          >
+            <span>去接单</span>
+            <ChevronRightIcon size={15} />
+          </button>
+        </div>
+      </aside>
+    )
+  }
 
   function renderInviteStrip() {
     if (!(chef && state && state.members.length < 2 && state.invite)) return null
@@ -900,6 +969,8 @@ export function MenuPage({
           </div>
         </div>
       </header>
+
+      {renderIncomingRequestedBanner()}
 
       {/* 检索槽 + 画册/目录切换（0 菜时不出现，1-3 菜时默认收进下方轻量条；吸顶仅保留这一条） */}
       {showFullSearchBar && (

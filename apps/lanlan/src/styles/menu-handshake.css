@@ -1,0 +1,84 @@
+/* =========================================================
+   兰兰餐厅 · 菜单页握手提醒与搜索口径局部样式（仅由 MenuPage 引入）
+   ========================================================= */
+
+/* 主厨待接点单克制提醒条（仅在对方提交 requested 餐单时出现） */
+.mh-incoming-wrap {
+  padding: 8px calc(var(--space-page-x) + var(--safe-right)) 4px calc(var(--space-page-x) + var(--safe-left));
+}
+
+.mh-incoming-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px 8px 12px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(179, 63, 42, 0.22);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+}
+
+.mh-incoming-copy {
+  min-width: 0;
+  flex: 1 1 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mh-incoming-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.mh-incoming-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.mh-incoming-sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  padding-left: 13px;
+  overflow-wrap: anywhere;
+}
+
+.mh-incoming-cta {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (max-width: 359px) {
+  .mh-incoming-bar {
+    padding: 8px 10px;
+  }
+
+  .mh-incoming-copy {
+    flex: 1 1 148px;
+  }
+
+  .mh-incoming-cta {
+    padding: 0 10px;
+  }
+}
+
+@media (min-width: 960px) {
+  .mh-incoming-wrap {
+    padding: 10px 0 2px;
+  }
+}

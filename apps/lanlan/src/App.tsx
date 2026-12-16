@@ -127,6 +127,7 @@ function AppContent() {
           onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
           onOpenSettings={() => navigate('/settings')}
           onOpenWishes={() => navigate('/wishes')}
+          onOpenTonight={to => navigate(to)}
         />
       )
     } else if (route.name === 'cook') {
