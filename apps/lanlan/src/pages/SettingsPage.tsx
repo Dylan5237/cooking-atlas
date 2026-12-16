@@ -321,7 +321,7 @@ export function SettingsPage({ onBack }: Props) {
 
           {state.members.length >= 2 ? (
             <div style={{ marginTop: 12, fontSize: 13, lineHeight: 1.55, color: 'var(--ink-secondary)' }}>
-              两位成员均已入座，本店暂不支持第三人加入。换手机时在欢迎页选「已有账号登录」，用原账号与口令登录即可继续使用。
+              两位都已入座。换手机时用自己的账号登录就好。
             </div>
           ) : chef ? (
             <div style={{ marginTop: 14 }}>
@@ -377,7 +377,7 @@ export function SettingsPage({ onBack }: Props) {
                 家里常备食材
               </h2>
               <div className="tabular" style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--ink-secondary)', marginTop: 4 }}>
-                当前已记 {state.pantry.length} 项，仅作备料参考，不会自动排除采购项；每顿买菜仍需按家里实际情况手动勾选「家已有」或「买到了」。
+                已记 {state.pantry.length} 项，供配餐和买菜时参考。家里还有的，在这顿采购单里勾选「家已有」。
               </div>
             </div>
             <button
@@ -396,7 +396,7 @@ export function SettingsPage({ onBack }: Props) {
             换设备登录与添加到桌面
           </h2>
           <p style={{ margin: '0 0 10px', fontSize: 13, lineHeight: 1.55, color: 'var(--ink-secondary)' }}>
-            换新手机、换浏览器或添加到桌面后首次打开时，在欢迎页选「已有账号登录」，用你创建时的账号和口令直接登录即可，不要再用邀请码重复入座。
+            换设备时选「已有账号登录」，用原账号和口令进店。菜单和日记保存在服务器上，使用时需要联网。
           </p>
 
           {installEvent ? (
@@ -409,22 +409,22 @@ export function SettingsPage({ onBack }: Props) {
                 安装「{state.name}」到手机桌面
               </button>
               <p style={{ margin: '8px 0 0', fontSize: 12, lineHeight: 1.5, color: 'var(--ink-tertiary)' }}>
-                不同机型与浏览器对桌面快捷方式和独立窗口的支持不尽相同；从桌面打开如提示未登录，选「已有账号登录」即可。
+                能否全屏打开取决于手机和浏览器。
               </p>
             </div>
           ) : (
             <div className="notice" style={{ background: 'var(--bg-paper)' }}>
               {isWeChat ? (
                 <span>
-                  当前在微信内打开：可点右上角「···」尝试「在默认浏览器打开」（或系统浏览器打开），再通过系统浏览器的分享或菜单选择「添加到主屏幕 / 添加到桌面」。不同手机与浏览器对桌面入口和独立窗口的支持不同，不保证所有手机均以独立窗口打开；切到系统浏览器或桌面打开后，如提示未登录请选「已有账号登录」。
+                  可以试试微信右上角的「···」，选择用系统浏览器打开。再从分享或菜单里找「添加到主屏幕」。
                 </span>
               ) : isIos ? (
                 <span>
-                  系统浏览器（Safari）：点击底部分享图标，在菜单中选择「添加到主屏幕」；若当前在微信或其他应用内打开，请先尝试切到系统浏览器再添加。是否支持独立窗口显示因系统与浏览器版本而异；从桌面打开如提示未登录，选「已有账号登录」即可。
+                  在 Safari 的分享菜单里找「添加到主屏幕」。如果没有这一项，可以先将餐厅加入书签。
                 </span>
               ) : (
                 <span>
-                  系统浏览器：在浏览器菜单中查找「添加到主屏幕」「添加到桌面」或「安装应用」（不同手机名称略有差异；若在微信中打开，可先尝试在系统浏览器中打开再添加）。是否支持独立窗口显示因机型与浏览器而异，并非所有手机都支持。
+                  在浏览器菜单中找「添加到桌面」或「安装应用」。没有这个选项时，也可以保存书签。
                 </span>
               )}
             </div>

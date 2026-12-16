@@ -88,7 +88,7 @@ export function WelcomePage({ onSuccess }: Props) {
         return
       }
       if (setupRequired && !setupCode.trim()) {
-        setError('开店码为必填项：请在管理电脑的单独交付目录双击 open.cmd，等助手复制开店码并打开网站后，回到这里粘贴')
+        setError('请在管理电脑的 lanlan-v1 文件夹双击 open.cmd，再粘贴开店码。')
         return
       }
       payload = {
@@ -193,7 +193,7 @@ export function WelcomePage({ onSuccess }: Props) {
                     <span className="welcome-action-sub">首次受邀</span>
                   </button>
                   <p className="welcome-closed-note">
-                    小馆已备好席位，暂不开放新开餐厅。已有账号请直接登录；首次受邀可凭邀请码入座。
+                    小馆已经开张。第一次来，请用主厨分享的邀请码入座。
                   </p>
                 </>
               ) : (
@@ -226,11 +226,11 @@ export function WelcomePage({ onSuccess }: Props) {
                     <section className="wl-guide-card wl-guide-landing" aria-label="首次开店指引">
                       <h2 className="wl-guide-head">首次开店需要开店码</h2>
                       <p className="wl-guide-copy">
-                        主厨首次开店，请在管理电脑找到单独交付目录里的{' '}
-                        <code className="wl-guide-code">open.cmd</code> 并双击运行：开店助手会自动复制开店码并打开网站，在打开的页面点「开一家餐厅」粘贴即可。
+                        在管理电脑的 lanlan-v1 交付文件夹里，双击{' '}
+                        <code className="wl-guide-code">open.cmd</code>。开店助手会复制开店码并打开网页。
                       </p>
                       <p className="wl-guide-foot">
-                        开好后用同一账号即可在手机选「已有账号登录」；第二位成员请用主厨在小馆设置分享的邀请码入座。
+                        主厨选「开一家餐厅」粘贴开店码。第二位凭邀请入座。
                       </p>
                     </section>
                   ) : (
@@ -318,7 +318,7 @@ export function WelcomePage({ onSuccess }: Props) {
                     onChange={e => setInviteInput(extractInviteCode(e.target.value))}
                   />
                   <p className="field-guide">
-                    由主厨在小馆设置中分享的一次性邀请码，24 小时内有效，第二位成员凭此入座。
+                    邀请码由主厨在小馆设置里分享，24 小时内有效，只能用一次。
                   </p>
                 </div>
               )}
@@ -370,25 +370,25 @@ export function WelcomePage({ onSuccess }: Props) {
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">01</span>
                             <span>
-                              在管理电脑打开单独交付目录，双击{' '}
-                              <code className="wl-guide-code">open.cmd</code>，开店助手会自动复制开店码并打开网站。
+                              在管理电脑的 lanlan-v1 交付文件夹里，双击{' '}
+                              <code className="wl-guide-code">open.cmd</code>。助手会复制开店码并打开网页。
                             </span>
                           </li>
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">02</span>
                             <span>
-                              在打开的页面点「开一家餐厅」，把开店码粘贴到上方输入框，再设好主厨账号和口令。
+                              选「开一家餐厅」，在上方粘贴开店码，再设好账号和口令。
                             </span>
                           </li>
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">03</span>
                             <span>
-                              开店完成后，用同一账号在手机选「已有账号登录」即可日常使用；第二位成员请用主厨分享的邀请码入座。
+                              开店后，手机选「已有账号登录」。在小馆设置里邀请第二位入座。
                             </span>
                           </li>
                         </ol>
                         <p className="wl-guide-foot">
-                          粘贴完成后建议清理剪贴板历史；开店码仅首次建店使用一次。
+                          开店码只用一次。用完请清理剪贴板历史。
                         </p>
                       </div>
                     </div>
