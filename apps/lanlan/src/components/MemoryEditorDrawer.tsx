@@ -455,16 +455,14 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
     if (res.ok) setCoverCandidate(null)
   }
 
-  const nextDishCandidate = useMemo(() => {
-    if (!savedBanner) return null
-    const unwritten = mealDishes.find(
-      item =>
-        item.id !== savedBanner.dishId &&
-        (dirtyDishIds.includes(item.id) ||
-          !meal.memories.some(m => m.by === state.me.id && m.dishId === item.id)),
-    )
-    return unwritten ?? null
-  }, [savedBanner, mealDishes, dirtyDishIds, meal.memories, state.me.id])
+  const nextDishCandidate = savedBanner
+    ? mealDishes.find(
+        item =>
+          item.id !== savedBanner.dishId &&
+          (dirtyDishIds.includes(item.id) ||
+            !meal.memories.some(m => m.by === state.me.id && m.dishId === item.id)),
+      )
+    : null
 
   const slotLabel = meal.slot === 'lunch' ? '午餐' : '晚餐'
   const dirtyDishTitles = dirtyDishIds
