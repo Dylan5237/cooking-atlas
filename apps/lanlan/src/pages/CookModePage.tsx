@@ -72,9 +72,18 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   const mealDishes = useMemo(() => {
     if (!state || !meal) return []
     const ids = meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)
+    const preferSnapshot = meal.status === 'confirmed' || meal.status === 'completed'
     return ids.map(id => {
       const live = state.dishes.find(d => d.id === id)
       const snap = meal.snapshots.find(s => s.id === id)
+      if (preferSnapshot && snap) {
+        return {
+          id,
+          title: snap.title.trim() ? snap.title : (live?.title ?? '菜品'),
+          photo: snap.photo !== undefined ? snap.photo : (live?.photo ?? null),
+          dish: live ?? null,
+        }
+      }
       return {
         id,
         title: live?.title ?? snap?.title ?? '菜品',

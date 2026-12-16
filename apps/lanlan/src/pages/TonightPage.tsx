@@ -587,6 +587,15 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   ): { title: string; photo: string | null; live: Dish | null } {
     const live = state!.dishes.find(d => d.id === dishId) ?? null
     const snap = currentMeal.snapshots.find(s => s.id === dishId)
+    const preferSnapshot =
+      currentMeal.status === 'confirmed' || currentMeal.status === 'completed'
+    if (preferSnapshot && snap) {
+      return {
+        title: snap.title.trim() ? snap.title : (live?.title ?? '已记录菜品'),
+        photo: snap.photo !== undefined ? snap.photo : (live?.photo ?? null),
+        live,
+      }
+    }
     return {
       title: live?.title ?? snap?.title ?? '已记录菜品',
       photo: live?.photo ?? snap?.photo ?? null,
@@ -883,11 +892,11 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
           role="alert"
           style={{ marginBottom: 10 }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span>{notice.text}</span>
+          <div className="df-shop-notice-row">
+            <span className="df-shop-notice-text">{notice.text}</span>
             <button
               type="button"
-              className="btn btn-compact btn-ghost"
+              className="btn btn-compact btn-ghost df-shop-notice-dismiss"
               onClick={() => dismissShopUnsavedNotice(noticeKey)}
             >
               知道了
@@ -1235,50 +1244,51 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
             {/* 餐单头部与本餐菜品 */}
             <div className="paper-block">
               <div className="df-meal-header">
-                <div style={{ minWidth: 0 }}>
+                <div className="df-meal-meta-row">
                   <div className="df-meal-date tabular">
                     {formatChinaDateLabel(meal.date)} · {meal.slot === 'lunch' ? '午餐' : '晚餐'}
                     {(() => {
+                      const ids = meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)
                       const dur = formatMealDuration(
-                        meal.dishIds.map(id => resolveDishDisplay(id, meal).live),
+                        ids.map(id => resolveDishDisplay(id, meal).live),
                       )
                       return dur ? ` · ${dur}` : ''
                     })()}
                   </div>
 
-                  {mealDiff.changed ? (
-                    <>
-                      <h2 className="df-meal-title">
-                        {meal.slot === 'lunch' ? '午餐' : '晚餐'}餐单 · 共 {meal.dishIds.length} 道菜
-                      </h2>
-                      <div className="df-meal-origin">
-                        原由 {getMemberName(state, meal.by)} 点了 {meal.requestedIds.length} 道
-                        {mealDiff.added.length > 0 && mealDiff.removed.length === 0
-                          ? `，主厨添了 ${mealDiff.added.length} 道`
-                          : mealDiff.removed.length > 0 && mealDiff.added.length === 0
-                            ? `，主厨撤下 ${mealDiff.removed.length} 道`
-                            : `，主厨加 ${mealDiff.added.length} 道、撤 ${mealDiff.removed.length} 道`}
-                      </div>
-                    </>
-                  ) : (
-                    <h2 className="df-meal-title">
-                      {getMemberName(state, meal.by)}点的 {meal.dishIds.length} 道菜
-                    </h2>
-                  )}
+                  <span
+                    className={`tag ${
+                      meal.status === 'confirmed'
+                        ? 'tag-olive'
+                        : meal.status === 'completed'
+                          ? 'tag'
+                          : 'tag-accent'
+                    }`}
+                    style={{ flexShrink: 0 }}
+                  >
+                    {getMealStatusLabel(meal.status)}
+                  </span>
                 </div>
 
-                <span
-                  className={`tag ${
-                    meal.status === 'confirmed'
-                      ? 'tag-olive'
-                      : meal.status === 'completed'
-                        ? 'tag'
-                        : 'tag-accent'
-                  }`}
-                  style={{ flexShrink: 0 }}
-                >
-                  {getMealStatusLabel(meal.status)}
-                </span>
+                {mealDiff.changed ? (
+                  <>
+                    <h2 className="df-meal-title">
+                      {meal.slot === 'lunch' ? '午餐' : '晚餐'}餐单 · 共 {meal.dishIds.length} 道菜
+                    </h2>
+                    <div className="df-meal-origin">
+                      原由 {getMemberName(state, meal.by)} 点了 {meal.requestedIds.length} 道
+                      {mealDiff.added.length > 0 && mealDiff.removed.length === 0
+                        ? `，主厨添了 ${mealDiff.added.length} 道`
+                        : mealDiff.removed.length > 0 && mealDiff.added.length === 0
+                          ? `，主厨撤下 ${mealDiff.removed.length} 道`
+                          : `，主厨加 ${mealDiff.added.length} 道、撤 ${mealDiff.removed.length} 道`}
+                    </div>
+                  </>
+                ) : (
+                  <h2 className="df-meal-title">
+                    {getMemberName(state, meal.by)}点的 {meal.dishIds.length} 道菜
+                  </h2>
+                )}
               </div>
 
               {(meal.note || meal.reply) && (
@@ -1300,7 +1310,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
               {/* 本餐菜品清单（摄影缩略图 + 细线分割） */}
               <ul className="df-hairline-list" style={{ marginTop: 14 }}>
-                {meal.dishIds.map(id => {
+                {(meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)).map(id => {
                   const info = resolveDishDisplay(id, meal)
                   const isChefAdded = !mealDiff.reqSet.has(id)
                   return (
@@ -1534,18 +1544,18 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
               const allBought = total > 0 && needed.length === 0
               const doneExpanded = showDoneShop || (needed.length === 0 && done.length > 0)
 
-              const emptyIngredientDishes = meal.dishIds
-                .map(id => state.dishes.find(d => d.id === id))
-                .filter((d): d is Dish => Boolean(d && d.ingredients.length === 0))
+              const mealDishIds = meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)
+              const emptyIngredientDishes = mealDishIds
+                .map(id => resolveDishDisplay(id, meal))
+                .filter(info => Boolean(info.live && info.live.ingredients.length === 0))
 
               return (
                 <div className="paper-block">
                   <div className="df-shop-head">
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <h3 className="serif" style={{ margin: 0, fontSize: 19 }}>
-                          共享采购清单（按 2 人份）
-                        </h3>
+                    <div className="df-shop-head-main">
+                      <div className="df-shop-title-row">
+                        <h3 className="df-shop-title">共享采购清单</h3>
+                        <span className="df-shop-serving tabular">按 2 人份</span>
                         {allBought && <span className="tag tag-olive">本顿已买齐</span>}
                       </div>
                       <div className="df-shop-stats tabular">
@@ -1563,7 +1573,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
                     <button
                       type="button"
-                      className="btn btn-compact btn-secondary"
+                      className="btn btn-compact btn-secondary df-shop-pantry-btn"
                       onClick={() => setPantryOpen(true)}
                     >
                       常备清单({state.pantry.length})
@@ -1579,11 +1589,11 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   {/* 单条流内撤销栏（不堆叠、不遮挡底部按钮） */}
                   {shopUndo && shopUndo.mealId === meal.id && (
                     <div className="df-shop-undo" role="status">
-                      <span>
+                      <span className="df-shop-undo-text">
                         「{shopUndo.name}」已标为
                         {shopUndo.nextStatus === 'have' ? '本顿家有' : '已买'}
                       </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <div className="df-shop-undo-actions">
                         <button
                           type="button"
                           className="btn btn-compact btn-secondary"
@@ -1623,11 +1633,11 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   {/* 跨端同步反馈 */}
                   {shopSyncNote && (
                     <div className="df-inline-banner df-inline-banner-olive" style={{ marginBottom: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <span>{shopSyncNote}</span>
+                      <div className="df-shop-notice-row">
+                        <span className="df-shop-notice-text">{shopSyncNote}</span>
                         <button
                           type="button"
-                          className="btn btn-compact btn-ghost"
+                          className="btn btn-compact btn-ghost df-shop-notice-dismiss"
                           onClick={() => setShopSyncNote(null)}
                         >
                           知道了
@@ -1731,7 +1741,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   {/* 临时加买一项 */}
                   <form
                     onSubmit={handleAddExtra}
-                    style={{ display: 'flex', gap: 8, marginTop: 12 }}
+                    className="df-shop-extra-form"
                   >
                     <input
                       className="input input-inline"
@@ -1788,16 +1798,16 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                               Boolean(pendingShopIds[item.id]) || isCommandBusy(`shop:${item.id}`)
                             return (
                               <div key={item.id} className="df-shop-done-item">
-                                <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="df-shop-done-meta">
                                   <span className="df-shop-done-name">{item.name}</span>
                                   <span
                                     className="tabular"
-                                    style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-tertiary)' }}
+                                    style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}
                                   >
                                     {qtyText}
                                   </span>
                                 </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                                <div className="df-shop-done-actions">
                                   <span className={`tag ${item.status === 'purchased' ? 'tag-olive' : ''}`}>
                                     {item.status === 'have' ? '本顿家有' : '已买'}
                                   </span>
