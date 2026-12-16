@@ -83,7 +83,7 @@ export function EnergySummary({
   const safeServings =
     typeof servings === 'number' && Number.isFinite(servings) && servings > 0 ? servings : 2
   const missing = energy.missing ?? []
-  const isUnknown = energy.kcal === null
+  const isUnknown = energy.kcal === null || (energy.kcal === 0 && missing.length > 0)
   const isPartial = !isUnknown && missing.length > 0
   const isTrueZero = !isUnknown && !isPartial && energy.kcal === 0
   const exactManual = energy.source === 'manual' && missing.length === 0
@@ -103,7 +103,7 @@ export function EnergySummary({
         : '还没有食材重量或整份热量，可以先存菜，以后再补。'
     }
     if (isPartial) {
-      return '只加总了能算出的部分。缺项会让热量看起来偏低。'
+      return '热量尚未算全，以上小计仅汇总了能算出的食材，不能代表整份热量。'
     }
     if (isTrueZero) {
       return energy.source === 'manual'
@@ -155,7 +155,7 @@ export function EnergySummary({
                 <span className="energy-compact-main">
                   {scopeLabel && <span className="tag">{scopeLabel}</span>}
                   <span className="tag">热量未知</span>
-                  <span className="energy-compact-figures">待补充</span>
+                  <span className="energy-compact-figures">暂时算不出</span>
                 </span>
                 {missingPreview && (
                   <span className="energy-compact-missing">
@@ -168,13 +168,14 @@ export function EnergySummary({
                 <span className="energy-compact-main">
                   {scopeLabel && <span className="tag">{scopeLabel}</span>}
                   <span className="tag tag-amber">仅已知部分</span>
-                  <span className="energy-compact-figures tabular">
-                    {safeServings} 人份已计 {formatApproxKcal(energy.kcal!, exactManual)} · 人均{' '}
-                    {formatApproxKcal(perServingKcal!, exactManual)}
-                  </span>
+                  <span className="energy-compact-partial-title">热量未算全</span>
                 </span>
                 <span className="energy-compact-missing">
                   未计入（{missing.length} 项）：{missingPreview}
+                </span>
+                <span className="energy-compact-subtotal tabular">
+                  已知部分小计（{safeServings} 人份，非整份）：{formatApproxKcal(energy.kcal!, false)} · 人均小计{' '}
+                  {formatApproxKcal(perServingKcal!, false)}
                 </span>
               </>
             ) : isTrueZero ? (
@@ -243,14 +244,36 @@ export function EnergySummary({
             </div>
           )}
         </div>
+      ) : isPartial ? (
+        <div className="energy-partial-body">
+          <div className="energy-partial-headline">热量未算全，请勿当作整份热量</div>
+          <div className="energy-missing-strip" role="note">
+            <div>
+              <strong>未计入（{missing.length} 项）：</strong>
+              {missingPreview}。
+            </div>
+            <div className="energy-missing-warn">
+              缺项会让小计明显偏低，不能代表整份热量。
+            </div>
+          </div>
+          <div className="energy-partial-subtotal tabular">
+            <span className="energy-partial-subtotal-label">
+              已知部分小计（{safeServings} 人份，非整份）：
+            </span>
+            <span>
+              {formatApproxKcal(energy.kcal!, false)} · 人均小计{' '}
+              {formatApproxKcal(perServingKcal!, false)}
+            </span>
+          </div>
+        </div>
       ) : (
         <>
           <div className="energy-metrics">
             <div className="energy-metric">
               <span className="energy-metric-caption tabular">
-                {isPartial ? `已计入部分（${safeServings} 人份）` : `${safeServings} 人份合计`}
+                {`${safeServings} 人份合计`}
               </span>
-              <div className={`energy-metric-value ${isPartial ? 'is-partial-val' : ''}`}>
+              <div className="energy-metric-value">
                 {totalParts?.prefix && (
                   <span className="energy-metric-prefix">{totalParts.prefix}</span>
                 )}
@@ -260,10 +283,8 @@ export function EnergySummary({
             </div>
 
             <div className="energy-metric">
-              <span className="energy-metric-caption">
-                {isPartial ? '每人已计' : '每人平均'}
-              </span>
-              <div className={`energy-metric-value ${isPartial ? 'is-partial-val' : ''}`}>
+              <span className="energy-metric-caption">每人平均</span>
+              <div className="energy-metric-value">
                 {perParts?.prefix && (
                   <span className="energy-metric-prefix">{perParts.prefix}</span>
                 )}
@@ -272,18 +293,6 @@ export function EnergySummary({
               </div>
             </div>
           </div>
-
-          {isPartial && (
-            <div className="energy-missing-strip" role="note">
-              <div>
-                <strong>未计入（{missing.length} 项）：</strong>
-                {missingPreview}。
-              </div>
-              <div className="energy-missing-warn">
-                缺项会让数字偏低，请勿当作整份热量。
-              </div>
-            </div>
-          )}
 
           {isTrueZero && (
             <div className="energy-zero-strip" role="note">
