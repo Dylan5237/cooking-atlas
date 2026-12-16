@@ -1,0 +1,19 @@
+{
+  "name": "兰兰餐厅",
+  "short_name": "兰兰餐厅",
+  "description": "一家只为你营业的餐厅。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F6F3EC",
+  "theme_color": "#F6F3EC",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
