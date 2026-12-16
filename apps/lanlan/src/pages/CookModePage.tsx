@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { Meal } from '../../contract'
+import { chinaDateOffset, chinaToday, formatChinaDateLabel } from '../lib/date'
 import {
   formatIngredientAmount,
   isChef,
@@ -38,6 +40,28 @@ type CookProgress = {
 
 function emptyCookProgress(): CookProgress {
   return { doneSteps: {}, doneIngredients: {}, doneDishes: [] }
+}
+
+function formatShortYmd(ymd: string): string {
+  const [, m, d] = ymd.split('-').map(Number)
+  return m && d ? `${m}月${d}日` : ymd
+}
+
+function formatMealDaySlot(
+  meal: Pick<Meal, 'date' | 'slot'>,
+  today: string,
+  tomorrow: string,
+  yesterday: string,
+): string {
+  const slotName = meal.slot === 'lunch' ? '午餐' : '晚餐'
+  if (meal.date === today) return `今天${slotName}`
+  if (meal.date === tomorrow) return `明天${slotName}`
+  if (meal.date === yesterday) return `昨天${slotName}`
+  return `${formatShortYmd(meal.date)}${slotName}`
+}
+
+function formatMealFullLabel(meal: Pick<Meal, 'date' | 'slot'>): string {
+  return `${formatChinaDateLabel(meal.date)} · ${meal.slot === 'lunch' ? '午餐' : '晚餐'}`
 }
 
 function normalizeCookProgress(raw: unknown): CookProgress {
@@ -172,12 +196,12 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       <section className="page-section">
         <button type="button" className="btn btn-ghost" onClick={onBack}>
           <ChevronLeftIcon size={18} />
-          <span>返回今晚</span>
+          <span>返回餐桌</span>
         </button>
         <div className="paper-block" style={{ marginTop: 12, textAlign: 'center', padding: 28 }}>
           <p style={{ margin: '0 0 14px', color: 'var(--ink-secondary)' }}>当前没有已确认待做饭的餐单</p>
           <button type="button" className="btn btn-primary" onClick={onBack}>
-            回到今晚餐桌
+            回到共享餐桌
           </button>
         </div>
       </section>
@@ -185,6 +209,12 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   }
 
   const chef = isChef(state)
+  const today = chinaToday()
+  const tomorrow = chinaDateOffset(1)
+  const yesterday = chinaDateOffset(-1)
+  const mealDaySlot = formatMealDaySlot(meal, today, tomorrow, yesterday)
+  const mealFullLabel = formatMealFullLabel(meal)
+  const isFutureMeal = meal.date > today
   const clampedIndex = Math.min(activeIndex, mealDishes.length - 1)
   const current = mealDishes[clampedIndex]
   const dish = current.dish
@@ -245,9 +275,17 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
 
   async function handleCompleteMeal() {
     if (!meal) return
+    const actionToday = chinaToday()
+    const label = formatMealDaySlot(meal, actionToday, chinaDateOffset(1), chinaDateOffset(-1))
+    const early = meal.date > actionToday
     const res = await executeCommand(
       { type: 'complete', id: meal.id, version: meal.version },
-      { lockKey: `complete:${meal.id}`, successText: '开饭啦！本餐已记入餐厅日记' },
+      {
+        lockKey: `complete:${meal.id}`,
+        successText: early
+          ? `已将原计划${label}提前到今天开饭，按今天记入餐厅日记并保留原计划日期`
+          : `开饭啦！${label}已记入餐厅日记`,
+      },
     )
     if (res.ok) {
       setCompleteConfirmOpen(false)
@@ -266,7 +304,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
         <div className="topbar-row">
           <button type="button" className="btn btn-ghost" style={{ paddingLeft: 2 }} onClick={onBack}>
             <ChevronLeftIcon size={18} />
-            <span>今晚</span>
+            <span>餐桌</span>
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -316,6 +354,10 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       </header>
 
       <section className="page-section" style={{ paddingBottom: 24 }}>
+        <div className="df-cook-meal-meta tabular">
+          {mealFullLabel}
+          {isFutureMeal ? ' · 提前计划' : ''}
+        </div>
         <div className="df-cook-head">
           <div className="df-cook-head-dish">
             <div className="df-dish-thumb-sm" style={{ width: 52, height: 52 }}>
@@ -544,9 +586,13 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
 
       <ConfirmDialog
         open={completeConfirmOpen}
-        title="全部上菜开饭？"
-        message="标记完成后，这顿饭将正式记入餐厅日记，两人都可以分别按菜评分、写随记和传成品照片。"
-        confirmLabel="开饭啦"
+        title={isFutureMeal ? '提前到今天开饭？' : `确认${mealDaySlot}全部上菜开饭？`}
+        message={
+          isFutureMeal
+            ? `原计划在 ${mealFullLabel}。现在开饭将按今天（${formatShortYmd(today)}）实际日期记入餐厅日记，同时保留原计划日期便于回看，两人都可以分别按菜评分、写随记和传成品照片。`
+            : `标记完成后，${mealFullLabel}将正式记入餐厅日记，两人都可以分别按菜评分、写随记和传成品照片。`
+        }
+        confirmLabel={isFutureMeal ? '提前到今天开饭' : '上菜开饭'}
         busy={completeBusy}
         onCancel={() => setCompleteConfirmOpen(false)}
         onConfirm={() => void handleCompleteMeal()}

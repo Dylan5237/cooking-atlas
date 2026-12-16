@@ -2,7 +2,12 @@ import { mealEnergy } from '../../shared/energy'
 import { EnergySummary } from '../components/EnergySummary'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dish, Meal, ShoppingItem } from '../../contract'
-import { chinaToday, formatChinaDateLabel, formatChinaDateTime } from '../lib/date'
+import {
+  chinaDateOffset,
+  chinaToday,
+  formatChinaDateLabel,
+  formatChinaDateTime,
+} from '../lib/date'
 import {
   canCancelMeal,
   getMemberName,
@@ -79,6 +84,28 @@ function getMealStatusLabel(status: Meal['status']): string {
   if (status === 'confirmed') return '已确认 · 采买与做饭'
   if (status === 'completed') return '已开饭'
   return '已取消'
+}
+
+function formatShortYmd(ymd: string): string {
+  const [, m, d] = ymd.split('-').map(Number)
+  return m && d ? `${m}月${d}日` : ymd
+}
+
+function formatMealDaySlot(
+  meal: Pick<Meal, 'date' | 'slot'>,
+  today: string,
+  tomorrow: string,
+  yesterday: string,
+): string {
+  const slotName = meal.slot === 'lunch' ? '午餐' : '晚餐'
+  if (meal.date === today) return `今天${slotName}`
+  if (meal.date === tomorrow) return `明天${slotName}`
+  if (meal.date === yesterday) return `昨天${slotName}`
+  return `${formatShortYmd(meal.date)}${slotName}`
+}
+
+function formatMealFullLabel(meal: Pick<Meal, 'date' | 'slot'>): string {
+  return `${formatChinaDateLabel(meal.date)} · ${meal.slot === 'lunch' ? '午餐' : '晚餐'}`
 }
 
 function readMealQueryParam(): string | null {
@@ -580,6 +607,12 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
   const chef = isChef(state)
   const activeDishes = state.dishes.filter(d => !d.archived)
+  const today = chinaToday()
+  const tomorrow = chinaDateOffset(1)
+  const yesterday = chinaDateOffset(-1)
+  const mealDaySlot = meal ? formatMealDaySlot(meal, today, tomorrow, yesterday) : '这顿'
+  const mealFullLabel = meal ? formatMealFullLabel(meal) : '本餐'
+  const isFutureMeal = Boolean(meal && meal.date > today)
 
   function resolveDishDisplay(
     dishId: string,
@@ -687,16 +720,18 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
   async function handleAccept() {
     if (!meal) return
+    const label = formatMealDaySlot(meal, chinaToday(), chinaDateOffset(1), chinaDateOffset(-1))
     await executeCommand(
       { type: 'accept', id: meal.id, version: meal.version },
-      { lockKey: `accept:${meal.id}`, successText: '已接单，可以开始排菜或确认采购' },
+      { lockKey: `accept:${meal.id}`, successText: `已接单（${label}），可以开始排菜或确认采购` },
     )
   }
 
   async function handleConfirmDirect(targetMeal: Meal) {
+    const label = formatMealDaySlot(targetMeal, chinaToday(), chinaDateOffset(1), chinaDateOffset(-1))
     const res = await executeCommand(
       { type: 'confirm', id: targetMeal.id, version: targetMeal.version },
-      { lockKey: `confirm:${targetMeal.id}`, successText: '菜单已确认，已生成共享采购清单' },
+      { lockKey: `confirm:${targetMeal.id}`, successText: `${label}菜单已确认，已生成共享采购清单` },
     )
     if (res.ok) {
       clearStashedDraft(targetMeal.id)
@@ -707,11 +742,12 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
   async function handleCancel() {
     if (!meal) return
+    const label = formatMealDaySlot(meal, chinaToday(), chinaDateOffset(1), chinaDateOffset(-1))
     const res = await executeCommand(
       { type: 'cancel', id: meal.id, version: meal.version },
       {
         lockKey: `cancel:${meal.id}`,
-        successText: chef ? '已取消这顿安排' : '已撤回刚才的点单',
+        successText: chef ? `已取消${label}安排` : `已撤回${label}点单`,
       },
     )
     if (res.ok) {
@@ -725,9 +761,17 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
   async function handleComplete() {
     if (!meal) return
+    const actionToday = chinaToday()
+    const label = formatMealDaySlot(meal, actionToday, chinaDateOffset(1), chinaDateOffset(-1))
+    const early = meal.date > actionToday
     const res = await executeCommand(
       { type: 'complete', id: meal.id, version: meal.version },
-      { lockKey: `complete:${meal.id}`, successText: '开饭啦！快去记下今晚每道菜的味道' },
+      {
+        lockKey: `complete:${meal.id}`,
+        successText: early
+          ? `已将原计划${label}提前到今天开饭，按今天记入餐厅日记并保留原计划日期`
+          : `开饭啦！${label}已记入餐厅日记，快去记下每道菜的味道`,
+      },
     )
     if (res.ok) {
       clearStashedDraft(meal.id)
@@ -743,6 +787,12 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
     const latestMeal =
       latestStateRef.current?.meals.find(m => m.id === meal.id) ?? meal
+    const latestLabel = formatMealDaySlot(
+      latestMeal,
+      chinaToday(),
+      chinaDateOffset(1),
+      chinaDateOffset(-1),
+    )
 
     if (!adjustDirty && options.andConfirm && latestMeal.status === 'accepted') {
       const res = await executeCommand(
@@ -750,7 +800,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
         {
           lockKey: `confirm:${latestMeal.id}`,
           silentError: true,
-          successText: '菜单已确认，已生成共享采购清单',
+          successText: `${latestLabel}菜单已确认，已生成共享采购清单`,
         },
       )
       if (res.ok) {
@@ -817,12 +867,18 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     }
 
     if (options.andConfirm && updatedMeal && updatedMeal.status === 'accepted') {
+      const updatedLabel = formatMealDaySlot(
+        updatedMeal,
+        chinaToday(),
+        chinaDateOffset(1),
+        chinaDateOffset(-1),
+      )
       const confirmRes = await executeCommand(
         { type: 'confirm', id: updatedMeal.id, version: updatedMeal.version },
         {
           lockKey: `confirm:${updatedMeal.id}`,
           silentError: true,
-          successText: '已保存调菜并确认，共享采购清单已生成',
+          successText: `已保存${updatedLabel}调菜并确认，共享采购清单已生成`,
         },
       )
       if (confirmRes.ok) {
@@ -1062,7 +1118,6 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     Object.keys(pendingShopIds).length > 0 ||
     Boolean(shopUndo)
 
-  const today = chinaToday()
   const pendingArrivals = arrivedMealIds
     .map(id => state.meals.find(m => m.id === id))
     .filter(
@@ -1098,7 +1153,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     <div data-selection-source={selectionSource}>
       <header className="page-topbar">
         <div className="topbar-row">
-          <h1 className="topbar-title">今晚共享餐桌</h1>
+          <h1 className="topbar-title">共享餐桌</h1>
           <div className="topbar-actions">
             {activeDishes.length > 0 && (
               <button
@@ -1176,12 +1231,12 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
         {!meal || !mealDiff ? (
           <div className="paper-block" style={{ padding: '32px 20px', textAlign: 'center' }}>
             <h2 className="serif" style={{ margin: '0 0 8px', fontSize: 20 }}>
-              {chef ? '今晚还没有收到点单' : '今天还没开点今晚菜单'}
+              {chef ? '餐桌还没有新点单' : '还没定下下一顿菜单'}
             </h2>
             <p style={{ margin: '0 0 18px', fontSize: 14, color: 'var(--ink-secondary)' }}>
               {chef
-                ? '去菜单里挑几道今晚想烧的菜，或者用「帮我配一桌」快速搭好。'
-                : '翻翻自家菜单点几道喜欢的，主厨接单就能开始准备。'}
+                ? '去菜单里挑几道想烧的菜，或者用「帮我配一桌」快速搭好一桌。'
+                : '翻翻自家菜单点几道喜欢的，可预约今天或明天的午餐、晚餐。'}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
               <button type="button" className="btn btn-primary" onClick={onGoMenu}>
@@ -1408,7 +1463,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                     disabled={isCommandBusy(`accept:${meal.id}`)}
                     onClick={() => void handleAccept()}
                   >
-                    {isCommandBusy(`accept:${meal.id}`) ? '接单中…' : '接单，排今晚菜单'}
+                    {isCommandBusy(`accept:${meal.id}`) ? '接单中…' : `接单，排${mealDaySlot}菜单`}
                   </button>
                 )}
 
@@ -1486,7 +1541,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                     style={{ flex: 1 }}
                     onClick={() => setMemoryDrawer({ mealId: meal.id })}
                   >
-                    写下今晚每道菜的评价与随记
+                    写下{mealDaySlot}评价与随记
                   </button>
                 )}
               </div>
@@ -1520,12 +1575,12 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
               {meal.status === 'requested' && !chef && (
                 <div style={{ marginTop: 10, fontSize: 13, color: 'var(--ink-secondary)' }}>
-                  点单已于 {formatChinaDateTime(meal.createdAt)} 发出，主厨接单前可以随时撤回。
+                  {mealDaySlot}点单已于 {formatChinaDateTime(meal.createdAt)} 发出，主厨接单前可以随时撤回。
                 </div>
               )}
               {meal.status === 'accepted' && !chef && (
                 <div style={{ marginTop: 10, fontSize: 13, color: 'var(--ink-secondary)' }}>
-                  主厨已接单，等确认这顿菜单后，会自动生成共享采购清单。
+                  主厨已接单，等确认{mealDaySlot}菜单后，会自动生成共享采购清单。
                 </div>
               )}
 
@@ -2150,11 +2205,23 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
       <ConfirmDialog
         open={cancelConfirmOpen}
-        title={chef ? '取消这顿餐期安排？' : '撤回刚才的点单？'}
+        title={
+          meal
+            ? chef
+              ? `取消${mealDaySlot}安排？`
+              : `撤回${mealDaySlot}点单？`
+            : chef
+              ? '取消这顿餐期安排？'
+              : '撤回刚才的点单？'
+        }
         message={
-          chef
-            ? '取消后本餐不再保留在今晚计划中，如需再吃可重新点单。'
-            : '主厨还没接单，现在可以撤回并回到菜单重新挑菜。'
+          meal
+            ? chef
+              ? `取消后，${mealFullLabel}将不再保留在餐桌计划中，如需再吃可重新点单。`
+              : `主厨还没接单，现在可以撤回${mealFullLabel}的点单并回菜单重新挑菜。`
+            : chef
+              ? '取消后本餐不再保留在餐桌计划中，如需再吃可重新点单。'
+              : '主厨还没接单，现在可以撤回并回到菜单重新挑菜。'
         }
         confirmLabel={chef ? '确认取消' : '确认撤回'}
         danger
@@ -2165,9 +2232,21 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
       <ConfirmDialog
         open={completeConfirmOpen}
-        title="确认已完成并开饭？"
-        message="完成后这顿菜将放进餐厅日记，两人都可以按菜写下这一顿的口味和感受。"
-        confirmLabel="上菜开饭"
+        title={
+          isFutureMeal
+            ? '提前到今天开饭？'
+            : meal
+              ? `确认${mealDaySlot}已完成并开饭？`
+              : '确认已完成并开饭？'
+        }
+        message={
+          isFutureMeal
+            ? `原计划在 ${mealFullLabel}。现在开饭将按今天（${formatShortYmd(today)}）实际日期记入餐厅日记，同时保留原计划日期便于回看，两人都可以按菜写下这一顿的口味和感受。`
+            : meal
+              ? `完成后，${mealFullLabel}将放进餐厅日记，两人都可以按菜写下这一顿的口味和感受。`
+              : '完成后这顿菜将放进餐厅日记，两人都可以按菜写下这一顿的口味和感受。'
+        }
+        confirmLabel={isFutureMeal ? '提前到今天开饭' : '上菜开饭'}
         busy={meal ? isCommandBusy(`complete:${meal.id}`) : false}
         onCancel={() => setCompleteConfirmOpen(false)}
         onConfirm={() => void handleComplete()}

@@ -1191,6 +1191,13 @@
 
 /* ---------- CookModePage ---------- */
 
+.df-cook-meal-meta {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-tertiary);
+  margin-bottom: 6px;
+}
+
 .df-cook-head {
   display: flex;
   align-items: center;
