@@ -81,6 +81,24 @@ type ShopDiffReport = {
   unchanged: boolean
 }
 
+function getMealDishIds(meal: Meal): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const id of meal.dishIds) {
+    if (!seen.has(id)) {
+      seen.add(id)
+      out.push(id)
+    }
+  }
+  for (const snap of meal.snapshots) {
+    if (!seen.has(snap.id)) {
+      seen.add(snap.id)
+      out.push(snap.id)
+    }
+  }
+  return out
+}
+
 function getMealStatusLabel(status: Meal['status']): string {
   if (status === 'requested') return '待主厨接单'
   if (status === 'accepted') return '主厨排菜中'
@@ -263,6 +281,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     tonightTargetMealId,
     clearTonightTargetMealId,
     pushToast,
+    openLightbox,
   } = useApp()
 
   const [selectedMealId, setSelectedMealId] = useState<string | null>(() => {
@@ -1123,6 +1142,22 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   )
   const primaryArrival = showArrivalBanner ? pendingArrivals[0] : null
 
+  const completedDishIds = meal && meal.status === 'completed' ? getMealDishIds(meal) : []
+  const myMemoriesByDish = new Map<string, Meal['memories'][number]>()
+  if (meal && meal.status === 'completed') {
+    for (const mem of meal.memories) {
+      if (mem.by === state.me.id) {
+        myMemoriesByDish.set(mem.dishId, mem)
+      }
+    }
+  }
+  const totalCompletedDishCount = completedDishIds.length
+  const writtenCountByMe = completedDishIds.filter(id => myMemoriesByDish.has(id)).length
+  const firstUnwrittenDishId = completedDishIds.find(id => !myMemoriesByDish.has(id))
+  const allWrittenByMe = totalCompletedDishCount > 0 && writtenCountByMe === totalCompletedDishCount
+  const someWrittenByMe = writtenCountByMe > 0 && writtenCountByMe < totalCompletedDishCount
+  const ordererName = meal ? getMemberName(state, meal.by) : '家人'
+
   function selectMealFromBar(nextId: string) {
     setAdjustOpen(false)
     setCloseGuardOpen(false)
@@ -1314,7 +1349,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                       {meal.slot === 'lunch' ? '午餐' : '晚餐'}餐单 · 共 {meal.dishIds.length} 道菜
                     </h2>
                     <div className="df-meal-origin">
-                      原由 {getMemberName(state, meal.by)} 点了 {meal.requestedIds.length} 道
+                      最初由{ordererName}点了 {meal.requestedIds.length} 道
                       {mealDiff.added.length > 0 && mealDiff.removed.length === 0
                         ? `，主厨添了 ${mealDiff.added.length} 道`
                         : mealDiff.removed.length > 0 && mealDiff.added.length === 0
@@ -1324,7 +1359,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   </>
                 ) : (
                   <h2 className="df-meal-title">
-                    {getMemberName(state, meal.by)}点的 {meal.dishIds.length} 道菜
+                    {ordererName}点的 {meal.dishIds.length} 道菜
                   </h2>
                 )}
               </div>
@@ -1333,7 +1368,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                 <div className="df-stack-sm" style={{ marginTop: 12 }}>
                   {meal.note && (
                     <div className="df-quote df-quote-accent">
-                      <div className="df-quote-label">{getMemberName(state, meal.by)}的点餐备注</div>
+                      <div className="df-quote-label">{ordererName}的点餐备注</div>
                       <div className="df-quote-text">{meal.note}</div>
                     </div>
                   )}
@@ -1346,56 +1381,178 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                 </div>
               )}
 
-              {/* 本餐菜品清单（摄影缩略图 + 细线分割） */}
-              <ul className="df-hairline-list" style={{ marginTop: 14 }}>
-                {(meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)).map(id => {
-                  const info = resolveDishDisplay(id, meal)
-                  const isChefAdded = !mealDiff.reqSet.has(id)
-                  return (
-                    <li key={id} className="df-dish-row">
-                      <button
-                        type="button"
-                        className="df-dish-link"
-                        onClick={() => info.live && onOpenDish(id)}
-                        style={{ cursor: info.live ? 'pointer' : 'default' }}
-                      >
-                        <div className="df-dish-thumb-sm">
-                          {info.photo ? (
-                            <PhotoFrame photoId={info.photo} alt={info.title} size="thumb" ratio="1x1" />
-                          ) : (
-                            <DishFallbackCard
-                              dish={{
-                                title: info.title,
-                                category: info.live?.category ?? '菜品',
-                                ingredients: info.live?.ingredients ?? [],
-                                signature: false,
-                              }}
-                              ratio="1x1"
-                            />
-                          )}
+              {meal.status === 'completed' && totalCompletedDishCount > 0 && (
+                <div
+                  className={`df-completed-progress ${allWrittenByMe ? 'is-done' : ''}`}
+                  role="status"
+                >
+                  {writtenCountByMe === 0
+                    ? `你还没写这顿记忆（共 ${totalCompletedDishCount} 道菜）`
+                    : someWrittenByMe
+                      ? `你已写 ${writtenCountByMe} / ${totalCompletedDishCount} 道 · 还有 ${totalCompletedDishCount - writtenCountByMe} 道待写`
+                      : `你已写完这顿全部 ${totalCompletedDishCount} 道记忆，可随时回看或修改`}
+                </div>
+              )}
+
+              {/* 本餐菜品清单（完成态下区分本人已写/待写，支持inline回读与直接修改） */}
+              {meal.status === 'completed' ? (
+                <ul className="df-hairline-list" style={{ marginTop: 10 }}>
+                  {completedDishIds.map(id => {
+                    const info = resolveDishDisplay(id, meal)
+                    const isChefAdded = !mealDiff.reqSet.has(id)
+                    const myMemory = myMemoriesByDish.get(id) ?? null
+                    const hasContent = Boolean(
+                      myMemory &&
+                        (myMemory.rating !== null ||
+                          myMemory.again ||
+                          myMemory.note.trim() ||
+                          myMemory.photo),
+                    )
+                    return (
+                      <li key={id} className="df-completed-dish-item">
+                        <div className="df-completed-dish-top">
+                          <button
+                            type="button"
+                            className="df-dish-link"
+                            onClick={() => info.live && onOpenDish(id)}
+                            style={{ cursor: info.live ? 'pointer' : 'default' }}
+                          >
+                            <div className="df-dish-thumb-sm">
+                              {info.photo ? (
+                                <PhotoFrame photoId={info.photo} alt={info.title} size="thumb" ratio="1x1" />
+                              ) : (
+                                <DishFallbackCard
+                                  dish={{
+                                    title: info.title,
+                                    category: info.live?.category ?? '菜品',
+                                    ingredients: info.live?.ingredients ?? [],
+                                    signature: false,
+                                  }}
+                                  ratio="1x1"
+                                />
+                              )}
+                            </div>
+                            <div className="df-dish-meta">
+                              <div className="df-dish-title-row">
+                                <span className="df-dish-title" style={{ fontSize: 15 }}>
+                                  {info.title}
+                                </span>
+                                {isChefAdded && (
+                                  <span className="tag tag-accent">
+                                    {mealDiff.removed.length > 0 ? '主厨换加' : '主厨加菜'}
+                                  </span>
+                                )}
+                                <span className={`tag ${myMemory ? 'tag-olive' : ''}`}>
+                                  {myMemory ? '我已写' : '待写'}
+                                </span>
+                              </div>
+                              {info.live?.minutes && (
+                                <div className="df-dish-sub tabular">约 {info.live.minutes} 分钟</div>
+                              )}
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            className={`btn btn-compact ${myMemory ? 'btn-secondary' : 'btn-ghost'} df-completed-action-btn`}
+                            aria-label={
+                              myMemory
+                                ? `修改「${info.title}」的我的记录`
+                                : `写「${info.title}」的餐后记忆`
+                            }
+                            onClick={() => setMemoryDrawer({ mealId: meal.id, dishId: id })}
+                          >
+                            {myMemory ? '修改' : '写这道'}
+                          </button>
                         </div>
-                        <div className="df-dish-meta">
-                          <div className="df-dish-title-row">
-                            <span className="df-dish-title" style={{ fontSize: 15 }}>
-                              {info.title}
-                            </span>
-                            {isChefAdded && (
-                              <span className="tag tag-accent">
-                                {mealDiff.removed.length > 0 ? '主厨换加' : '主厨加菜'}
-                              </span>
+
+                        {myMemory && (
+                          <div className="df-completed-mem">
+                            <div className="df-completed-mem-meta tabular">
+                              <strong style={{ color: 'var(--ink-primary)' }}>我的记录</strong>
+                              {myMemory.rating !== null && <span>· {myMemory.rating} 分</span>}
+                              {myMemory.again && (
+                                <span style={{ color: 'var(--accent-ink)', fontWeight: 500 }}>
+                                  · 下次还想吃
+                                </span>
+                              )}
+                              {myMemory.photo && <span>· 已传实拍</span>}
+                            </div>
+                            {myMemory.note.trim() ? (
+                              <div className="df-completed-mem-note">{myMemory.note}</div>
+                            ) : !hasContent ? (
+                              <div className="df-completed-mem-empty">
+                                已保存空白记录，可点右侧「修改」补充
+                              </div>
+                            ) : null}
+                            {myMemory.photo && (
+                              <div className="df-completed-mem-photo">
+                                <PhotoFrame
+                                  photoId={myMemory.photo}
+                                  alt={`${info.title} 我的实拍`}
+                                  size="thumb"
+                                  ratio="4x3"
+                                  onZoom={openLightbox ? (src, alt) => openLightbox(src, alt) : undefined}
+                                />
+                              </div>
                             )}
                           </div>
-                          {info.live?.minutes && (
-                            <div className="df-dish-sub tabular">约 {info.live.minutes} 分钟</div>
-                          )}
-                        </div>
-                      </button>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <ul className="df-hairline-list" style={{ marginTop: 14 }}>
+                  {(meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)).map(id => {
+                    const info = resolveDishDisplay(id, meal)
+                    const isChefAdded = !mealDiff.reqSet.has(id)
+                    return (
+                      <li key={id} className="df-dish-row">
+                        <button
+                          type="button"
+                          className="df-dish-link"
+                          onClick={() => info.live && onOpenDish(id)}
+                          style={{ cursor: info.live ? 'pointer' : 'default' }}
+                        >
+                          <div className="df-dish-thumb-sm">
+                            {info.photo ? (
+                              <PhotoFrame photoId={info.photo} alt={info.title} size="thumb" ratio="1x1" />
+                            ) : (
+                              <DishFallbackCard
+                                dish={{
+                                  title: info.title,
+                                  category: info.live?.category ?? '菜品',
+                                  ingredients: info.live?.ingredients ?? [],
+                                  signature: false,
+                                }}
+                                ratio="1x1"
+                              />
+                            )}
+                          </div>
+                          <div className="df-dish-meta">
+                            <div className="df-dish-title-row">
+                              <span className="df-dish-title" style={{ fontSize: 15 }}>
+                                {info.title}
+                              </span>
+                              {isChefAdded && (
+                                <span className="tag tag-accent">
+                                  {mealDiff.removed.length > 0 ? '主厨换加' : '主厨加菜'}
+                                </span>
+                              )}
+                            </div>
+                            {info.live?.minutes && (
+                              <div className="df-dish-sub tabular">约 {info.live.minutes} 分钟</div>
+                            )}
+                          </div>
+                        </button>
 
-                      {info.live && <ChevronRightIcon size={16} style={{ color: 'var(--ink-tertiary)', flexShrink: 0 }} />}
-                    </li>
-                  )
-                })}
-              </ul>
+                        {info.live && <ChevronRightIcon size={16} style={{ color: 'var(--ink-tertiary)', flexShrink: 0 }} />}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
 
               <EnergySummary key={meal.id} energy={mealEnergy(meal, state.dishes)} servings={2} compact />
 
@@ -1520,11 +1677,21 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                 {meal.status === 'completed' && (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${allWrittenByMe ? 'btn-secondary' : 'btn-primary'}`}
                     style={{ flex: 1 }}
-                    onClick={() => setMemoryDrawer({ mealId: meal.id })}
+                    onClick={() =>
+                      setMemoryDrawer(
+                        someWrittenByMe && firstUnwrittenDishId
+                          ? { mealId: meal.id, dishId: firstUnwrittenDishId }
+                          : { mealId: meal.id },
+                      )
+                    }
                   >
-                    写下{mealDaySlot}评价与随记
+                    {writtenCountByMe === 0
+                      ? `写下${mealDaySlot}评价与随记`
+                      : someWrittenByMe
+                        ? `继续写剩余 ${totalCompletedDishCount - writtenCountByMe} 道（已写 ${writtenCountByMe}/${totalCompletedDishCount}）`
+                        : `查看 / 修改${mealDaySlot}我的记录`}
                   </button>
                 )}
               </div>
