@@ -610,6 +610,19 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   {adjustConflict && (
                     <div className="notice notice-amber" style={{ marginBottom: 10 }}>
                       <span>{adjustConflict}</span>
+                      <div>
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-secondary"
+                          onClick={() => {
+                            setDraftDishIds(meal.dishIds)
+                            setDraftReply(meal.reply)
+                            setAdjustConflict(null)
+                          }}
+                        >
+                          放弃修改，同步最新菜单
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -619,7 +632,11 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                     disabled={isCommandBusy(`adjust:${meal.id}`)}
                     onClick={() => void handleSaveAdjust()}
                   >
-                    {isCommandBusy(`adjust:${meal.id}`) ? '正在保存…' : '保存菜单调整与回复'}
+                    {isCommandBusy(`adjust:${meal.id}`)
+                      ? '正在保存…'
+                      : adjustConflict
+                        ? '基于最新餐单重新保存调整'
+                        : '保存菜单调整与回复'}
                   </button>
                 </div>
               )}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { formatShortChinaDate } from '../lib/date'
 import {
   formatIngredientAmount,
@@ -49,6 +49,11 @@ export function DishDetailPage({
   const dish = state?.dishes.find(d => d.id === dishId) ?? null
   const [servings, setServings] = useState<number>(() => dish?.servings ?? 2)
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false)
+
+  useEffect(() => {
+    setServings(dish?.servings ?? 2)
+    setArchiveConfirmOpen(false)
+  }, [dish?.id, dish?.servings])
 
   const pantryLowerSet = useMemo(
     () => new Set((state?.pantry ?? []).map(p => p.trim().toLowerCase())),

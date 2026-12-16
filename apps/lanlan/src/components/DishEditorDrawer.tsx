@@ -114,6 +114,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     setConflictDish(null)
     setAiFeedback(null)
     setAiError(null)
+    setAiConsent(false)
     setTab(target.initialTab ?? 'manual')
 
     const key = draftKey(target)
