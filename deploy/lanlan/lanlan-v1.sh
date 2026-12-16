@@ -222,7 +222,8 @@ is_allowed_member() {
   esac
   case "$p" in
     .revision|apps|apps/lanlan|packages|node_modules) return 0 ;;
-    apps/lanlan/contract.ts|apps/lanlan/package.json|apps/lanlan/shared|apps/lanlan/shared/foods.ts|apps/lanlan/shared/energy.ts) return 0 ;;
+    apps/lanlan/contract.ts|apps/lanlan/package.json|apps/lanlan/shared) return 0 ;;
+    apps/lanlan/shared/foods.ts|apps/lanlan/shared/energy.ts|apps/lanlan/shared/mealConditions.ts) return 0 ;;
     apps/lanlan/dist|apps/lanlan/dist/*|apps/lanlan/server|apps/lanlan/server/*) return 0 ;;
     packages/shared|packages/shared/*|packages/meal-engine|packages/meal-engine/*|packages/shopping-engine|packages/shopping-engine/*) return 0 ;;
     node_modules/*) return 0 ;;
@@ -543,6 +544,12 @@ cmd_install() {
 
   tar -xf "$archive" -C "$STAGE" --no-same-owner --no-same-permissions || die "归档解包失败"
   validate_release_tree "$STAGE" "$revision"
+  # 仅要求新安装包带齐当前共用模块，保留对较早版本的回退能力。
+  local module
+  for module in foods energy mealConditions; do
+    [ -s "$STAGE/apps/lanlan/shared/$module.ts" ] && [ ! -L "$STAGE/apps/lanlan/shared/$module.ts" ] ||
+      die "新版本缺少 shared/$module.ts"
+  done
   load_release_checks "$STAGE"
 
   backup_database_if_present "$revision"

@@ -275,11 +275,15 @@ build_archive() {
   local tmp entry
   tmp=$(mktemp -d "$TESTROOT/build.XXXXXX")
   entry="assets/index-${rev:0:8}.js"
-  mkdir -p "$tmp/apps/lanlan/dist/assets" "$tmp/apps/lanlan/server" \
+  mkdir -p "$tmp/apps/lanlan/dist/assets" "$tmp/apps/lanlan/server" "$tmp/apps/lanlan/shared" \
     "$tmp/packages/shared" "$tmp/packages/meal-engine" "$tmp/packages/shopping-engine" \
     "$tmp/node_modules/tsx" "$tmp/node_modules/@cooking-atlas" "$tmp/node_modules/.bin"
   printf '%s\n' "$rev" > "$tmp/.revision"
   printf 'export {};\n' > "$tmp/apps/lanlan/server/start.ts"
+  for p in foods energy mealConditions; do
+    if [ "$variant" = "no-conditions" ] && [ "$p" = "mealConditions" ]; then continue; fi
+    printf 'export {};\n' > "$tmp/apps/lanlan/shared/$p.ts"
+  done
   printf 'export {};\n' > "$tmp/apps/lanlan/contract.ts"
   printf '{"name":"@cooking-atlas/lanlan","type":"module"}\n' > "$tmp/apps/lanlan/package.json"
   for p in shared meal-engine shopping-engine; do
@@ -400,6 +404,13 @@ test_bad_inputs() {
   run_script fail "index.html 入口脚本缺失时拒绝" "$SCRIPT" install "$art" "$(artifact_sha "$art")" "$REV1"
   assert_missing "缺入口未创建 release" "$HOME/lanlan-v1/releases/$REV1"
   assert_missing "缺入口未创建 current" "$HOME/lanlan-v1/current"
+
+  new_case missing_conditions
+  art="$TESTROOT/missing_conditions.tar.gz"
+  build_archive "$art" "$REV1" no-conditions
+  run_script fail "缺少配餐规则时拒绝安装" "$SCRIPT" install "$art" "$(artifact_sha "$art")" "$REV1"
+  assert_missing "缺少配餐规则未创建 release" "$HOME/lanlan-v1/releases/$REV1"
+  assert_missing "缺少配餐规则未切换 current" "$HOME/lanlan-v1/current"
 
   new_case traversal
   art="$TESTROOT/traversal.tar.gz"

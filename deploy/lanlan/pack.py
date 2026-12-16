@@ -38,6 +38,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 WORKSPACE_PACKAGES = ("shared", "meal-engine", "shopping-engine")
+SHARED_MODULES = (
+    "apps/lanlan/shared/foods.ts",
+    "apps/lanlan/shared/energy.ts",
+    "apps/lanlan/shared/mealConditions.ts",
+)
 SELECTED_SOURCE_PATHS = (
     "apps/lanlan/server",
     "apps/lanlan/shared",
@@ -225,8 +230,7 @@ def is_allowed_member(rel: str) -> bool:
         "apps/lanlan/dist",
         "apps/lanlan/server",
         "apps/lanlan/shared",
-        "apps/lanlan/shared/foods.ts",
-        "apps/lanlan/shared/energy.ts",
+        *SHARED_MODULES,
         "packages/shared",
         "packages/meal-engine",
         "packages/shopping-engine",
@@ -415,6 +419,7 @@ def collect_workspace_sources(revision: str) -> tuple[dict[str, bytes], dict[str
 
     required = [
         "apps/lanlan/server/start.ts",
+        *SHARED_MODULES,
         "apps/lanlan/contract.ts",
         "apps/lanlan/package.json",
     ]
@@ -623,6 +628,7 @@ def verify_archive(path: Path, revision: str) -> int:
         ".revision",
         "apps/lanlan/dist/index.html",
         "apps/lanlan/server/start.ts",
+        *SHARED_MODULES,
         "apps/lanlan/contract.ts",
         "apps/lanlan/package.json",
         "node_modules/tsx/package.json",
