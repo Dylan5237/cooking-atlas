@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { AiRecommendDrawer } from './components/AiRecommendDrawer'
 import { AppShell, type ActiveTab } from './components/AppShell'
 import { DishEditorDrawer } from './components/DishEditorDrawer'
 import { MemoryEditorDrawer } from './components/MemoryEditorDrawer'
@@ -10,9 +11,12 @@ import { ToastHost } from './components/ToastHost'
 import { useRouter } from './lib/router'
 import { CookModePage } from './pages/CookModePage'
 import { DishDetailPage } from './pages/DishDetailPage'
+import { JournalPage } from './pages/JournalPage'
 import { MenuPage } from './pages/MenuPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { TonightPage } from './pages/TonightPage'
 import { WelcomePage } from './pages/WelcomePage'
+import { WishesPage } from './pages/WishesPage'
 import { AppProvider, useApp } from './state/AppContext'
 
 function LoadingScreen() {
@@ -62,6 +66,7 @@ function AppContent() {
     closeLightbox,
     orderSheetOpen,
     setOrderSheetOpen,
+    aiRecommendOpen,
     setAiRecommendOpen,
     pantryOpen,
     setPantryOpen,
@@ -140,25 +145,25 @@ function AppContent() {
           onOpenCook={mealId => navigate(`/tonight/cook/${encodeURIComponent(mealId)}`)}
         />
       )
-    } else {
+    } else if (route.name === 'wishes') {
+      pageNode = <WishesPage onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)} />
+    } else if (route.name === 'journal') {
       pageNode = (
-        <section className="page-section">
-          <div className="paper-block">
-            <h1 className="serif" style={{ margin: '0 0 8px', fontSize: 20 }}>
-              {route.name === 'wishes'
-                ? '许愿池'
-                : route.name === 'journal'
-                  ? '餐厅日记'
-                  : '小馆设置'}
-            </h1>
-            <p style={{ margin: '0 0 12px', color: 'var(--ink-secondary)' }}>
-              正在建设本模块，先回菜单或今晚查看。
-            </p>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate('/menu')}>
-              回到菜单
-            </button>
-          </div>
-        </section>
+        <JournalPage
+          initialDishId={route.query.get('dish')}
+          onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
+          onOpenSettings={() => navigate('/settings')}
+          onGoMenu={() => navigate('/menu')}
+        />
+      )
+    } else if (route.name === 'settings') {
+      pageNode = (
+        <SettingsPage
+          onBack={() => {
+            if (window.history.length > 1) window.history.back()
+            else navigate('/journal')
+          }}
+        />
       )
     }
 
@@ -194,6 +199,11 @@ function AppContent() {
         open={orderSheetOpen}
         onClose={() => setOrderSheetOpen(false)}
         onOrdered={() => navigate('/tonight')}
+      />
+      <AiRecommendDrawer
+        open={aiRecommendOpen}
+        onClose={() => setAiRecommendOpen(false)}
+        onOrderReady={() => setOrderSheetOpen(true)}
       />
       <DishEditorDrawer
         target={dishEditor}
