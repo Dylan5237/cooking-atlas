@@ -1,3 +1,5 @@
+import type { Meal } from '../../contract'
+
 const CHINA_TZ = 'Asia/Shanghai'
 
 function formatPartsInChina(date: Date): { year: string; month: string; day: string } {
@@ -88,4 +90,26 @@ export function formatCountdown(expiresAtIso: string, nowMs: number): string {
   if (hours > 0) return `剩余 ${hours} 小时 ${mins} 分钟`
   if (mins > 0) return `剩余 ${mins} 分 ${String(secs).padStart(2, '0')} 秒`
   return `剩余 ${secs} 秒`
+}
+
+export function formatShortYmd(ymd: string): string {
+  const [, m, d] = ymd.split('-').map(Number)
+  return m && d ? `${m}月${d}日` : ymd
+}
+
+export function formatMealDaySlot(
+  meal: Pick<Meal, 'date' | 'slot'>,
+  today: string,
+  tomorrow: string,
+  yesterday: string,
+): string {
+  const slotName = meal.slot === 'lunch' ? '午餐' : '晚餐'
+  if (meal.date === today) return `今天${slotName}`
+  if (meal.date === tomorrow) return `明天${slotName}`
+  if (meal.date === yesterday) return `昨天${slotName}`
+  return `${formatShortYmd(meal.date)}${slotName}`
+}
+
+export function formatMealFullLabel(meal: Pick<Meal, 'date' | 'slot'>): string {
+  return `${formatChinaDateLabel(meal.date)} · ${meal.slot === 'lunch' ? '午餐' : '晚餐'}`
 }

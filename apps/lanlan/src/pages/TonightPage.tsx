@@ -7,6 +7,9 @@ import {
   chinaToday,
   formatChinaDateLabel,
   formatChinaDateTime,
+  formatShortYmd,
+  formatMealDaySlot,
+  formatMealFullLabel,
 } from '../lib/date'
 import {
   canCancelMeal,
@@ -84,28 +87,6 @@ function getMealStatusLabel(status: Meal['status']): string {
   if (status === 'confirmed') return '已确认 · 采买与做饭'
   if (status === 'completed') return '已开饭'
   return '已取消'
-}
-
-function formatShortYmd(ymd: string): string {
-  const [, m, d] = ymd.split('-').map(Number)
-  return m && d ? `${m}月${d}日` : ymd
-}
-
-function formatMealDaySlot(
-  meal: Pick<Meal, 'date' | 'slot'>,
-  today: string,
-  tomorrow: string,
-  yesterday: string,
-): string {
-  const slotName = meal.slot === 'lunch' ? '午餐' : '晚餐'
-  if (meal.date === today) return `今天${slotName}`
-  if (meal.date === tomorrow) return `明天${slotName}`
-  if (meal.date === yesterday) return `昨天${slotName}`
-  return `${formatShortYmd(meal.date)}${slotName}`
-}
-
-function formatMealFullLabel(meal: Pick<Meal, 'date' | 'slot'>): string {
-  return `${formatChinaDateLabel(meal.date)} · ${meal.slot === 'lunch' ? '午餐' : '晚餐'}`
 }
 
 function readMealQueryParam(): string | null {
@@ -1301,7 +1282,8 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
               <div className="df-meal-header">
                 <div className="df-meal-meta-row">
                   <div className="df-meal-date tabular">
-                    {formatChinaDateLabel(meal.date)} · {meal.slot === 'lunch' ? '午餐' : '晚餐'}
+                    {mealFullLabel}
+                    {meal.scheduledDate && `（原定 ${meal.scheduledDate}）`}
                     {(() => {
                       const ids = meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)
                       const dur = formatMealDuration(

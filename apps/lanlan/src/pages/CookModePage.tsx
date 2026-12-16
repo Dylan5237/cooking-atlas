@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Meal } from '../../contract'
-import { chinaDateOffset, chinaToday, formatChinaDateLabel } from '../lib/date'
+import { chinaDateOffset, chinaToday, formatShortYmd, formatMealDaySlot, formatMealFullLabel } from '../lib/date'
 import {
   formatIngredientAmount,
   isChef,
@@ -44,28 +43,6 @@ type CookProgress = {
 
 function emptyCookProgress(): CookProgress {
   return { doneSteps: {}, doneIngredients: {}, doneDishes: [] }
-}
-
-function formatShortYmd(ymd: string): string {
-  const [, m, d] = ymd.split('-').map(Number)
-  return m && d ? `${m}月${d}日` : ymd
-}
-
-function formatMealDaySlot(
-  meal: Pick<Meal, 'date' | 'slot'>,
-  today: string,
-  tomorrow: string,
-  yesterday: string,
-): string {
-  const slotName = meal.slot === 'lunch' ? '午餐' : '晚餐'
-  if (meal.date === today) return `今天${slotName}`
-  if (meal.date === tomorrow) return `明天${slotName}`
-  if (meal.date === yesterday) return `昨天${slotName}`
-  return `${formatShortYmd(meal.date)}${slotName}`
-}
-
-function formatMealFullLabel(meal: Pick<Meal, 'date' | 'slot'>): string {
-  return `${formatChinaDateLabel(meal.date)} · ${meal.slot === 'lunch' ? '午餐' : '晚餐'}`
 }
 
 function normalizeIndexRecord(raw: unknown): Record<string, number[]> {
