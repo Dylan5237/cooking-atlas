@@ -29,8 +29,12 @@ function tempDir(prefix: string): string {
 
 const JS_HASH = 'B7x9K2mQ'
 const CSS_HASH = 'C4v8N1pR'
+const ROOM_JS_HASH = 'D9x2K7mQ'
+const ROOM_CSS_HASH = 'E5w3N8pR'
 const JS_PATH = `/assets/index-${JS_HASH}.js`
 const CSS_PATH = `/assets/index-${CSS_HASH}.css`
+const ROOM_JS_PATH = `/assets/DiningRoom-${ROOM_JS_HASH}.js`
+const ROOM_CSS_PATH = `/assets/DiningRoom-${ROOM_CSS_HASH}.css`
 
 function makeFixture() {
   const distDir = tempDir('lanlan-static-dist-')
@@ -58,19 +62,39 @@ function makeFixture() {
     `<script type="module" crossorigin src="${JS_PATH}"></script>`,
     '</body></html>',
   ].join('\n')
+  const roomJs = [
+    '/* lanlan dining room bundle fixture */',
+    ...Array.from(
+      { length: 1200 },
+      (_, i) => `export const meal_${i} = { id: ${i}, title: "兰兰餐厅晚餐-${i}", steps: ["备菜", "下锅"] }`,
+    ),
+    'export const marker = "LANLAN_DINING_ROOM_JS"',
+  ].join('\n')
+  const roomCss = [
+    '/* lanlan dining room css fixture */',
+    ...Array.from(
+      { length: 500 },
+      (_, i) => `.meal-${i} { color: #3f6148; background: #f6f3ec; content: "兰兰餐厅晚餐-${i}"; }`,
+    ),
+    '.marker { content: "LANLAN_DINING_ROOM_CSS"; }',
+  ].join('\n')
   const chunk = 'export const chunk = "LANLAN_PLAIN_CHUNK"'
+  const roomLikeChunk = 'export const roomLike = "LANLAN_ROOM_LIKE_CHUNK"'
   const manifest = JSON.stringify({ name: '兰兰餐厅', display: 'standalone' })
   fs.writeFileSync(path.join(distDir, 'index.html'), indexHtml)
   fs.writeFileSync(path.join(distDir, 'assets', `index-${JS_HASH}.js`), js)
   fs.writeFileSync(path.join(distDir, 'assets', `index-${CSS_HASH}.css`), css)
+  fs.writeFileSync(path.join(distDir, 'assets', `DiningRoom-${ROOM_JS_HASH}.js`), roomJs)
+  fs.writeFileSync(path.join(distDir, 'assets', `DiningRoom-${ROOM_CSS_HASH}.css`), roomCss)
   fs.writeFileSync(path.join(distDir, 'assets', 'chunk-Zz9.js'), chunk)
+  fs.writeFileSync(path.join(distDir, 'assets', 'DiningRoomExtra-Zz9.js'), roomLikeChunk)
   fs.writeFileSync(path.join(distDir, 'manifest.webmanifest'), manifest)
 
   const outsideDir = tempDir('lanlan-static-outside-')
   const outsideFile = path.join(outsideDir, 'index-outside.js')
   fs.writeFileSync(outsideFile, 'export const secret = "OUTSIDE_DIST_SECRET"')
 
-  return { distDir, js, css, indexHtml, chunk, manifest, outsideFile }
+  return { distDir, js, css, roomJs, roomCss, indexHtml, chunk, roomLikeChunk, manifest, outsideFile }
 }
 
 async function openApp(distDir?: string) {
@@ -120,7 +144,7 @@ afterAll(() => {
   for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-describe('静态入口资源预压缩', () => {
+describe('静态入口与 DiningRoom 分块预压缩', () => {
   it('原始客户端拿到未压缩字节，br/gzip 按协商返回且解压一致', async () => {
     const fixture = makeFixture()
     const { app } = await openApp(fixture.distDir)
@@ -183,6 +207,75 @@ describe('静态入口资源预压缩', () => {
     // 原始文件始终是实体对照：压缩响应明显变小且解压后完全一致。
     expect(brJs.rawPayload.length).toBeLessThan(gzipJs.rawPayload.length)
     expect(brCss.rawPayload.length).toBeLessThan(gzipCss.rawPayload.length)
+
+    const rawRoomJs = await app.inject({ method: 'GET', url: ROOM_JS_PATH })
+    expect(rawRoomJs.statusCode).toBe(200)
+    expect(rawRoomJs.headers['content-encoding']).toBeUndefined()
+    expect(rawRoomJs.headers['vary']).toBe('Accept-Encoding')
+    expect(rawRoomJs.headers['content-type']).toBe('application/javascript; charset=utf-8')
+    expect(rawRoomJs.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect(rawRoomJs.rawPayload.equals(Buffer.from(fixture.roomJs))).toBe(true)
+    expectSecurityHeaders(rawRoomJs.headers)
+
+    const brRoomJs = await app.inject({
+      method: 'GET',
+      url: ROOM_JS_PATH,
+      headers: { 'accept-encoding': 'gzip, deflate, br' },
+    })
+    expect(brRoomJs.statusCode).toBe(200)
+    expect(brRoomJs.headers['content-encoding']).toBe('br')
+    expect(brRoomJs.headers['vary']).toBe('Accept-Encoding')
+    expect(brRoomJs.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect(Number(brRoomJs.headers['content-length'])).toBe(brRoomJs.rawPayload.length)
+    expect(brRoomJs.rawPayload.length).toBeLessThan(rawRoomJs.rawPayload.length)
+    expect(brotliDecompressSync(brRoomJs.rawPayload).equals(rawRoomJs.rawPayload)).toBe(true)
+    expectSecurityHeaders(brRoomJs.headers)
+
+    const gzipRoomJs = await app.inject({
+      method: 'GET',
+      url: ROOM_JS_PATH,
+      headers: { 'accept-encoding': 'gzip' },
+    })
+    expect(gzipRoomJs.statusCode).toBe(200)
+    expect(gzipRoomJs.headers['content-encoding']).toBe('gzip')
+    expect(gzipRoomJs.headers['vary']).toBe('Accept-Encoding')
+    expect(gunzipSync(gzipRoomJs.rawPayload).equals(rawRoomJs.rawPayload)).toBe(true)
+    expect(brRoomJs.rawPayload.length).toBeLessThan(gzipRoomJs.rawPayload.length)
+    expectSecurityHeaders(gzipRoomJs.headers)
+
+    const rawRoomCss = await app.inject({ method: 'GET', url: ROOM_CSS_PATH })
+    expect(rawRoomCss.statusCode).toBe(200)
+    expect(rawRoomCss.headers['content-encoding']).toBeUndefined()
+    expect(rawRoomCss.headers['content-type']).toBe('text/css; charset=utf-8')
+    expect(rawRoomCss.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect(rawRoomCss.rawPayload.equals(Buffer.from(fixture.roomCss))).toBe(true)
+    expectSecurityHeaders(rawRoomCss.headers)
+
+    const brRoomCss = await app.inject({
+      method: 'GET',
+      url: ROOM_CSS_PATH,
+      headers: { 'accept-encoding': 'br' },
+    })
+    expect(brRoomCss.statusCode).toBe(200)
+    expect(brRoomCss.headers['content-encoding']).toBe('br')
+    expect(brRoomCss.headers['content-type']).toBe('text/css; charset=utf-8')
+    expect(brRoomCss.headers['vary']).toBe('Accept-Encoding')
+    expect(brRoomCss.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect(Number(brRoomCss.headers['content-length'])).toBe(brRoomCss.rawPayload.length)
+    expect(brotliDecompressSync(brRoomCss.rawPayload).equals(rawRoomCss.rawPayload)).toBe(true)
+    expectSecurityHeaders(brRoomCss.headers)
+
+    const gzipRoomCss = await app.inject({
+      method: 'GET',
+      url: ROOM_CSS_PATH,
+      headers: { 'accept-encoding': 'gzip' },
+    })
+    expect(gzipRoomCss.statusCode).toBe(200)
+    expect(gzipRoomCss.headers['content-encoding']).toBe('gzip')
+    expect(gzipRoomCss.headers['vary']).toBe('Accept-Encoding')
+    expect(gunzipSync(gzipRoomCss.rawPayload).equals(rawRoomCss.rawPayload)).toBe(true)
+    expect(brRoomCss.rawPayload.length).toBeLessThan(gzipRoomCss.rawPayload.length)
+    expectSecurityHeaders(gzipRoomCss.headers)
   })
 
   it('Accept-Encoding 权重与 q=0 拒绝', async () => {
@@ -304,6 +397,16 @@ describe('静态入口资源预压缩', () => {
     expect(String(chunk.headers['cache-control'])).not.toContain('immutable')
     expect(chunk.body).toBe(fixture.chunk)
 
+    const roomLike = await app.inject({
+      method: 'GET',
+      url: '/assets/DiningRoomExtra-Zz9.js',
+      headers: { 'accept-encoding': 'gzip, br' },
+    })
+    expect(roomLike.statusCode).toBe(200)
+    expect(roomLike.headers['content-encoding']).toBeUndefined()
+    expect(String(roomLike.headers['cache-control'])).not.toContain('immutable')
+    expect(roomLike.body).toBe(fixture.roomLikeChunk)
+
     const manifest = await app.inject({
       method: 'GET',
       url: '/manifest.webmanifest',
@@ -392,7 +495,7 @@ describe('静态入口资源预压缩', () => {
     }
 
     const assets = loadPrecompressedAssets(fixture.distDir)
-    expect([...assets.keys()].sort()).toEqual([CSS_PATH, JS_PATH].sort())
+    expect([...assets.keys()].sort()).toEqual([CSS_PATH, JS_PATH, ROOM_CSS_PATH, ROOM_JS_PATH].sort())
     if (symlinkCreated) expect(assets.has('/assets/index-outside1234.js')).toBe(false)
 
     const missing = loadPrecompressedAssets(path.join(fixture.distDir, 'does-not-exist'))

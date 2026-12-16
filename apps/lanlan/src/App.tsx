@@ -1,23 +1,10 @@
-import { Fragment, useEffect } from 'react'
-import { AiRecommendDrawer } from './components/AiRecommendDrawer'
-import { AppShell, type ActiveTab } from './components/AppShell'
-import { DishEditorDrawer } from './components/DishEditorDrawer'
-import { MemoryEditorDrawer } from './components/MemoryEditorDrawer'
-import { OrderSheet } from './components/OrderSheet'
-import { DesktopOrderAside, MobileOrderTray } from './components/OrderTrayBar'
-import { PantryModal } from './components/PantryModal'
-import { PhotoLightbox } from './components/PhotoLightbox'
-import { ToastHost } from './components/ToastHost'
+import { Fragment, lazy, Suspense, useEffect, useRef } from 'react'
 import { useRouter } from './lib/router'
-import { CookModePage } from './pages/CookModePage'
-import { DishDetailPage } from './pages/DishDetailPage'
-import { JournalPage } from './pages/JournalPage'
-import { MenuPage } from './pages/MenuPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { TonightPage } from './pages/TonightPage'
 import { WelcomePage } from './pages/WelcomePage'
-import { WishesPage } from './pages/WishesPage'
 import { AppProvider, useApp } from './state/AppContext'
+
+const loadDiningRoom = () => import('./DiningRoom')
+const DiningRoom = lazy(loadDiningRoom)
 
 function LoadingScreen() {
   return (
@@ -55,32 +42,20 @@ function BootErrorScreen({ message, onRetry }: { message: string; onRetry: () =>
 }
 
 function AppContent() {
-  const {
-    bootStatus,
-    bootError,
-    state,
-    reloadAll,
-    toasts,
-    dismissToast,
-    lightbox,
-    closeLightbox,
-    orderSheetOpen,
-    setOrderSheetOpen,
-    aiRecommendOpen,
-    setAiRecommendOpen,
-    pantryOpen,
-    setPantryOpen,
-    dishEditor,
-    setDishEditor,
-    memoryDrawer,
-    setMemoryDrawer,
-    setNavigator,
-  } = useApp()
+  const { bootStatus, bootError, state, reloadAll, setNavigator } = useApp()
   const { route, navigate } = useRouter()
+  const prewarmedRef = useRef(false)
 
   useEffect(() => {
     setNavigator(to => navigate(to))
   }, [navigate, setNavigator])
+
+  // 首轮读取 state 期间并行预热登录后模块；失败静默，真正进入时由 RenderBoundary 兜底
+  useEffect(() => {
+    if (bootStatus !== 'loading' || prewarmedRef.current) return
+    prewarmedRef.current = true
+    void loadDiningRoom().catch(() => {})
+  }, [bootStatus])
 
   useEffect(() => {
     if (bootStatus === 'ready' && route.name === 'welcome') {
@@ -96,138 +71,14 @@ function AppContent() {
   } else if (bootStatus === 'unauthenticated' || !state) {
     content = <WelcomePage onSuccess={() => navigate('/menu', { replace: true })} />
   } else {
-    const activeTab: ActiveTab =
-      route.name === 'tonight' || route.name === 'cook'
-        ? 'tonight'
-        : route.name === 'wishes'
-          ? 'wishes'
-          : route.name === 'journal'
-            ? 'journal'
-            : route.name === 'settings'
-              ? 'settings'
-              : 'menu'
-
-    const showTray = route.name === 'menu' || route.name === 'dish'
-
-    let pageNode = null
-    if (route.name === 'dish') {
-      pageNode = (
-        <DishDetailPage
-          dishId={route.id}
-          onBack={() => navigate('/menu')}
-          onOpenJournalForDish={dishId => navigate(`/journal?dish=${encodeURIComponent(dishId)}`)}
-          onOpenTonight={() => setOrderSheetOpen(true)}
-        />
-      )
-    } else if (route.name === 'menu') {
-      pageNode = (
-        <MenuPage
-          initialSegment={route.query.get('tab')}
-          initialQuery={route.query.get('q')}
-          onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
-          onOpenSettings={() => navigate('/settings')}
-          onOpenWishes={() => navigate('/wishes')}
-          onOpenTonight={to => navigate(to)}
-        />
-      )
-    } else if (route.name === 'cook') {
-      pageNode = (
-        <CookModePage
-          mealId={route.mealId}
-          onBack={() => navigate('/tonight')}
-          onCompleted={() => navigate('/tonight')}
-        />
-      )
-    } else if (route.name === 'tonight') {
-      pageNode = (
-        <TonightPage
-          onGoMenu={() => navigate('/menu')}
-          onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
-          onOpenCook={mealId => navigate(`/tonight/cook/${encodeURIComponent(mealId)}`)}
-        />
-      )
-    } else if (route.name === 'wishes') {
-      pageNode = <WishesPage onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)} />
-    } else if (route.name === 'journal') {
-      pageNode = (
-        <JournalPage
-          key={route.query.get('dish') || 'all'}
-          initialDishId={route.query.get('dish')}
-          onClearDishFilter={() => navigate('/journal', { replace: true })}
-          onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
-          onOpenSettings={() => navigate('/settings')}
-          onGoMenu={() => navigate('/menu')}
-        />
-      )
-    } else if (route.name === 'settings') {
-      pageNode = (
-        <SettingsPage
-          onBack={() => {
-            if (window.history.length > 1) window.history.back()
-            else navigate('/journal')
-          }}
-        />
-      )
-    }
-
     content = (
-      <AppShell
-        activeTab={activeTab}
-        detailDishId={route.name === 'dish' ? route.id : undefined}
-        onNavigate={to => navigate(to)}
-        cookMode={route.name === 'cook'}
-        hideAside={route.name === 'cook'}
-        asideContent={
-          <DesktopOrderAside
-            onOpenOrderSheet={() => setOrderSheetOpen(true)}
-            onOpenAiRecommend={() => setAiRecommendOpen(true)}
-            onNavigateDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
-            onNavigateTonight={() => navigate('/tonight')}
-          />
-        }
-        floatingTray={
-          showTray ? (
-            <MobileOrderTray onOpenOrderSheet={() => setOrderSheetOpen(true)} />
-          ) : undefined
-        }
-      >
-        {pageNode}
-      </AppShell>
+      <Suspense fallback={<LoadingScreen />}>
+        <DiningRoom route={route} navigate={navigate} />
+      </Suspense>
     )
   }
 
-  return (
-    <Fragment key={state?.me.id ?? 'guest'}>
-      {content}
-      <OrderSheet
-        open={orderSheetOpen}
-        onClose={() => setOrderSheetOpen(false)}
-        onOrdered={() => navigate('/tonight')}
-      />
-      <AiRecommendDrawer
-        open={aiRecommendOpen}
-        onClose={() => setAiRecommendOpen(false)}
-        onOrderReady={() => setOrderSheetOpen(true)}
-      />
-      {state && dishEditor && (
-        <DishEditorDrawer
-          target={dishEditor}
-          onClose={() => setDishEditor(null)}
-          onSaved={(dishId, isCreate) => {
-            if (isCreate && dishId) navigate(`/menu/${encodeURIComponent(dishId)}`)
-          }}
-        />
-      )}
-      <PantryModal open={pantryOpen} onClose={() => setPantryOpen(false)} />
-      <MemoryEditorDrawer target={memoryDrawer} onClose={() => setMemoryDrawer(null)} />
-      <PhotoLightbox
-        src={lightbox?.src ?? null}
-        alt={lightbox?.alt ?? ''}
-        onClose={closeLightbox}
-      />
-      <ToastHost toasts={toasts} onDismiss={dismissToast} />
-    </Fragment>
-  )
+  return <Fragment key={state?.me.id ?? 'guest'}>{content}</Fragment>
 }
 
 export function App() {

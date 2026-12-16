@@ -11,8 +11,8 @@ export type PrecompressedAsset = {
   gzip: Buffer
 }
 
-const ENTRY_ASSET_FILE_RE = /^index-[A-Za-z0-9_-]+\.(js|css)$/
-const ENTRY_ASSET_PATH_RE = /^\/assets\/index-[A-Za-z0-9_-]+\.(?:js|css)$/
+const ENTRY_ASSET_FILE_RE = /^(?:index|DiningRoom)-[A-Za-z0-9_-]+\.(js|css)$/
+const ENTRY_ASSET_PATH_RE = /^\/assets\/(?:index|DiningRoom)-[A-Za-z0-9_-]+\.(?:js|css)$/
 const CONTENT_TYPES: Record<string, string> = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -23,8 +23,8 @@ export function isHashedEntryAssetPath(pathname: string): boolean {
 }
 
 /**
- * 启动时读取 dist/assets 下 Vite 入口哈希资源并一次性预压缩到内存。
- * 只接受 dist 真实目录内的普通文件；符号链接或越界路径跳过。
+ * 启动时读取 dist/assets 下 Vite 入口与登录后 DiningRoom 分块的哈希资源并一次性预压缩到内存。
+ * 只放行 index- 与 DiningRoom- 两种前缀；其余资源保持原始静态服务。只接受 dist 真实目录内的普通文件，符号链接或越界路径跳过。
  */
 export function loadPrecompressedAssets(distDir: string): Map<string, PrecompressedAsset> {
   const assets = new Map<string, PrecompressedAsset>()
