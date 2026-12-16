@@ -21,6 +21,11 @@
   pointer-events: auto;
 }
 
+/* 嵌在可点击卡片内时，状态层不拦截点击，统一交给父级按钮处理 */
+.photo-box.is-embedded .photo-state-overlay {
+  pointer-events: none;
+}
+
 .photo-state-overlay.is-error {
   background: var(--bg-paper-deep);
   color: var(--ink-secondary);
@@ -62,6 +67,14 @@
   font-size: 12px;
   line-height: 1.35;
   color: var(--ink-secondary);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.photo-state-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-tertiary);
   max-width: 100%;
   overflow-wrap: anywhere;
 }

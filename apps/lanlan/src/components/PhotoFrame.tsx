@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { photoUrl } from '../lib/api'
 import '../styles/photo-frame.css'
 
 export const PHOTO_SLOW_LOAD_MS = 2500
+
+const INTERACTIVE_ANCESTOR_SELECTOR = 'button, [role="button"], a[href]'
 
 type Props = {
   photoId: string
@@ -38,6 +40,12 @@ export function PhotoFrame({
   )
   const [slowSrc, setSlowSrc] = useState<string | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const [embedded, setEmbedded] = useState(false)
+
+  useLayoutEffect(() => {
+    setEmbedded(Boolean(rootRef.current?.closest(INTERACTIVE_ANCESTOR_SELECTOR)))
+  })
 
   const status: 'loading' | 'loaded' | 'error' =
     loadResult && loadResult.src === src ? loadResult.status : 'loading'
@@ -50,11 +58,31 @@ export function PhotoFrame({
       setLoadResult({ src, status: 'loaded' })
       return
     }
-    const timer = window.setTimeout(() => {
-      setSlowSrc(src)
-    }, PHOTO_SLOW_LOAD_MS)
-    return () => window.clearTimeout(timer)
-  }, [src, status])
+    let timer: number | undefined
+    const startSlowTimer = () => {
+      timer = window.setTimeout(() => {
+        setSlowSrc(src)
+      }, PHOTO_SLOW_LOAD_MS)
+    }
+    // 懒加载图片尚未进入视口时浏览器不会发起请求，不能提前判定慢网
+    if (priority || !img || typeof IntersectionObserver === 'undefined') {
+      startSlowTimer()
+      return () => {
+        if (timer !== undefined) window.clearTimeout(timer)
+      }
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting || entry.intersectionRatio > 0)) {
+        observer.disconnect()
+        startSlowTimer()
+      }
+    })
+    observer.observe(img)
+    return () => {
+      observer.disconnect()
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [src, status, priority])
 
   function handleRetry(e: MouseEvent<HTMLButtonElement>) {
     e.stopPropagation()
@@ -66,18 +94,16 @@ export function PhotoFrame({
   const ratioClass = ratio === '16x10' ? 'ratio-16x10' : ratio === '1x1' ? 'ratio-1x1' : 'ratio-4x3'
   const isThumbBox = ratio === '1x1'
   const zoomUrl = photoUrl(photoId)
+  const canZoom = Boolean(onZoom) && !embedded && status === 'loaded'
 
   return (
     <div
-      className={`photo-box ${ratioClass} ${className}`}
+      ref={rootRef}
+      className={`photo-box ${ratioClass} ${embedded ? 'is-embedded' : ''} ${className}`}
       data-photo-status={status}
       aria-busy={status === 'loading' ? 'true' : undefined}
-      onClick={
-        onZoom && status === 'loaded'
-          ? () => onZoom(zoomUrl, alt)
-          : undefined
-      }
-      style={onZoom && status === 'loaded' ? { cursor: 'zoom-in' } : undefined}
+      onClick={canZoom ? () => onZoom!(zoomUrl, alt) : undefined}
+      style={canZoom ? { cursor: 'zoom-in' } : undefined}
     >
       {status === 'loading' && (
         <>
@@ -104,15 +130,18 @@ export function PhotoFrame({
                       : '照片加载中…'}
                   </span>
                 </div>
-                {isSlow && (
-                  <button
-                    type="button"
-                    className="btn btn-compact btn-secondary photo-state-retry"
-                    onClick={handleRetry}
-                  >
-                    重新加载
-                  </button>
-                )}
+                {isSlow &&
+                  (embedded ? (
+                    <span className="photo-state-hint">点开详情后可重试</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary photo-state-retry"
+                      onClick={handleRetry}
+                    >
+                      重新加载
+                    </button>
+                  ))}
               </>
             )}
           </div>
@@ -122,25 +151,33 @@ export function PhotoFrame({
       {status === 'error' ? (
         <div className="photo-state-overlay is-error" role="status">
           {isThumbBox ? (
-            <button
-              type="button"
-              className="photo-thumb-retry"
-              aria-label={`重试加载 ${alt}`}
-              title="照片加载失败，点击重试"
-              onClick={handleRetry}
-            >
-              重试
-            </button>
-          ) : (
-            <>
-              <span className="photo-state-text">照片加载失败</span>
+            embedded ? (
+              <span className="photo-state-text">加载失败</span>
+            ) : (
               <button
                 type="button"
-                className="btn btn-compact btn-secondary photo-state-retry"
+                className="photo-thumb-retry"
+                aria-label={`重试加载 ${alt}`}
+                title="照片加载失败，点击重试"
                 onClick={handleRetry}
               >
                 重试
               </button>
+            )
+          ) : (
+            <>
+              <span className="photo-state-text">照片加载失败</span>
+              {embedded ? (
+                <span className="photo-state-hint">点开详情后可重试</span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-compact btn-secondary photo-state-retry"
+                  onClick={handleRetry}
+                >
+                  重试
+                </button>
+              )}
             </>
           )}
         </div>
