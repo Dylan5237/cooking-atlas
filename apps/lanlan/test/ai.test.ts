@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Dish, Meal, Memory, Person, Restaurant } from '../contract'
 import { aiCapabilities, assist } from '../server/ai'
+import { applyCommand } from '../server/domain'
 
 const NOW = '2026-12-16T00:00:00.000Z'
 const CHEF: Person = { id: 'm-chef', role: 'chef', name: '森几', avatar: null }
@@ -337,6 +338,7 @@ describe('菜谱草稿整理', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test-secret')
     const body = requestBody(fetchMock)
     expect(body.model).toBe('text-model')
+    expect(body.max_tokens).toBeGreaterThanOrEqual(2000)
     const bodyText = JSON.stringify(body)
     expect(bodyText).not.toContain('森几')
     expect(bodyText).not.toContain('晓兰')
@@ -346,6 +348,8 @@ describe('菜谱草稿整理', () => {
     expect(result.message).toContain('外部模型')
     expect(result.message).toContain('仅供核对修改')
     expect(result.message).toContain('尚未保存')
+    expect(result.message).not.toContain('本机')
+    expect(result.message).not.toContain('未硬凑')
     expect(result.draft).toBeDefined()
     expect(Object.keys(result.draft!).sort()).toEqual(['category', 'description', 'ingredients', 'minutes', 'photo', 'steps', 'title'])
     expect(result.draft!.title).toBe('<b>番茄炒蛋</b>')
@@ -354,7 +358,7 @@ describe('菜谱草稿整理', () => {
     expect(result.draft!.photo).toBeNull()
     expect(result.draft!.ingredients).toEqual([
       { name: '番茄', quantity: 2, unit: '个', note: '切块' },
-      { name: '水', quantity: null, unit: '毫升' },
+      { name: '水', quantity: null, unit: '待补充' },
     ])
     expect(result.draft!.steps).toEqual(['炒蛋'])
     expect(JSON.stringify(store)).toBe(before)
@@ -418,7 +422,9 @@ describe('菜谱草稿整理', () => {
       const result = await assist(store, CHEF, { task: 'draft', text: '蛋炒饭\n食材：米饭 1碗\n鸡蛋 2个', consent: true }, noPhoto)
       expect(result.source).toBe('local')
       expect(result.message).toContain(item.expect)
-      expect(result.message).toContain('已按本机规则整理文字草稿')
+      expect(result.message).toContain('已用内置规则整理文字草稿')
+      expect(result.message).not.toContain('本机')
+      expect(result.message).not.toContain('未硬凑')
       expect(result.draft?.title).toBe('蛋炒饭')
     }
   })
@@ -448,7 +454,104 @@ describe('菜谱草稿整理', () => {
     const result = await assist(makeStore(), CHEF, { task: 'draft', text: '清炒时蔬', consent: true }, noPhoto)
     expect(result.source).toBe('ai')
     expect(result.draft?.title).toBe('清炒时蔬')
-    expect(result.draft?.ingredients).toEqual([{ name: '青菜', quantity: 1, unit: '颗' }])
+    expect(result.draft?.ingredients).toEqual([{ name: '青菜', quantity: null, unit: '颗' }])
+  })
+
+  it('混合照片文字或纯文字未明示用量时不采纳模型自创精确克数，标题不超过 60 字', async () => {
+    configureAi()
+    mockFetch(() =>
+      aiResponse({
+        title: '超长菜名'.repeat(20),
+        minutes: 0.4,
+        servings: 200,
+        ingredients: [
+          { name: '番茄', quantity: 300, unit: '克' },
+          { name: '鸡蛋', quantity: 2, unit: '个' },
+          { name: '猪肉', quantity: 250, unit: 'g' },
+        ],
+        steps: ['炒熟'],
+      }),
+    )
+    const mixed = await assist(
+      makeStore(),
+      CHEF,
+      { task: 'draft', text: '番茄炒蛋，番茄2个，鸡蛋3个', photo: 'photo-own-1', consent: true },
+      vi.fn(() => JPEG),
+    )
+    expect(mixed.source).toBe('ai')
+    expect(mixed.draft?.title.length).toBeLessThanOrEqual(60)
+    expect(mixed.draft?.minutes).toBeNull()
+    expect(mixed.draft?.servings).toBeUndefined()
+    expect(mixed.draft?.ingredients).toEqual([
+      { name: '番茄', quantity: 2, unit: '个' },
+      { name: '鸡蛋', quantity: 3, unit: '个' },
+      { name: '猪肉', quantity: null, unit: '待补充' },
+    ])
+    expect(JSON.stringify(mixed.draft)).not.toContain('250')
+    expect(JSON.stringify(mixed.draft)).not.toContain('300')
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        aiResponse({
+          title: '番茄炒蛋',
+          ingredients: [
+            { name: '番茄', quantity: 300, unit: '克' },
+            { name: '鸡蛋', quantity: 2, unit: '个' },
+            { name: '盐', quantity: null, unit: '适量' },
+          ],
+        }),
+      ),
+    )
+    const textOnly = await assist(makeStore(), CHEF, { task: 'draft', text: '番茄炒蛋', consent: true }, noPhoto)
+    expect(textOnly.draft?.ingredients).toEqual([
+      { name: '番茄', quantity: null, unit: '待补充' },
+      { name: '鸡蛋', quantity: null, unit: '个' },
+      { name: '盐', quantity: null, unit: '适量' },
+    ])
+  })
+
+  it('模型草稿清洗后满足领域可保存边界且忽略伪造历史/库存字段', async () => {
+    configureAi()
+    mockFetch(() =>
+      aiResponse({
+        title: '菜'.repeat(80),
+        category: '类'.repeat(40),
+        description: '述'.repeat(1200),
+        minutes: 1440,
+        servings: 2,
+        ingredients: Array.from({ length: 120 }, () => ({
+          name: '食'.repeat(50),
+          quantity: 999999,
+          unit: '克'.repeat(30),
+          note: '注'.repeat(120),
+        })),
+        steps: Array.from({ length: 60 }, () => '步'.repeat(600)),
+        id: 'fake',
+        archived: true,
+        signature: true,
+        photo: 'photo-other',
+        history: ['伪造历史'],
+        pantry: ['伪造库存'],
+      }),
+    )
+    const store = makeStore()
+    const result = await assist(store, CHEF, { task: 'draft', text: '家常菜', consent: true }, noPhoto)
+    expect(result.source).toBe('ai')
+    const draft = result.draft!
+    expect(draft.title.length).toBe(60)
+    expect(draft.category!.length).toBeLessThanOrEqual(30)
+    expect(draft.description!.length).toBeLessThanOrEqual(1000)
+    expect(draft.ingredients!.length).toBeLessThanOrEqual(100)
+    expect(draft.steps!.length).toBeLessThanOrEqual(50)
+    expect(draft.photo).toBeNull()
+    expect(JSON.stringify(result)).not.toContain('伪造')
+    applyCommand(store, CHEF, { type: 'addDish', dish: draft }, () => false)
+    const saved = store.dishes.find(dish => dish.title === draft.title)!
+    expect(saved).toBeDefined()
+    expect(saved.archived).toBe(false)
+    expect(saved.signature).toBe(false)
+    expect(saved.photo).toBeNull()
   })
 
   it('外部模型超时后中止请求并回退本地', async () => {
@@ -493,10 +596,12 @@ describe('本地规则配餐与替换', () => {
     expect(result.suggestion).toBeUndefined()
     expect(result.message).toContain('未获得外发授权')
     expect(result.message).toContain('2人')
-    expect(result.message).toContain('30分钟内')
-    expect(result.message).toContain('少油清淡偏好')
-    expect(result.message).toContain('省事快手偏好')
+    expect(result.message).toContain('30分钟内整桌合计')
+    expect(result.message).toContain('少油清淡')
+    expect(result.message).toContain('省事快手')
     expect(result.message).toContain('家中食材清单')
+    expect(result.message).not.toContain('本机')
+    expect(result.message).not.toContain('未硬凑')
     const active = new Map(store.dishes.filter(d => !d.archived).map(d => [d.id, d]))
     expect(result.dishIds?.length).toBeGreaterThan(0)
     for (const id of result.dishIds!) {
@@ -507,7 +612,49 @@ describe('本地规则配餐与替换', () => {
       expect(active.get(id)!.minutes).toBeLessThanOrEqual(30)
     }
     expect(result.dishIds).toContain('d-tomato-egg')
+    const total = result.dishIds!.reduce((sum, id) => sum + active.get(id)!.minutes!, 0)
+    expect(total).toBeLessThanOrEqual(30)
+    expect(result.message).toContain(`整桌合计约 ${total} 分钟`)
     expect(JSON.stringify(store)).toBe(before)
+  })
+
+  it('识别原话“两个人吃…半小时内…洋葱瘦肉…不油腻”，整桌不超时且不写库存', async () => {
+    const store = makeStore({
+      pantry: ['西红柿', '鸡蛋'],
+      dishes: [
+        ...makeStore().dishes,
+        makeDish('d-onion-pork', '洋葱炒瘦肉', '荤菜', 12, [['洋葱', 1, '个'], ['瘦肉', 150, '克']]),
+        makeDish('d-onion-egg', '洋葱炒蛋', '家常菜', 10, [['洋葱', 1, '个'], ['鸡蛋', 2, '个']]),
+      ],
+    })
+    const before = JSON.stringify(store)
+    const result = await assist(
+      store,
+      CHEF,
+      {
+        task: 'recommend',
+        text: '两个人吃，今天比较累，希望半小时内完成，家里还有半颗洋葱和一些瘦肉，最近不想吃太油腻的',
+        consent: false,
+      },
+      noPhoto,
+    )
+    expect(result.source).toBe('local')
+    expect(result.message).toContain('2人')
+    expect(result.message).toContain('30分钟内整桌合计')
+    expect(result.message).toContain('少油清淡')
+    expect(result.message).toContain('省事快手')
+    expect(result.message).toContain('洋葱')
+    expect(result.message).toContain('瘦肉')
+    expect(result.message).not.toContain('本机')
+    const byId = new Map(store.dishes.map(dish => [dish.id, dish]))
+    expect(result.dishIds).toContain('d-onion-pork')
+    expect(result.dishIds).not.toContain('d-pork')
+    expect(result.dishIds).not.toContain('d-fried')
+    const total = result.dishIds!.reduce((sum, id) => sum + byId.get(id)!.minutes!, 0)
+    expect(total).toBeLessThanOrEqual(30)
+    expect(result.message).toContain(`整桌合计约 ${total} 分钟`)
+    expect(JSON.stringify(store)).toBe(before)
+    expect(store.pantry).toEqual(['西红柿', '鸡蛋'])
   })
 
   it('显式 maxMinutes 与文字约束取更严值，缺少耗时的菜不硬凑', async () => {
@@ -524,7 +671,8 @@ describe('本地规则配餐与替换', () => {
       noPhoto,
     )
     expect(result.source).toBe('local')
-    expect(result.message).toContain('12分钟内')
+    expect(result.message).toContain('12分钟内整桌合计')
+    expect(result.message).toContain('缺少耗时')
     expect(result.dishIds?.length).toBeGreaterThan(0)
     const byId = new Map(store.dishes.map(d => [d.id, d]))
     for (const id of result.dishIds!) {
@@ -532,6 +680,8 @@ describe('本地规则配餐与替换', () => {
       expect(dish.minutes).toBeGreaterThan(0)
       expect(dish.minutes!).toBeLessThanOrEqual(12)
     }
+    const total = result.dishIds!.reduce((sum, id) => sum + byId.get(id)!.minutes!, 0)
+    expect(total).toBeLessThanOrEqual(12)
     expect(result.dishIds).not.toContain('d-unknown-time')
   })
 
@@ -542,7 +692,7 @@ describe('本地规则配餐与替换', () => {
       CHEF,
       {
         task: 'recommend',
-        text: '换一道，半小时内，少油',
+        text: '换一道，一个半小时内，少油',
         keepIds: ['d-tomato-egg', 'd-broccoli', 'd-rice', 'd-fish', 'd-archived'],
         excludeIds: ['d-fish'],
         consent: false,
@@ -560,8 +710,11 @@ describe('本地规则配餐与替换', () => {
     expect(added.length).toBeGreaterThanOrEqual(1)
     for (const id of added) {
       expect(byId.get(id)!.archived).toBe(false)
-      expect(byId.get(id)!.minutes!).toBeLessThanOrEqual(30)
+      expect(byId.get(id)!.minutes!).toBeLessThanOrEqual(90)
     }
+    const total = result.dishIds!.reduce((sum, id) => sum + byId.get(id)!.minutes!, 0)
+    expect(total).toBeLessThanOrEqual(90)
+    expect(result.message).toContain('90分钟内整桌合计')
     expect(result.message).toContain('排除项不能复活')
     expect(result.message).toContain('已归档或不存在')
   })
@@ -583,6 +736,7 @@ describe('本地规则配餐与替换', () => {
     expect(result.dishIds).toContain('d-pork')
     expect(result.dishIds).toContain('d-broccoli')
     expect(result.message).toContain('不完全符合本次约束')
+    expect(result.message).toContain('超过整桌 30 分钟上限')
     expect(result.dishIds).not.toContain('d-fish')
   })
 
@@ -611,7 +765,8 @@ describe('本地规则配餐与替换', () => {
     )
     expect(result.source).toBe('local')
     expect(result.dishIds).toEqual([])
-    expect(result.message).toContain('未硬凑推荐')
+    expect(result.message).toContain('没有符合条件的本店菜品')
+    expect(result.message).not.toContain('未硬凑')
   })
 
   it('可选使用本人收藏与历史偏好，且不影响未开启时的结果', async () => {
@@ -657,7 +812,25 @@ describe('本地规则配餐与替换', () => {
       noPhoto,
     )
     expect(chefHistory.message).not.toContain('已结合你的收藏与历史偏好')
-    expect(chefHistory.message).toContain('没有可用的本人收藏或历史记录')
+    expect(chefHistory.message).toContain('暂无本人可用收藏或历史记录')
+  })
+  it('未勾下次还想吃或只写心得不算讨厌，只有低分才降权', async () => {
+    configureAi()
+    const checkFirst = async (memories: Memory[], expectedFirst: boolean) => {
+      const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [], suggestion: '仅供参考' }))
+      const store = makeStore({
+        meals: [completedMeal('m-history', ['d-tomato-egg'], CHEF.id, memories, NOW)],
+        favorites: { [CHEF.id]: [], [TASTER.id]: [] },
+      })
+      await assist(store, CHEF, { task: 'recommend', text: '2个人', consent: true, useHistory: true }, noPhoto)
+      const titles = recommendPayload(fetchMock).candidates.map((c: any) => c.title)
+      expect(titles).toContain('番茄炒蛋')
+      if (expectedFirst) expect(titles[0]).toBe('番茄炒蛋')
+      else expect(titles[0]).not.toBe('番茄炒蛋')
+    }
+    await checkFirst([memory('d-tomato-egg', CHEF.id, '只写了心得', null, false)], true)
+    await checkFirst([memory('d-tomato-egg', CHEF.id, '一般', 3, false)], true)
+    await checkFirst([memory('d-tomato-egg', CHEF.id, '不好吃', 1, false)], false)
   })
 })
 
@@ -676,8 +849,15 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
           [memory('d-tomato-egg', CHEF.id, '只有我知道的原始评价', 5, true)],
           '2026-12-15T12:00:00.000Z',
         ),
+        completedMeal(
+          'meal-taster-secret',
+          ['d-fish'],
+          TASTER.id,
+          [memory('d-fish', TASTER.id, '品鉴官的原始评价', 1, false)],
+          '2026-12-14T12:00:00.000Z',
+        ),
       ],
-      favorites: { [CHEF.id]: ['d-broccoli'], [TASTER.id]: [] },
+      favorites: { [CHEF.id]: ['d-broccoli'], [TASTER.id]: ['d-cucumber'] },
     })
     const before = JSON.stringify(store)
     const result = await assist(
@@ -692,6 +872,7 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test-secret')
     const body = requestBody(fetchMock)
     expect(body.model).toBe('text-model')
+    expect(body.max_tokens).toBeGreaterThanOrEqual(2000)
     const payload = recommendPayload(fetchMock)
     expect(payload.request).toBe('2个人，半小时内少油')
     expect(payload.servings).toBe(2)
@@ -709,8 +890,12 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
       'd-tomato-egg',
       'd-broccoli',
       '只有我知道的原始评价',
+      '品鉴官的原始评价',
+      'd-fish',
+      'd-cucumber',
       'sk-test-secret',
       'meal-secret',
+      'meal-taster-secret',
     ]) {
       expect(bodyText).not.toContain(secret)
     }
@@ -730,20 +915,22 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
     expect(result.message).toContain('外部灵感')
     expect(result.message).toContain('未保存')
     expect(result.message).toContain('汇总分类偏好')
+    expect(result.message).not.toContain('本机')
+    expect(result.message).not.toContain('未硬凑')
     expect(JSON.stringify(store)).toBe(before)
   })
 
-  it('外部替换保留 keeps、屏蔽 excluded，并在模型编号非法时回退本地', async () => {
+  it('外部替换保留 keeps、屏蔽 excluded，并遵守整桌耗时与编号校验', async () => {
     configureAi()
     const store = makeStore()
-    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [1] }))
+    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [2] }))
     const result = await assist(
       store,
       CHEF,
       {
         task: 'recommend',
         text: '换一道，半小时内',
-        keepIds: ['d-tomato-egg', 'd-broccoli', 'd-rice'],
+        keepIds: ['d-tomato-egg', 'd-broccoli'],
         excludeIds: ['d-fish'],
         consent: true,
       },
@@ -754,14 +941,14 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
     expect(candidateTitles).not.toContain('清蒸鱼')
     expect(candidateTitles).not.toContain('老菜')
     expect(candidateTitles).not.toContain('番茄炒蛋')
-    const mappedTitle = payload.candidates.find((c: any) => c.no === 1).title
+    expect(candidateTitles).not.toContain('蒜蓉西兰花')
+    const mappedTitle = payload.candidates.find((c: any) => c.no === 2).title
     const mappedId = store.dishes.find(d => d.title === mappedTitle)!.id
     expect(result.source).toBe('ai')
-    expect(result.dishIds).toEqual(['d-tomato-egg', 'd-broccoli', 'd-rice', mappedId])
+    expect(result.dishIds).toEqual(['d-tomato-egg', 'd-broccoli', mappedId])
     expect(result.dishIds).not.toContain('d-fish')
     expect(result.dishIds).not.toContain('d-archived')
-    expect(result.dishIds).not.toContain('d-pork')
-    expect(result.dishIds).not.toContain('d-fried')
+    expect(result.message).toContain('整桌合计约 30 分钟')
 
     // 模型返回真实 ID、越界编号、归档/排除菜：一律拒绝，回退本地规则
     for (const malicious of [
@@ -780,7 +967,7 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
       if (malicious.dishIndexes instanceof Array && malicious.dishIndexes[0] === 1 && malicious.dishIndexes.length > 1) {
         // 部分合法编号：只保留合法项并提示忽略不合规编号
         expect(fallback.source).toBe('ai')
-        expect(fallback.message).toContain('不合规菜品编号')
+        expect(fallback.message).toContain('已忽略不合规')
         expect(fallback.dishIds).not.toContain('d-fish')
       } else {
         expect(fallback.source).toBe('local')
@@ -793,6 +980,30 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
         }
       }
     }
+
+    // 模型选了会让整桌超时的菜：不采用；没有其他输出时回退本地，有灵感时只保留灵感
+    vi.stubGlobal('fetch', vi.fn(async () => aiResponse({ dishIndexes: [1] })))
+    const overBudget = await assist(
+      store,
+      CHEF,
+      { task: 'recommend', text: '半小时内', keepIds: ['d-tomato-egg', 'd-broccoli'], excludeIds: ['d-fish'], consent: true },
+      noPhoto,
+    )
+    expect(overBudget.source).toBe('local')
+    expect(overBudget.message).toContain('返回内容不合规')
+    expect(overBudget.dishIds).toEqual(['d-tomato-egg', 'd-broccoli'])
+
+    vi.stubGlobal('fetch', vi.fn(async () => aiResponse({ dishIndexes: [1], suggestion: '可以尝试凉拌黄瓜' })))
+    const withSuggestion = await assist(
+      store,
+      CHEF,
+      { task: 'recommend', text: '半小时内', keepIds: ['d-tomato-egg', 'd-broccoli'], excludeIds: ['d-fish'], consent: true },
+      noPhoto,
+    )
+    expect(withSuggestion.source).toBe('ai')
+    expect(withSuggestion.dishIds).toEqual(['d-tomato-egg', 'd-broccoli'])
+    expect(withSuggestion.message).toContain('已忽略不合规')
+    expect(withSuggestion.suggestion).toBe('可以尝试凉拌黄瓜')
   })
 
   it('部分不合规编号被忽略，合法编号保留', async () => {
@@ -805,8 +1016,50 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
     const mappedId = store.dishes.find(d => d.title === mappedTitle)!.id
     expect(result.source).toBe('ai')
     expect(result.dishIds).toEqual([mappedId])
-    expect(result.message).toContain('已忽略模型返回的不合规菜品编号')
+    expect(result.message).toContain('已忽略不合规')
     expect(result.suggestion).toBeUndefined()
+  })
+
+  it('外部配餐遵守整桌耗时上限且最多选一道主食', async () => {
+    configureAi()
+    const stapleStore = makeStore({
+      dishes: [
+        makeDish('s-noodle', '阳春面', '主食', 5, [['面条', 1, '份']]),
+        makeDish('s-rice', '米饭', '主食', 5, [['大米', 1, '杯']]),
+        makeDish('s-egg', '炒蛋', '家常菜', 5, [['鸡蛋', 2, '个']]),
+      ],
+      pantry: [],
+    })
+    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [1, 2, 3] }))
+    const result = await assist(
+      stapleStore,
+      CHEF,
+      { task: 'recommend', text: '2个人，半小时内', consent: true },
+      noPhoto,
+    )
+    expect(recommendPayload(fetchMock).candidates.map((c: any) => c.title)).toEqual(['阳春面', '米饭', '炒蛋'])
+    expect(result.source).toBe('ai')
+    expect(result.dishIds).toEqual(['s-noodle', 's-egg'])
+    expect(result.message).toContain('已忽略不合规')
+    const local = await assist(stapleStore, CHEF, { task: 'recommend', text: '2个人，半小时内', consent: false }, noPhoto)
+    expect(local.dishIds!.filter(id => id === 's-noodle' || id === 's-rice').length).toBeLessThanOrEqual(1)
+
+    // 默认图鉴：模型返回全部候选，超出整桌 30 分钟的编号被忽略
+    const store = makeStore()
+    const defaultFetch = mockFetch(() => aiResponse({ dishIndexes: [1, 2, 3, 4, 5, 6] }))
+    const defaultResult = await assist(store, CHEF, { task: 'recommend', text: '2个人，半小时内', consent: true }, noPhoto)
+    expect(defaultResult.source).toBe('ai')
+    const byTitle = new Map(store.dishes.map(dish => [dish.title, dish.id]))
+    const picked = recommendPayload(defaultFetch).candidates
+      .filter((c: any, index: number) => defaultResult.dishIds!.includes(byTitle.get(c.title)!))
+      .map((c: any) => c.title)
+    expect(picked).toEqual(['番茄炒蛋', '清蒸鱼'])
+    const total = defaultResult.dishIds!.reduce(
+      (sum, id) => sum + store.dishes.find(dish => dish.id === id)!.minutes!,
+      0,
+    )
+    expect(total).toBe(30)
+    expect(defaultResult.message).toContain('已忽略不合规')
   })
 
   it('许愿菜研究只返回独立外部灵感，不落库、不变菜；缺菜不硬凑', async () => {
@@ -834,7 +1087,9 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
     expect(result.suggestion).toContain('高汤')
     expect(result.message).toContain('外部灵感')
     expect(result.message).toContain('未保存')
-    expect(result.message).toContain('未硬凑推荐')
+    expect(result.message).toContain('外部模型未选出本店菜品')
+    expect(result.message).not.toContain('本机')
+    expect(result.message).not.toContain('未硬凑')
     expect(JSON.stringify(store)).toBe(before)
 
     // 没有候选时模型硬塞编号：忽略编号；没有合法输出也没有灵感 → 本地兜底为空
