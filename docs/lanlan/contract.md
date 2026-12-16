@@ -11,7 +11,7 @@
 | GET /lanlan-api/config | 无 | PublicConfig 含 setupRequired。单店开张后还会返回 registrationClosed 为 true |
 | POST /lanlan-api/auth | AuthInput，账号 3–32 位英文、数字、下划线或短横线，口令 8–128 字符，昵称可省 | State，创建为主厨，加入为品鉴官，登录不自动开店 |
 | POST /lanlan-api/logout | {} | {ok:true}，服务端注销 |
-| GET /lanlan-api/state | 无 | State |
+| GET /lanlan-api/state | 无 | 登录后返回 State。首次打开未登录且未带成员头时，401 在 ApiFailure.config 中附上 PublicConfig，省一次往返。若缺失或格式错误，客户端再读 config。已有成员头的会话变更仍独立处理 |
 | GET /lanlan-api/revision | 无 | {revision:number}，前台约 5 秒一次，回前台立即核对，采购成功约 0.9 秒后合并核对一次 |
 | POST /lanlan-api/command | Mutation，requestId 使用每次意图唯一的随机串，同一次网络重试复用 | 最新 State，冲突先回读，禁止无提示覆盖 |
 | POST /lanlan-api/photo | FormData，file 单图 JPEG、PNG 或 WebP，最大 10 MiB | {id:string} |
