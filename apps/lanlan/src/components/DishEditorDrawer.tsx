@@ -27,6 +27,7 @@ import { EnergySummary } from './EnergySummary'
 import { PhotoUploader } from './PhotoUploader'
 import { PlusIcon, SparkleIcon, TrashIcon } from './Icons'
 import '../styles/energy.css'
+import '../styles/ux-polish.css'
 
 type Props = {
   target: DishEditorTarget
@@ -144,8 +145,183 @@ function formHasDetails(form: DishFormState): boolean {
   )
 }
 
+let ingredientRowSeq = 0
+
 function makeRowKey(): string {
-  return `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  ingredientRowSeq += 1
+  return `row-${Date.now().toString(36)}-${ingredientRowSeq.toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+const SINGLE_ROW_UNIT_PATTERN =
+  'kg|g|mg|ml|l|克|千克|公斤|毫克|市斤|斤|市两|两|毫升|升|大勺|小勺|汤匙|茶匙|个|颗|根|条|片|块|瓣|把|碗|杯|勺|只|棵|头|朵|袋|包|盒|瓶|罐|撮|份|张|段'
+
+const QUALITATIVE_AMOUNT_RE = /^(适量|少许|少量|一点点?|若干|待补充)$/
+
+type ParsedIngredientQuantity =
+  | { kind: 'empty'; quantity: null; unit: string; extractedUnit: null }
+  | { kind: 'qualitative'; quantity: null; unit: string; extractedUnit: string }
+  | { kind: 'number'; quantity: number; normalizedQtyText: string; unit: string; extractedUnit: string | null }
+  | { kind: 'invalid'; message: string }
+
+function parseSmallChineseNumber(raw: string): number | null {
+  if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw)
+  const digits: Record<string, number> = {
+    一: 1,
+    二: 2,
+    两: 2,
+    三: 3,
+    四: 4,
+    五: 5,
+    六: 6,
+    七: 7,
+    八: 8,
+    九: 9,
+  }
+  if (raw === '十') return 10
+  if (raw.length === 1) return digits[raw] ?? null
+  if (raw.includes('十')) {
+    const [tensRaw, onesRaw] = raw.split('十')
+    const tens = tensRaw ? digits[tensRaw] : 1
+    const ones = onesRaw ? digits[onesRaw] : 0
+    if (tens === undefined || ones === undefined) return null
+    return tens * 10 + ones
+  }
+  return null
+}
+
+function formatParsedQtyText(quantity: number): string {
+  const rounded = Math.round(quantity * 1000) / 1000
+  return String(rounded)
+}
+
+/** 解析单行食材用量，支持纯数字、分数、常见「150克」「半根」「1个半」「少许」连单位输入。 */
+function parseIngredientQuantityInput(
+  rawQuantityText: string,
+  currentUnit: string,
+): ParsedIngredientQuantity {
+  const cleanUnit = currentUnit.normalize('NFKC').trim() || '适量'
+  const text = rawQuantityText.normalize('NFKC').trim()
+  if (!text) {
+    return { kind: 'empty', quantity: null, unit: cleanUnit, extractedUnit: null }
+  }
+  if (QUALITATIVE_AMOUNT_RE.test(text)) {
+    return { kind: 'qualitative', quantity: null, unit: text, extractedUnit: text }
+  }
+
+  // 纯数字（拒绝科学计数法等模糊写法）
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(text)) {
+    const q = Number(text)
+    if (!Number.isFinite(q) || q <= 0 || q > 100000) {
+      return { kind: 'invalid', message: '用量需大于 0 且不超过 100000，未知可留空' }
+    }
+    return {
+      kind: 'number',
+      quantity: q,
+      normalizedQtyText: formatParsedQtyText(q),
+      unit: cleanUnit,
+      extractedUnit: null,
+    }
+  }
+
+  // 分数或分数 + 单位（如 1/2、1/2根）
+  const fractionMatch = text.match(
+    new RegExp(`^(\\d+)\\s*/\\s*(\\d+)\\s*(${SINGLE_ROW_UNIT_PATTERN})?$`, 'i'),
+  )
+  if (fractionMatch) {
+    const num = Number(fractionMatch[1])
+    const den = Number(fractionMatch[2])
+    const unitPart = fractionMatch[3] ?? null
+    if (!Number.isFinite(num) || !Number.isFinite(den) || den <= 0 || num <= 0) {
+      return { kind: 'invalid', message: '分数用量无效，可改写为如「0.5」或「半根」' }
+    }
+    const q = num / den
+    if (!Number.isFinite(q) || q <= 0 || q > 100000) {
+      return { kind: 'invalid', message: '用量需大于 0 且不超过 100000' }
+    }
+    return {
+      kind: 'number',
+      quantity: q,
+      normalizedQtyText: formatParsedQtyText(q),
+      unit: unitPart || cleanUnit,
+      extractedUnit: unitPart,
+    }
+  }
+
+  // 纯「半」或「半 + 单位」（如 半根、半勺）
+  if (text === '半') {
+    return {
+      kind: 'number',
+      quantity: 0.5,
+      normalizedQtyText: '0.5',
+      unit: cleanUnit,
+      extractedUnit: null,
+    }
+  }
+  const halfMatch = text.match(new RegExp(`^半个?\\s*(${SINGLE_ROW_UNIT_PATTERN})$`, 'i'))
+  if (halfMatch) {
+    return {
+      kind: 'number',
+      quantity: 0.5,
+      normalizedQtyText: '0.5',
+      unit: halfMatch[1],
+      extractedUnit: halfMatch[1],
+    }
+  }
+
+  // 「一/1个半」「两根半」等含半单位
+  const andHalfMatch = text.match(
+    new RegExp(`^(\\d+|[一二两三四五六七八九十]{1,3})\\s*(${SINGLE_ROW_UNIT_PATTERN})\\s*半$`, 'i'),
+  )
+  if (andHalfMatch) {
+    const base = parseSmallChineseNumber(andHalfMatch[1])
+    if (base !== null && base >= 0) {
+      const q = base + 0.5
+      if (q > 0 && q <= 100000) {
+        return {
+          kind: 'number',
+          quantity: q,
+          normalizedQtyText: formatParsedQtyText(q),
+          unit: andHalfMatch[2],
+          extractedUnit: andHalfMatch[2],
+        }
+      }
+    }
+  }
+
+  // 数字或中文数 + 单位（如 150克、150 g、两勺、2.5斤）
+  const numWithUnit = text.match(
+    new RegExp(`^(\\d+(?:\\.\\d+)?|[一二两三四五六七八九十]{1,3})\\s*(${SINGLE_ROW_UNIT_PATTERN})$`, 'i'),
+  )
+  if (numWithUnit) {
+    const q = parseSmallChineseNumber(numWithUnit[1])
+    if (q === null || !Number.isFinite(q) || q <= 0 || q > 100000) {
+      return { kind: 'invalid', message: '用量需大于 0 且不超过 100000' }
+    }
+    return {
+      kind: 'number',
+      quantity: q,
+      normalizedQtyText: formatParsedQtyText(q),
+      unit: numWithUnit[2],
+      extractedUnit: numWithUnit[2],
+    }
+  }
+
+  // 仅中文数字（无单位，如「两」「三」）
+  const pureCn = parseSmallChineseNumber(text)
+  if (pureCn !== null && pureCn > 0 && pureCn <= 100000) {
+    return {
+      kind: 'number',
+      quantity: pureCn,
+      normalizedQtyText: formatParsedQtyText(pureCn),
+      unit: cleanUnit,
+      extractedUnit: null,
+    }
+  }
+
+  return {
+    kind: 'invalid',
+    message: '未识别的用量格式，可填数字或如「150克」「半根」「2勺」，未知请留空',
+  }
 }
 
 function emptyForm(title = '', description = ''): DishFormState {
@@ -201,7 +377,7 @@ function draftKeyForState(
 }
 
 export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
-  const { state, executeCommand, isCommandBusy, pushToast } = useApp()
+  const { state, isOnline, executeCommand, isCommandBusy, pushToast } = useApp()
 
   const [tab, setTab] = useState<'manual' | 'ai'>('manual')
   const [form, setForm] = useState<DishFormState>(() => emptyForm())
@@ -210,6 +386,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   const [baseVersion, setBaseVersion] = useState<number>(1)
   const [conflictDish, setConflictDish] = useState<Dish | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [validationAttempted, setValidationAttempted] = useState(false)
 
   // AI 整理草稿状态（与主表单隔离保留，失败不丢失）
   const [aiText, setAiText] = useState('')
@@ -219,8 +396,11 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   const [aiLoading, setAiLoading] = useState(false)
   const [aiFeedback, setAiFeedback] = useState<{
     source: 'ai' | 'local'
+    requestedExternal: boolean
     message: string
     suggestion?: string
+    ingredientCount: number
+    stepCount: number
   } | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
   const aiAbortRef = useRef<AbortController | null>(null)
@@ -260,6 +440,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     const key = scopedStorageKey(identity, suffix)
     const saved = parseStoredDishDraft(readScopedJson<unknown>(identity, suffix, null))
     setFormError(null)
+    setValidationAttempted(false)
     setConflictDish(null)
     setAiFeedback(null)
     setAiError(null)
@@ -367,18 +548,22 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   const lockKey = isEdit ? `editDish:${target.dishId}` : 'addDish'
   const saving = isCommandBusy(lockKey)
 
-  function buildValidatedDishInput(): { ok: true; dish: DishInput } | { ok: false; message: string } {
+  function buildValidatedDishInput():
+    | { ok: true; dish: DishInput }
+    | { ok: false; message: string; expandDetails?: boolean } {
     const title = form.title.trim()
     if (!title) return { ok: false, message: '请先填写菜名（至少 1 个字）' }
     if (title.length > 60) return { ok: false, message: '菜名不能超过 60 个字符' }
     if (form.category.trim().length > 30) return { ok: false, message: '菜品分类不能超过 30 个字符' }
-    if (form.description.trim().length > 1000) return { ok: false, message: '菜品简介不能超过 1000 个字符' }
+    if (form.description.trim().length > 1000) {
+      return { ok: false, message: '菜品简介不能超过 1000 个字符', expandDetails: true }
+    }
 
     let minutes: number | null = null
     if (form.minutesText.trim()) {
       const m = Number(form.minutesText.trim())
       if (!Number.isInteger(m) || m < 1 || m > 1440) {
-        return { ok: false, message: '制作耗时请填写 1–1440 的整数分钟，或留空' }
+        return { ok: false, message: '制作耗时请填写 1–1440 的整数分钟，或留空', expandDetails: true }
       }
       minutes = m
     }
@@ -387,43 +572,52 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     if (form.servingsText.trim()) {
       const s = Number(form.servingsText.trim())
       if (!Number.isInteger(s) || s < 1 || s > 50) {
-        return { ok: false, message: '默认份数请填写 1–50 的整数' }
+        return { ok: false, message: '默认份数请填写 1–50 的整数', expandDetails: true }
       }
       servings = s
     }
 
     const parsedManualKcal = parseManualKcalText(form.manualKcalText ?? '')
     if (parsedManualKcal.kind === 'invalid') {
-      return { ok: false, message: parsedManualKcal.message }
+      return { ok: false, message: parsedManualKcal.message, expandDetails: true }
     }
     const manualKcal = parsedManualKcal.kind === 'valid' ? parsedManualKcal.value : null
 
     if (form.ingredients.length > 100) {
-      return { ok: false, message: '食材最多添加 100 项' }
+      return { ok: false, message: '食材最多添加 100 项', expandDetails: true }
     }
     const ingredients: Ingredient[] = []
     for (let i = 0; i < form.ingredients.length; i++) {
       const row = form.ingredients[i]
       const name = row.name.trim()
       if (!name) {
-        if (row.quantityText.trim() || row.note.trim()) {
-          return { ok: false, message: `第 ${i + 1} 项食材名称不能为空` }
+        // 严禁静默丢弃用户新加但未填名的食材行，避免内容悄悄丢失
+        return {
+          ok: false,
+          message: `第 ${i + 1} 项食材尚未填写名称；不需要这行请先点击删除`,
+          expandDetails: true,
         }
-        continue
       }
-      if (name.length > 40) return { ok: false, message: `第 ${i + 1} 项食材名称不能超过 40 字` }
-      let quantity: number | null = null
-      if (row.quantityText.trim()) {
-        const q = Number(row.quantityText.trim())
-        if (!Number.isFinite(q) || q <= 0 || q > 100000) {
-          return { ok: false, message: `第 ${i + 1} 项食材「${name}」用量需大于 0，未知请留空` }
+      if (name.length > 40) {
+        return { ok: false, message: `第 ${i + 1} 项食材名称不能超过 40 字`, expandDetails: true }
+      }
+      const parsedAmount = parseIngredientQuantityInput(row.quantityText, row.unit)
+      if (parsedAmount.kind === 'invalid') {
+        return {
+          ok: false,
+          message: `第 ${i + 1} 项食材「${name}」：${parsedAmount.message}`,
+          expandDetails: true,
         }
-        quantity = q
       }
-      const unit = row.unit.trim() || '适量'
-      if (unit.length > 20) return { ok: false, message: `第 ${i + 1} 项食材单位不能超过 20 字` }
+      const quantity = parsedAmount.quantity
+      const unit = parsedAmount.unit.trim() || '适量'
+      if (unit.length > 20) {
+        return { ok: false, message: `第 ${i + 1} 项食材单位不能超过 20 字`, expandDetails: true }
+      }
       const note = row.note.trim()
-      if (note.length > 80) return { ok: false, message: `第 ${i + 1} 项食材备注不能超过 80 字` }
+      if (note.length > 80) {
+        return { ok: false, message: `第 ${i + 1} 项食材备注不能超过 80 字`, expandDetails: true }
+      }
       ingredients.push({
         name,
         quantity,
@@ -433,10 +627,10 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     }
 
     const steps = form.steps.map(s => s.trim()).filter(Boolean)
-    if (steps.length > 50) return { ok: false, message: '步骤最多 50 步' }
+    if (steps.length > 50) return { ok: false, message: '步骤最多 50 步', expandDetails: true }
     for (let i = 0; i < steps.length; i++) {
       if (steps[i].length > 500) {
-        return { ok: false, message: `第 ${i + 1} 步不能超过 500 字` }
+        return { ok: false, message: `第 ${i + 1} 步不能超过 500 字`, expandDetails: true }
       }
     }
 
@@ -458,6 +652,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
 
   async function handleSave(overrideVersion?: number) {
     setFormError(null)
+    setValidationAttempted(true)
     if (!target || !state) return
     const saveTarget = target
     const saveIdentity = storageIdentityOf(state)
@@ -475,6 +670,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     }
     const validated = buildValidatedDishInput()
     if (!validated.ok) {
+      if (validated.expandDetails) setShowMore(true)
       setFormError(validated.message)
       return
     }
@@ -581,24 +777,36 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         controller.signal,
       )
       if (isStale()) return
+      const draftIngredientsCount = result.draft?.ingredients?.length ?? 0
+      const draftStepsCount = result.draft?.steps?.length ?? 0
       setAiFeedback({
         source: result.source,
+        requestedExternal: consent,
         message: result.message,
         suggestion: result.suggestion,
+        ingredientCount: draftIngredientsCount,
+        stepCount: draftStepsCount,
       })
       if (result.draft) {
         const merged = dishInputToForm(result.draft)
-        // AI 不参与热量估算也不覆盖用户已填写的整份手填热量
+        // AI 不参与热量估算也不覆盖用户已填写的整份手填热量与招牌标记
         setForm(prev => ({
           ...merged,
           photo: merged.photo ?? aiPhoto ?? prev.photo,
           manualKcalText: prev.manualKcalText ?? '',
+          signature: prev.signature,
         }))
+        setValidationAttempted(false)
         setShowMore(true)
         setTab('manual')
         pushToast({
           kind: result.source === 'ai' ? 'success' : 'info',
-          text: '已回填菜谱草稿，核对无误后保存即可',
+          text:
+            result.source === 'ai'
+              ? '已回填在线 AI 整理的菜谱草稿，可随时编辑修改'
+              : draftIngredientsCount > 0 || draftStepsCount > 0
+                ? '已回填本地整理草稿，核对修改后即可保存'
+                : '未能自动拆出食材与步骤，已把原文暂存到菜名栏方便手动编辑',
         })
       }
     } catch (err) {
@@ -701,13 +909,12 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     .map(row => {
       const name = row.name.trim()
       if (!name) return null
-      const qRaw = row.quantityText.trim()
-      const qNum = qRaw ? Number(qRaw) : Number.NaN
-      const quantity = Number.isFinite(qNum) && qNum > 0 && qNum <= 100000 ? qNum : null
+      const parsed = parseIngredientQuantityInput(row.quantityText, row.unit)
+      if (parsed.kind === 'invalid') return null
       return {
         name,
-        quantity,
-        unit: row.unit.trim() || '适量',
+        quantity: parsed.quantity,
+        unit: parsed.unit.trim() || '适量',
       }
     })
     .filter((entry): entry is Ingredient => entry !== null)
@@ -734,9 +941,13 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             previewServings,
           )
   const previewCompactHint =
-    livePreviewEnergy.kcal !== null
-      ? formatApproxKcal(livePreviewEnergy.kcal, manualKcalState.kind === 'valid')
-      : null
+    livePreviewEnergy.kcal === null
+      ? null
+      : livePreviewEnergy.missing.length > 0
+        ? `已知部分 ${formatApproxKcal(livePreviewEnergy.kcal, false)}`
+        : livePreviewEnergy.kcal === 0
+          ? '确认 0 千卡'
+          : formatApproxKcal(livePreviewEnergy.kcal, manualKcalState.kind === 'valid')
 
   return (
     <Drawer
@@ -831,30 +1042,79 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         </div>
       )}
 
-      {aiFeedback && (
-        <div className="notice notice-olive" style={{ marginBottom: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className="tag tag-olive">
-              {aiFeedback.source === 'ai' ? 'AI 整理' : '本地降级整理'}
-            </span>
-            <span>{aiFeedback.message}</span>
-          </div>
-          {aiFeedback.suggestion && (
-            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-              参考小贴士：{aiFeedback.suggestion}
+      {aiFeedback && (() => {
+        const isAiSource = aiFeedback.source === 'ai'
+        const isFallback = !isAiSource && aiFeedback.requestedExternal
+        const noStructure = aiFeedback.ingredientCount === 0 && aiFeedback.stepCount === 0
+        const noticeTone = isAiSource
+          ? 'notice-olive'
+          : isFallback || noStructure
+            ? 'notice-amber'
+            : ''
+        const badgeLabel = isAiSource
+          ? '在线 AI 草稿'
+          : isFallback
+            ? '本地草稿（已回退）'
+            : '本地草稿 · 未外发'
+        const badgeClass = isAiSource
+          ? 'tag tag-olive ux-tag-nowrap'
+          : isFallback || noStructure
+            ? 'tag tag-amber ux-tag-nowrap'
+            : 'tag ux-tag-nowrap'
+        return (
+          <div className={`notice ${noticeTone}`} style={{ marginBottom: 14 }}>
+            <div className="ux-feedback-head">
+              <span className={badgeClass}>{badgeLabel}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
+                <button
+                  type="button"
+                  className="btn btn-compact btn-ghost"
+                  onClick={() => setTab('ai')}
+                >
+                  查看原文
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-compact btn-ghost"
+                  onClick={() => setAiFeedback(null)}
+                >
+                  收起提示
+                </button>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+            <div>{aiFeedback.message}</div>
+            {!isAiSource && noStructure && (
+              <div style={{ fontSize: 13, fontWeight: 500 }}>
+                本次未能自动拆出食材和步骤（0 料 · 0 步），原文已暂存到下方「菜名」栏，请核对拆出食材与做法后保存；原有文字和照片仍保留在「AI / 文字整理」页。
+              </div>
+            )}
+            {aiFeedback.suggestion && (
+              <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                参考小贴士：{aiFeedback.suggestion}
+              </div>
+            )}
+          </div>
+        )
+      })()}
 
       {tab === 'ai' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {!isOnline && (
+            <div className="notice notice-amber">
+              <strong>当前设备处于离线状态</strong>
+              <span>
+                在线 AI 与本地整理接口暂时不可用；你输入在下方或已填写的菜谱文字、照片草稿都会自动暂存本机，也可直接切回「{isEdit ? '编辑菜谱' : '拍照轻录'}」手动录入保存。
+              </span>
+            </div>
+          )}
+
           <div className="field">
-            <span className="field-label">
+            <label className="field-label" htmlFor="dish-ai-text">
               <span>粘贴菜谱文字（做法、配料表或笔记）</span>
-              <span className="field-hint">{aiText.length}/4000</span>
-            </span>
+              <span className="field-hint tabular">{aiText.length}/4000</span>
+            </label>
             <textarea
+              id="dish-ai-text"
               className="textarea"
               rows={5}
               maxLength={4000}
@@ -878,73 +1138,113 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             />
           </div>
 
-          <div className="notice" style={{ background: 'var(--bg-paper)' }}>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>外发数据范围说明</div>
-            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-              授权外部整理时，仅发送你上方填写的这段文字与去元数据后的图片；绝不外发你的口令、昵称、邀请码、餐厅 ID 或原始餐后评价。不授权或无外部模型时，仍可使用本地规则梳理草稿。整理结果不会自动填写或改动手填热量。
-            </div>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                minHeight: 40,
-                cursor: 'pointer',
-                fontSize: 13,
-                fontWeight: 500,
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={aiConsent}
-                onChange={e => setAiConsent(e.target.checked)}
-                style={{ width: 18, height: 18, accentColor: 'var(--accent)' }}
-              />
-              <span>我了解外发范围，授权发送给外部模型整理草稿</span>
-            </label>
-          </div>
-
           {aiError && (
             <div className="notice notice-amber">
               <span>{aiError}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-compact btn-secondary"
+                  onClick={() => {
+                    if (aiPhoto && !form.photo) {
+                      setForm(prev => ({ ...prev, photo: aiPhoto }))
+                    }
+                    setTab('manual')
+                  }}
+                >
+                  {aiPhoto && !form.photo ? '带上照片切回手动录入' : '切回手动继续编辑'}
+                </button>
+              </div>
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {aiLoading ? (
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={() => aiAbortRef.current?.abort()}
-              >
-                正在整理草稿，点此取消
-              </button>
-            ) : (
-              <>
+          {aiLoading ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              onClick={() => aiAbortRef.current?.abort()}
+            >
+              正在整理草稿，点此取消
+            </button>
+          ) : (
+            <div className="ux-ai-mode-grid">
+              {/* 方式一：本地草稿整理（无需外发、支持离线提示） */}
+              <div className="ux-ai-mode-card">
+                <div className="ux-ai-mode-card-head">
+                  <span className="ux-ai-mode-card-title">本地规则整理为草稿</span>
+                  <span className="tag">不外发任何数据</span>
+                </div>
+                <div className="ux-ai-mode-card-desc">
+                  直接用餐厅内置规则把上方文字拆成「菜名、食材、步骤」草稿，不会自动填写或改动你的手填热量，生成后可任意编辑。
+                </div>
                 <button
                   type="button"
-                  className="btn btn-primary btn-block"
-                  disabled={aiUploading || !aiConsent}
+                  className={`btn btn-block ${state.ai.text || state.ai.vision ? 'btn-secondary' : 'btn-primary'}`}
+                  disabled={aiUploading || !isOnline}
+                  onClick={() => void handleRunAi(false)}
+                >
+                  不发外部，用本地规则整理草稿
+                </button>
+                {aiPhoto && !form.photo && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-block"
+                    onClick={() => {
+                      setForm(prev => ({ ...prev, photo: aiPhoto }))
+                      setTab('manual')
+                    }}
+                  >
+                    仅带上这张照片，切回拍照轻录
+                  </button>
+                )}
+              </div>
+
+              {/* 方式二：在线 AI 整理（独立授权、失败自动转本地草稿并保留原文） */}
+              <div className="ux-ai-mode-card">
+                <div className="ux-ai-mode-card-head">
+                  <span className="ux-ai-mode-card-title">在线 AI 整理（需授权）</span>
+                  <span className={`tag ${state.ai.text || state.ai.vision ? 'tag-olive' : 'tag-amber'}`}>
+                    {state.ai.text || state.ai.vision ? '已配置外部模型' : '当前未配外部模型'}
+                  </span>
+                </div>
+                <div className="ux-ai-mode-card-desc">
+                  仅发送你上方填写的这段文字与去元数据后的图片；绝不外发口令、昵称、邀请码、餐厅 ID 或原始餐后评价。若模型不可达将自动转本地草稿，且保留全部原文。
+                </div>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    minHeight: 44,
+                    cursor: 'pointer',
+                    fontSize: 13,
+                    fontWeight: 500,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={aiConsent}
+                    onChange={e => setAiConsent(e.target.checked)}
+                    style={{ width: 18, height: 18, flexShrink: 0, accentColor: 'var(--accent)' }}
+                  />
+                  <span>我了解外发范围，授权发送给外部模型整理草稿</span>
+                </label>
+                <button
+                  type="button"
+                  className={`btn btn-block ${state.ai.text || state.ai.vision ? 'btn-primary' : 'btn-secondary'}`}
+                  disabled={aiUploading || !aiConsent || !isOnline}
                   onClick={() => void handleRunAi(true)}
                 >
                   <SparkleIcon size={16} />
                   <span>
                     {state.ai.text || state.ai.vision
-                      ? '授权 AI 整理为菜谱草稿'
-                      : '尝试外部整理（未配模型将自动本地降级）'}
+                      ? '授权在线 AI 整理草稿'
+                      : '尝试在线 AI 整理（未配置时转本地草稿）'}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-block"
-                  disabled={aiUploading}
-                  onClick={() => void handleRunAi(false)}
-                >
-                  不发外部，用本地规则快速整理
-                </button>
-              </>
-            )}
-          </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div>
@@ -1113,88 +1413,169 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                 </div>
 
                 {form.ingredients.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {form.ingredients.map(row => {
-                      const needCheck = !row.quantityText.trim()
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {form.ingredients.map((row, idx) => {
                       const cleanName = row.name.trim()
-                      const qNum = needCheck ? Number.NaN : Number(row.quantityText.trim())
+                      const parsedAmount = parseIngredientQuantityInput(row.quantityText, row.unit)
+                      const rowUnit =
+                        parsedAmount.kind === 'number' || parsedAmount.kind === 'qualitative'
+                          ? parsedAmount.unit
+                          : row.unit.trim() || '适量'
+                      const hasNonDefaultMeta =
+                        Boolean(row.quantityText.trim()) ||
+                        Boolean(row.note.trim()) ||
+                        (row.unit.trim() !== '' && row.unit.trim() !== '适量')
+                      const missingName = !cleanName && (validationAttempted || hasNonDefaultMeta)
+                      const invalidQty = parsedAmount.kind === 'invalid'
+                      const needCheck = parsedAmount.kind === 'empty' || parsedAmount.kind === 'qualitative'
                       const rowEnergy =
-                        cleanName && manualKcalState.kind !== 'valid'
+                        cleanName && !invalidQty && manualKcalState.kind !== 'valid'
                           ? inspectIngredientEnergy(
                               {
                                 name: cleanName,
                                 quantity:
-                                  Number.isFinite(qNum) && qNum > 0 && qNum <= 100000 ? qNum : null,
-                                unit: row.unit.trim() || '适量',
+                                  parsedAmount.kind === 'number' ? parsedAmount.quantity : null,
+                                unit: rowUnit,
                               },
                               previewServings,
                               previewServings,
                             )
                           : null
+
+                      const rowClass = invalidQty || missingName
+                        ? 'ux-ing-row is-error'
+                        : needCheck
+                          ? 'ux-ing-row is-incomplete'
+                          : 'ux-ing-row'
+
+                      const nameId = `ing-name-${row.key}`
+                      const qtyId = `ing-qty-${row.key}`
+                      const unitId = `ing-unit-${row.key}`
+                      const noteId = `ing-note-${row.key}`
+
                       return (
-                        <div
-                          key={row.key}
-                          style={{
-                            padding: 10,
-                            borderRadius: 'var(--radius-media)',
-                            border: '1px solid var(--line-hairline)',
-                            background: needCheck ? 'var(--amber-tint)' : 'var(--bg-paper)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 6,
-                          }}
-                        >
-                          <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 0.8fr 0.8fr auto', gap: 6, alignItems: 'center' }}>
-                            <input
-                              className="input input-inline"
-                              type="text"
-                              maxLength={40}
-                              placeholder="食材名"
-                              value={row.name}
-                              onChange={e => updateIngredientRow(row.key, { name: e.target.value })}
-                            />
-                            <input
-                              className="input input-inline tabular"
-                              type="number"
-                              step="any"
-                              min={0}
-                              placeholder="数量"
-                              value={row.quantityText}
-                              onChange={e => updateIngredientRow(row.key, { quantityText: e.target.value })}
-                            />
-                            <input
-                              className="input input-inline"
-                              type="text"
-                              list="dish-ingredient-units"
-                              maxLength={20}
-                              placeholder="单位/适量"
-                              value={row.unit}
-                              onChange={e => updateIngredientRow(row.key, { unit: e.target.value })}
-                            />
+                        <fieldset key={row.key} data-row-key={row.key} className={rowClass}>
+                          <legend className="sr-only">第 {idx + 1} 项食材</legend>
+
+                          <div className="ux-ing-row-top">
+                            <span className="ux-ing-row-index tabular">第 {idx + 1} 项</span>
                             <button
                               type="button"
                               className="icon-btn"
-                              aria-label="删除此食材"
+                              aria-label={`删除第 ${idx + 1} 项食材${cleanName ? `「${cleanName}」` : ''}`}
                               onClick={() => removeIngredientRow(row.key)}
-                              style={{ minWidth: 36, minHeight: 36 }}
                             >
-                              <TrashIcon size={15} />
+                              <TrashIcon size={16} />
                             </button>
                           </div>
-                          <input
-                            className="input input-inline"
-                            type="text"
-                            maxLength={80}
-                            placeholder="处理说明（如 去壳净重、切块、拍蒜，可选）"
-                            value={row.note}
-                            onChange={e => updateIngredientRow(row.key, { note: e.target.value })}
-                            style={{ fontSize: 13, minHeight: 34, padding: '4px 8px' }}
-                          />
-                          {(needCheck || rowEnergy) && (
+
+                          <div className="ux-ing-fields">
+                            <div className="ux-ing-field">
+                              <label className="ux-ing-label" htmlFor={nameId}>
+                                食材名 *
+                              </label>
+                              <input
+                                id={nameId}
+                                className="input input-inline"
+                                type="text"
+                                maxLength={40}
+                                placeholder="例如：虾仁、青瓜"
+                                value={row.name}
+                                aria-invalid={missingName}
+                                onChange={e => updateIngredientRow(row.key, { name: e.target.value })}
+                              />
+                            </div>
+
+                            <div className="ux-ing-amount-grid">
+                              <div className="ux-ing-field">
+                                <label className="ux-ing-label" htmlFor={qtyId}>
+                                  用量（支持 150克、半根）
+                                </label>
+                                <input
+                                  id={qtyId}
+                                  className="input input-inline tabular"
+                                  type="text"
+                                  autoComplete="off"
+                                  placeholder="如 150克 / 半根"
+                                  value={row.quantityText}
+                                  aria-invalid={invalidQty}
+                                  onChange={e =>
+                                    updateIngredientRow(row.key, { quantityText: e.target.value })
+                                  }
+                                  onBlur={() => {
+                                    const parsed = parseIngredientQuantityInput(row.quantityText, row.unit)
+                                    if (parsed.kind === 'number' && parsed.extractedUnit) {
+                                      updateIngredientRow(row.key, {
+                                        quantityText: parsed.normalizedQtyText,
+                                        unit: parsed.extractedUnit,
+                                      })
+                                    } else if (parsed.kind === 'qualitative') {
+                                      updateIngredientRow(row.key, {
+                                        quantityText: '',
+                                        unit: parsed.extractedUnit,
+                                      })
+                                    }
+                                  }}
+                                />
+                              </div>
+
+                              <div className="ux-ing-field">
+                                <label className="ux-ing-label" htmlFor={unitId}>
+                                  单位
+                                </label>
+                                <input
+                                  id={unitId}
+                                  className="input input-inline"
+                                  type="text"
+                                  list="dish-ingredient-units"
+                                  maxLength={20}
+                                  placeholder="克 / 根 / 适量"
+                                  value={row.unit}
+                                  onChange={e => updateIngredientRow(row.key, { unit: e.target.value })}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="ux-ing-field">
+                              <label className="ux-ing-label" htmlFor={noteId}>
+                                处理说明（可选）
+                              </label>
+                              <input
+                                id={noteId}
+                                className="input input-inline"
+                                type="text"
+                                maxLength={80}
+                                placeholder="例如：去壳净重、拍松切块"
+                                value={row.note}
+                                onChange={e => updateIngredientRow(row.key, { note: e.target.value })}
+                                style={{ fontSize: 14, minHeight: 38 }}
+                              />
+                            </div>
+                          </div>
+
+                          {missingName && (
+                            <div className="ux-ing-hint-err" role="alert">
+                              请填写食材名（不会静默丢弃；不需要这行可点右上角删除）
+                            </div>
+                          )}
+
+                          {invalidQty && (
+                            <div className="ux-ing-hint-err" role="alert">
+                              {parsedAmount.message}
+                            </div>
+                          )}
+
+                          {parsedAmount.kind === 'number' && parsedAmount.extractedUnit && (
+                            <div className="ux-ing-hint-ok tabular">
+                              已识别为：{parsedAmount.normalizedQtyText} {parsedAmount.extractedUnit}
+                            </div>
+                          )}
+
+                          {!invalidQty && (needCheck || rowEnergy) && (
                             <div className="energy-row-meta">
                               {needCheck ? (
-                                <span style={{ color: 'var(--amber-ink)' }}>
-                                  未填量 · 按{row.unit.trim() || '适量'}
+                                <span className="ux-ing-hint-warn">
+                                  未填精确数字 · 按「{rowUnit}」保存
                                 </span>
                               ) : (
                                 <span />
@@ -1220,7 +1601,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                               )}
                             </div>
                           )}
-                        </div>
+                        </fieldset>
                       )
                     })}
                     <datalist id="dish-ingredient-units">
