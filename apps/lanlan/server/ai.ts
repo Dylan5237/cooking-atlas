@@ -453,8 +453,8 @@ function looksLikeStepLine(line: string): boolean {
   return /^(?:\d+\s*(?:[、)）]|[.](?!\d))\s*|[-*•·]\s+|[①-⑩]\s*)/.test(line)
 }
 
-const INLINE_SECTION_RE = /(?:^|[，,、；;\s]+)(食材|用料|配料|材料|步骤|做法|制作步骤|烹饪步骤)\s*(?:[一二三四五六七八九十\d]+)?\s*[:：]\s*/
-const BARE_INGREDIENT_HINT_RE = /(?:好吃|美味|清淡|清爽|爽口|开胃|下饭|简单|容易|快手|营养|健康|适合|可以|需要|然后|之后|加入|放入|翻炒|炒熟|拌匀|出锅|步骤|做法|小贴士|提示|分钟|小时)/
+const INLINE_SECTION_RE = /(?:^|[，,、；;。\s]+)(食材|用料|配料|材料|步骤|做法|制作步骤|烹饪步骤)\s*(?:[一二三四五六七八九十\d]+)?\s*[:：]\s*/
+const BARE_INGREDIENT_HINT_RE = /(?:好吃|美味|清淡|清爽|爽口|开胃|下饭|简单|容易|快手|营养|健康|适合|可以|需要|然后|之后|加入|放入|翻炒|炒熟|拌匀|出锅|切碎|切块|切片|切丝|切段|快炒|爆香|下锅|煮熟|蒸熟|步骤|做法|小贴士|提示|分钟|小时)/
 
 /** 按中英文分隔符拆出片段；同一段里“虾仁150克 青瓜半根”这种相邻用量也拆开，但不拆“虾仁 150克”。 */
 function splitDraftSegments(line: string): string[] {
@@ -465,7 +465,7 @@ function splitDraftSegments(line: string): string[] {
     `\\s+(?=[一-龥A-Za-z]{1,10}\\s*(?:${plainMeasure}|${STATED_AMOUNT_WORDS})(?:$|[\\s，,、；;]))`,
     'i',
   )
-  for (const piece of line.split(/[，,、；;]+/)) {
+  for (const piece of line.split(/[，,、；;。]+/)) {
     const trimmed = piece.trim()
     if (!trimmed) continue
     for (const chunk of trimmed.replace(spacedMeasure, '$1\u0000').split('\u0000')) {
@@ -510,7 +510,11 @@ function parseIngredientLine(rawLine: string, allowBare: boolean): Ingredient | 
     } else if (prefix) {
       amount = prefix[1]
       name = prefix[4]
-    } else if (allowBare && /^[一-龥A-Za-z][一-龥A-Za-z0-9（）()·\-_/ ]{0,39}$/.test(line)) {
+    } else if (
+      allowBare &&
+      /^[一-龥A-Za-z][一-龥A-Za-z0-9（）()·\-_/ ]{0,39}$/.test(line) &&
+      !BARE_INGREDIENT_HINT_RE.test(line)
+    ) {
       name = line
     } else {
       return null
@@ -624,18 +628,23 @@ function localDraftFromText(text: string, photoId?: string): DishInput | null {
       continue
     }
 
-    const inlineSection = line.match(INLINE_SECTION_RE)
-    if (inlineSection) {
-      const before = line.slice(0, inlineSection.index ?? 0).trim()
-      if (before) processFreeSegments(splitDraftSegments(before))
-      const header = inlineSection[1]
-      const rest = line.slice((inlineSection.index ?? 0) + inlineSection[0].length).trim()
-      if (/^(?:食材|用料|配料|材料)$/.test(header)) {
-        section = 'ingredients'
-        if (rest) for (const piece of splitDraftSegments(rest)) addIngredient(piece, true)
-      } else {
-        section = 'steps'
-        if (rest) addStep(rest)
+    const sectionHeaders = [...line.matchAll(new RegExp(INLINE_SECTION_RE.source, 'g'))]
+    if (sectionHeaders.length) {
+      let cursor = 0
+      for (const headerMatch of sectionHeaders) {
+        const before = line.slice(cursor, headerMatch.index ?? 0).trim()
+        if (before) {
+          if (section === 'steps') addStep(before)
+          else processFreeSegments(splitDraftSegments(before))
+        }
+        const header = headerMatch[1]
+        cursor = (headerMatch.index ?? 0) + headerMatch[0].length
+        section = /^(?:食材|用料|配料|材料)$/.test(header) ? 'ingredients' : 'steps'
+      }
+      const rest = line.slice(cursor).trim()
+      if (rest) {
+        if (section === 'steps') addStep(rest)
+        else for (const piece of splitDraftSegments(rest)) addIngredient(piece, true)
       }
       continue
     }
@@ -1190,9 +1199,8 @@ function solveLocalPlan(
 
   // 候选上限截断前先按保留菜剩余时间与主食约束预筛，避免长耗时菜挤掉可用的快手菜。
   const keptHasStaple = kept.some(isStapleDish)
-  const keptBudgetBlocked = c.maxMinutes !== null && (keptOver || keptHasUnknown)
-  const remainingMinutes = c.maxMinutes !== null && !keptBudgetBlocked ? c.maxMinutes - keptMinutes : null
-  const candidates = keptBudgetBlocked
+  const remainingMinutes = c.maxMinutes !== null && !blockedByKept ? c.maxMinutes - keptMinutes : null
+  const candidates = blockedByKept
     ? []
     : ordered
         .filter(dish => {

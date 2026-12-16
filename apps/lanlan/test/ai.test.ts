@@ -1243,6 +1243,99 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
 })
 
 describe('走查回归：本地草稿拆分', () => {
+  const offlineText = '蒜蓉空心菜，空心菜300克、大蒜10克、食用油6克、盐2克。做法：蒜切碎，快炒空心菜。'
+  const offlineIngredients = [
+    { name: '空心菜', quantity: 300, unit: '克' },
+    { name: '大蒜', quantity: 10, unit: '克' },
+    { name: '食用油', quantity: 6, unit: '克' },
+    { name: '盐', quantity: 2, unit: '克' },
+  ]
+
+  it('同一行中文句号接做法时食材用量与步骤分开，未授权不外发', async () => {
+    const store = makeStore()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await assist(store, CHEF, { task: 'draft', text: offlineText, consent: false }, noPhoto)
+    expect(result.source).toBe('local')
+    expect(result.message).toContain('未获得外发授权')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(result.draft?.title).toBe('蒜蓉空心菜')
+    expect(result.draft?.ingredients).toEqual(offlineIngredients)
+    expect(result.draft?.steps).toEqual(['蒜切碎，快炒空心菜。'])
+    expect(result.draft?.minutes).toBeNull()
+  })
+
+  it('中文句号、中英文分号冒号、小数与末尾句号可共存且不伪造食材或标题', async () => {
+    const store = makeStore()
+    const chinese = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '蒜蓉空心菜。用料：空心菜300克；大蒜10克。做法：蒜切碎；快炒空心菜。', consent: false },
+      noPhoto,
+    )
+    expect(chinese.draft?.title).toBe('蒜蓉空心菜')
+    expect(chinese.draft?.ingredients).toEqual(offlineIngredients.slice(0, 2))
+    expect(chinese.draft?.steps).toEqual(['蒜切碎；快炒空心菜。'])
+
+    const mixed = await assist(
+      store,
+      CHEF,
+      {
+        task: 'draft',
+        text: '蒜蓉空心菜; 食材: 空心菜0.3千克、大蒜10克、食用油1.5克、盐2克。步骤: 蒜切碎，快炒空心菜。',
+        consent: false,
+      },
+      noPhoto,
+    )
+    expect(mixed.draft?.title).toBe('蒜蓉空心菜')
+    expect(mixed.draft?.ingredients).toEqual([
+      { name: '空心菜', quantity: 0.3, unit: '千克' },
+      { name: '大蒜', quantity: 10, unit: '克' },
+      { name: '食用油', quantity: 1.5, unit: '克' },
+      { name: '盐', quantity: 2, unit: '克' },
+    ])
+    expect(mixed.draft?.steps).toEqual(['蒜切碎，快炒空心菜。'])
+
+    const trailing = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁。虾仁150克，青瓜半根。', consent: false },
+      noPhoto,
+    )
+    expect(trailing.draft?.title).toBe('青瓜炒虾仁')
+    expect(trailing.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: 150, unit: '克' },
+      { name: '青瓜', quantity: 0.5, unit: '根' },
+    ])
+    expect(trailing.draft?.steps).toEqual([])
+
+    const bare = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '蒜蓉空心菜\n食材：空心菜、大蒜。\n步骤：蒜切碎，快炒空心菜。', consent: false },
+      noPhoto,
+    )
+    expect(bare.draft?.title).toBe('蒜蓉空心菜')
+    expect(bare.draft?.ingredients).toEqual([
+      { name: '空心菜', quantity: null, unit: '待补充' },
+      { name: '大蒜', quantity: null, unit: '待补充' },
+    ])
+    expect(bare.draft?.steps).toEqual(['蒜切碎，快炒空心菜。'])
+  })
+
+  it('模型失败回退本地时同一原文仍准确保留食材用量与步骤', async () => {
+    configureAi()
+    const fetchMock = mockFetch(() => new Response('bad', { status: 500 }))
+    const result = await assist(makeStore(), CHEF, { task: 'draft', text: offlineText, consent: true }, noPhoto)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.source).toBe('local')
+    expect(result.message).toContain('服务返回异常')
+    expect(result.message).toContain('未采用外部结果')
+    expect(result.draft?.title).toBe('蒜蓉空心菜')
+    expect(result.draft?.ingredients).toEqual(offlineIngredients)
+    expect(result.draft?.steps).toEqual(['蒜切碎，快炒空心菜。'])
+  })
+
   it('单行含逗号和用量时整理出菜名、明确食材与用量，支持顿号和多行', async () => {
     const store = makeStore()
     const single = await assist(
