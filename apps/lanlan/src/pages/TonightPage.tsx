@@ -8,7 +8,6 @@ import {
   getMemberName,
   isChef,
   isMealActive,
-  pickDefaultTonightMealId,
 } from '../lib/domainView'
 import {
   readSessionJson,
@@ -67,6 +66,54 @@ function getMealStatusLabel(status: Meal['status']): string {
   if (status === 'confirmed') return '已确认 · 采买与做饭'
   if (status === 'completed') return '已开饭'
   return '已取消'
+}
+
+function readMealQueryParam(): string | null {
+  if (typeof window === 'undefined') return null
+  const raw = new URLSearchParams(window.location.search).get('meal')
+  return raw && raw.trim() ? raw.trim() : null
+}
+
+function compareActiveMealsForTonight(
+  a: Meal,
+  b: Meal,
+  today: string,
+  chef: boolean,
+): number {
+  const bucket = (d: string) => (d === today ? 0 : d > today ? 1 : 2)
+  const ba = bucket(a.date)
+  const bb = bucket(b.date)
+  if (ba !== bb) return ba - bb
+  if (a.date !== b.date) {
+    return ba === 1 ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)
+  }
+  if (chef && a.date !== today) {
+    const aReq = a.status === 'requested' ? 0 : 1
+    const bReq = b.status === 'requested' ? 0 : 1
+    if (aReq !== bReq) return aReq - bReq
+  }
+  if (a.slot !== b.slot) return a.slot === 'lunch' ? -1 : 1
+  return b.updatedAt.localeCompare(a.updatedAt)
+}
+
+function pickInitialTonightMealId(
+  meals: Meal[],
+  today: string,
+  chef: boolean,
+): string | null {
+  const active = meals.filter(isMealActive)
+  if (active.length > 0) {
+    return [...active].sort((a, b) => compareActiveMealsForTonight(a, b, today, chef))[0].id
+  }
+  const todayCompleted = meals
+    .filter(m => m.status === 'completed' && m.date === today)
+    .sort((a, b) => (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt))
+  if (todayCompleted.length > 0) return todayCompleted[0].id
+
+  const recentCompleted = meals
+    .filter(m => m.status === 'completed')
+    .sort((a, b) => (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt))
+  return recentCompleted[0]?.id ?? null
 }
 
 function isAdjustDirty(draft: AdjustDraft, meal: Meal): boolean {
@@ -183,14 +230,46 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     tray,
     executeCommand,
     isCommandBusy,
+    orderSheetOpen,
     setOrderSheetOpen,
+    aiRecommendOpen,
     setAiRecommendOpen,
+    pantryOpen,
     setPantryOpen,
+    dishEditor,
+    memoryDrawer,
     setMemoryDrawer,
+    tonightTargetMealId,
+    clearTonightTargetMealId,
     pushToast,
   } = useApp()
 
-  const [selectedMealId, setSelectedMealId] = useState<string | null>(null)
+  const [selectedMealId, setSelectedMealId] = useState<string | null>(() => {
+    if (!state) return null
+    const nonCancelled = state.meals.filter(m => m.status !== 'cancelled')
+    if (tonightTargetMealId && nonCancelled.some(m => m.id === tonightTargetMealId)) {
+      return tonightTargetMealId
+    }
+    const queryMealId = readMealQueryParam()
+    if (queryMealId && nonCancelled.some(m => m.id === queryMealId)) {
+      return queryMealId
+    }
+    return pickInitialTonightMealId(state.meals, chinaToday(), isChef(state))
+  })
+  const [selectionSource, setSelectionSource] = useState<'auto' | 'manual' | 'explicit'>(() => {
+    if (!state) return 'auto'
+    const nonCancelled = state.meals.filter(m => m.status !== 'cancelled')
+    if (tonightTargetMealId && nonCancelled.some(m => m.id === tonightTargetMealId)) {
+      return 'explicit'
+    }
+    const queryMealId = readMealQueryParam()
+    if (queryMealId && nonCancelled.some(m => m.id === queryMealId)) {
+      return 'explicit'
+    }
+    return 'auto'
+  })
+  const [arrivedMealIds, setArrivedMealIds] = useState<string[]>([])
+  const [dismissedArrivalIds, setDismissedArrivalIds] = useState<string[]>([])
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false)
   const [confirmIgnoreDraftOpen, setConfirmIgnoreDraftOpen] = useState(false)
@@ -223,6 +302,21 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   const shopUndoTimerRef = useRef<number | null>(null)
   const prevMealRef = useRef<Meal | null>(null)
   const selfMutatingShopMealRef = useRef<string | null>(null)
+  const knownSessionKeyRef = useRef<string | null>(null)
+  const knownMealIdsRef = useRef<Set<string>>(new Set())
+  const adjustSessionRef = useRef<{
+    open: boolean
+    meal: Meal | null
+    draftDishIds: string[]
+    draftReply: string
+    adjustBaseVersion: number
+  }>({
+    open: false,
+    meal: null,
+    draftDishIds: [],
+    draftReply: '',
+    adjustBaseVersion: 1,
+  })
 
   const sessionStoragePrefix = state
     ? scopedStorageKey(storageIdentityOf(state), 'adjust:')
@@ -259,30 +353,150 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   const mealsToShow = useMemo(() => {
     if (!state) return []
     const today = chinaToday()
-    return state.meals
-      .filter(m => m.status !== 'cancelled' && (isMealActive(m) || m.date === today || m.status === 'completed'))
+    const chefRole = isChef(state)
+    const sorted = state.meals
+      .filter(m => m.status !== 'cancelled')
       .sort((a, b) => {
-        const aAct = isMealActive(a) ? 0 : 1
-        const bAct = isMealActive(b) ? 0 : 1
-        if (aAct !== bAct) return aAct - bAct
+        const rank = (m: Meal) =>
+          m.status === 'requested' ? 0 : isMealActive(m) ? 1 : 2
+        const ra = rank(a)
+        const rb = rank(b)
+        if (ra !== rb) return ra - rb
+        if (ra < 2) return compareActiveMealsForTonight(a, b, today, chefRole)
         if (a.date !== b.date) return b.date.localeCompare(a.date)
-        return b.updatedAt.localeCompare(a.updatedAt)
+        return (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt)
       })
-      .slice(0, 8)
+    const requestedCount = sorted.filter(m => m.status === 'requested').length
+    const limit = Math.max(8, requestedCount)
+    const sliced = sorted.slice(0, limit)
+    if (selectedMealId && !sliced.some(m => m.id === selectedMealId)) {
+      const selected = sorted.find(m => m.id === selectedMealId)
+      if (selected) {
+        if (sliced.length >= limit && sliced[sliced.length - 1]?.status === 'completed') {
+          sliced[sliced.length - 1] = selected
+        } else {
+          sliced.push(selected)
+        }
+      }
+    }
+    return sliced
+  }, [state, selectedMealId])
+
+  const allRequestedMeals = useMemo(() => {
+    if (!state) return []
+    const today = chinaToday()
+    const chefRole = isChef(state)
+    return state.meals
+      .filter(m => m.status === 'requested')
+      .sort((a, b) => compareActiveMealsForTonight(a, b, today, chefRole))
   }, [state])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const queryMealId = readMealQueryParam()
+      const current = latestStateRef.current
+      if (!queryMealId || !current) return
+      if (current.meals.some(m => m.id === queryMealId && m.status !== 'cancelled')) {
+        setSelectedMealId(queryMealId)
+        setSelectionSource('explicit')
+        setArrivedMealIds(prev => prev.filter(id => id !== queryMealId))
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (!state || !tonightTargetMealId) return
+    const valid = state.meals.some(
+      m => m.id === tonightTargetMealId && m.status !== 'cancelled',
+    )
+    clearTonightTargetMealId()
+    if (!valid) return
+
+    const adj = adjustSessionRef.current
+    if (adj.open && adj.meal && adj.meal.id !== tonightTargetMealId) {
+      if (isAdjustDirty({ dishIds: adj.draftDishIds, reply: adj.draftReply }, adj.meal)) {
+        saveStashedDraft(adj.meal.id, {
+          dishIds: adj.draftDishIds,
+          reply: adj.draftReply,
+          baseVersion: adj.adjustBaseVersion,
+        })
+      }
+      setAdjustOpen(false)
+      setCloseGuardOpen(false)
+    }
+    setSelectedMealId(tonightTargetMealId)
+    setSelectionSource('explicit')
+    setArrivedMealIds(prev => prev.filter(id => id !== tonightTargetMealId))
+  }, [tonightTargetMealId, state, clearTonightTargetMealId])
 
   useEffect(() => {
     if (!state) return
     if (selectedMealId && state.meals.some(m => m.id === selectedMealId && m.status !== 'cancelled')) {
       return
     }
-    setSelectedMealId(pickDefaultTonightMealId(state.meals))
+    setSelectedMealId(pickInitialTonightMealId(state.meals, chinaToday(), isChef(state)))
+    setSelectionSource('auto')
   }, [state, selectedMealId])
+
+  useEffect(() => {
+    if (!state) return
+    const sessionKey = `${state.id}:${state.me.id}`
+    const allIds = new Set(state.meals.map(m => m.id))
+    const activeSet = new Set(state.meals.filter(isMealActive).map(m => m.id))
+
+    if (knownSessionKeyRef.current !== sessionKey) {
+      knownSessionKeyRef.current = sessionKey
+      knownMealIdsRef.current = allIds
+      setArrivedMealIds([])
+      setDismissedArrivalIds([])
+      return
+    }
+
+    const newlyArrived = state.meals
+      .filter(
+        m =>
+          !knownMealIdsRef.current.has(m.id) &&
+          isMealActive(m) &&
+          m.by !== state.me.id,
+      )
+      .map(m => m.id)
+
+    for (const id of allIds) {
+      knownMealIdsRef.current.add(id)
+    }
+
+    setArrivedMealIds(prev => {
+      const retained = prev.filter(id => activeSet.has(id))
+      const merged = [...retained]
+      for (const id of newlyArrived) {
+        if (!merged.includes(id)) merged.push(id)
+      }
+      if (merged.length === prev.length && merged.every((id, idx) => id === prev[idx])) {
+        return prev
+      }
+      return merged
+    })
+
+    setDismissedArrivalIds(prev => {
+      const retained = prev.filter(id => activeSet.has(id))
+      return retained.length === prev.length ? prev : retained
+    })
+  }, [state])
 
   const meal = useMemo(() => {
     if (!state || !selectedMealId) return null
     return state.meals.find(m => m.id === selectedMealId) ?? null
   }, [state, selectedMealId])
+
+  adjustSessionRef.current = {
+    open: adjustOpen,
+    meal,
+    draftDishIds,
+    draftReply,
+    adjustBaseVersion,
+  }
 
   // 切换身份或餐单时尝试从本机 sessionStorage 恢复暂存调菜草稿
   useEffect(() => {
@@ -482,6 +696,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
       setCancelConfirmOpen(false)
       setAdjustOpen(false)
       setSelectedMealId(null)
+      setSelectionSource('auto')
     }
   }
 
@@ -494,6 +709,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     if (res.ok) {
       clearStashedDraft(meal.id)
       setCompleteConfirmOpen(false)
+      setSelectionSource('auto')
     }
   }
 
@@ -729,8 +945,59 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   const adjustBusy = meal ? isCommandBusy(`adjust:${meal.id}`) : false
   const confirmBusy = meal ? isCommandBusy(`confirm:${meal.id}`) : false
 
+  const otherPendingMeals = meal
+    ? allRequestedMeals.filter(m => m.id !== meal.id)
+    : allRequestedMeals
+
+  const isUserOperating =
+    adjustOpen ||
+    closeGuardOpen ||
+    cancelConfirmOpen ||
+    completeConfirmOpen ||
+    confirmIgnoreDraftOpen ||
+    Boolean(memoryDrawer) ||
+    orderSheetOpen ||
+    aiRecommendOpen ||
+    pantryOpen ||
+    Boolean(dishEditor) ||
+    extraName.trim().length > 0 ||
+    Object.keys(pendingShopIds).length > 0 ||
+    Boolean(shopUndo)
+
+  const today = chinaToday()
+  const pendingArrivals = arrivedMealIds
+    .map(id => state.meals.find(m => m.id === id))
+    .filter(
+      (m): m is Meal =>
+        Boolean(
+          m &&
+            isMealActive(m) &&
+            m.id !== selectedMealId &&
+            !dismissedArrivalIds.includes(m.id),
+        ),
+    )
+    .sort((a, b) => {
+      const aReq = a.status === 'requested' ? 0 : 1
+      const bReq = b.status === 'requested' ? 0 : 1
+      if (aReq !== bReq) return aReq - bReq
+      return compareActiveMealsForTonight(a, b, today, chef)
+    })
+
+  const showArrivalBanner = Boolean(
+    meal && meal.status === 'completed' && !isUserOperating && pendingArrivals.length > 0,
+  )
+  const primaryArrival = showArrivalBanner ? pendingArrivals[0] : null
+
+  function selectMealFromBar(nextId: string) {
+    setAdjustOpen(false)
+    setCloseGuardOpen(false)
+    setSelectedMealId(nextId)
+    setSelectionSource('manual')
+    setArrivedMealIds(prev => prev.filter(id => id !== nextId))
+  }
+
   return (
-    <div>
+    <div data-selection-source={selectionSource}>
       <header className="page-topbar">
         <div className="topbar-row">
           <h1 className="topbar-title">今晚共享餐桌</h1>
@@ -757,34 +1024,52 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
           </div>
         </div>
 
-        {/* 多个餐期快速切换 */}
-        {mealsToShow.length > 1 && (
-          <div className="cat-strip" style={{ paddingLeft: 0, paddingBottom: 0, marginTop: 6 }}>
-            {mealsToShow.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                className={`cat-chip ${meal?.id === item.id ? 'active' : ''}`}
-                onClick={() => {
-                  setAdjustOpen(false)
-                  setCloseGuardOpen(false)
-                  setSelectedMealId(item.id)
-                }}
-              >
-                <span>
-                  {formatChinaDateLabel(item.date)} · {item.slot === 'lunch' ? '午' : '晚'}
-                </span>
-                <span style={{ marginLeft: 4, fontSize: 12, opacity: 0.78 }}>
-                  ({item.status === 'requested'
-                    ? '待接'
-                    : item.status === 'accepted'
-                      ? '排菜'
-                      : item.status === 'confirmed'
-                        ? '采买'
-                        : '已完'})
-                </span>
-              </button>
-            ))}
+        {/* 多个餐期快速切换与待接曝光 */}
+        {(mealsToShow.length > 1 || (chef && otherPendingMeals.length > 0)) && (
+          <div className="df-meal-bar">
+            {chef && otherPendingMeals.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="df-pending-jump"
+                  aria-label={`还有 ${otherPendingMeals.length} 份待接点单，点击查看最近一份`}
+                  onClick={() => selectMealFromBar(otherPendingMeals[0].id)}
+                >
+                  <span className="df-meal-chip-dot" aria-hidden="true" />
+                  <span>待接 {otherPendingMeals.length}</span>
+                </button>
+                <span className="df-meal-bar-sep" aria-hidden="true" />
+              </>
+            )}
+
+            <div className="cat-strip">
+              {mealsToShow.map(item => {
+                const isSelected = meal?.id === item.id
+                const showPendingDot = item.status === 'requested' && !isSelected
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`cat-chip ${isSelected ? 'active' : showPendingDot ? 'df-meal-chip-pending' : ''}`}
+                    onClick={() => selectMealFromBar(item.id)}
+                  >
+                    {showPendingDot && <span className="df-meal-chip-dot" aria-hidden="true" />}
+                    <span>
+                      {formatChinaDateLabel(item.date)} · {item.slot === 'lunch' ? '午' : '晚'}
+                    </span>
+                    <span className={`df-meal-chip-status ${showPendingDot ? 'pending' : ''}`}>
+                      ({item.status === 'requested'
+                        ? '待接'
+                        : item.status === 'accepted'
+                          ? '排菜'
+                          : item.status === 'confirmed'
+                            ? '采买'
+                            : '已完'})
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           </div>
         )}
       </header>
@@ -818,6 +1103,46 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
           </div>
         ) : (
           <div className="df-stack" style={{ gap: 16 }}>
+            {primaryArrival && (
+              <div className="df-arrival-banner" role="status">
+                <div className="df-arrival-body">
+                  <div className="df-arrival-title">
+                    {chef && primaryArrival.status === 'requested'
+                      ? `收到新点单 · ${formatChinaDateLabel(primaryArrival.date)} · ${primaryArrival.slot === 'lunch' ? '午餐' : '晚餐'}`
+                      : `有新的餐单安排 · ${formatChinaDateLabel(primaryArrival.date)} · ${primaryArrival.slot === 'lunch' ? '午餐' : '晚餐'}`}
+                  </div>
+                  <div className="df-arrival-sub">
+                    {getMemberName(state, primaryArrival.by)}点了 {primaryArrival.dishIds.length} 道菜
+                    {pendingArrivals.length > 1
+                      ? `（另有 ${pendingArrivals.length - 1} 份新安排）`
+                      : chef && primaryArrival.status === 'requested'
+                        ? '，等你接单'
+                        : ''}
+                  </div>
+                </div>
+                <div className="df-banner-actions">
+                  <button
+                    type="button"
+                    className="btn btn-compact btn-primary"
+                    onClick={() => selectMealFromBar(primaryArrival.id)}
+                  >
+                    {chef && primaryArrival.status === 'requested' ? '去接单' : '立即查看'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-compact btn-ghost"
+                    onClick={() =>
+                      setDismissedArrivalIds(prev => [
+                        ...new Set([...prev, ...pendingArrivals.map(item => item.id)]),
+                      ])
+                    }
+                  >
+                    稍后
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 餐单头部与本餐菜品 */}
             <div className="paper-block">
               <div className="df-meal-header">

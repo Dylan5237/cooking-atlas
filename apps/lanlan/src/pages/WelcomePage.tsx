@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AuthInput } from '../../contract'
 import { ApiError } from '../lib/api'
 import { extractInviteCode } from '../lib/domainView'
@@ -17,14 +17,17 @@ type Props = {
 }
 
 const USERNAME_RE = /^[A-Za-z0-9_-]{3,32}$/
+const DEFAULT_CHEF_NAME = '森几'
+const DEFAULT_TASTER_NAME = '晓兰'
 
 export function WelcomePage({ onSuccess }: Props) {
-  const { setupRequired, authNotice, loginOrJoin, pushToast } = useApp()
+  const { setupRequired, registrationClosed, authNotice, loginOrJoin, pushToast } = useApp()
   const [mode, setMode] = useState<WelcomeMode>(authNotice ? 'login' : 'landing')
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
+  const [nameTouched, setNameTouched] = useState(false)
   const [restaurant, setRestaurant] = useState('兰兰餐厅')
   const [setupCode, setSetupCode] = useState('')
   const [inviteInput, setInviteInput] = useState('')
@@ -32,11 +35,20 @@ export function WelcomePage({ onSuccess }: Props) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (registrationClosed && mode === 'create') {
+      setMode('login')
+    }
+  }, [registrationClosed, mode])
+
   function switchMode(next: WelcomeMode) {
+    if (registrationClosed && next === 'create') return
     setMode(next)
     setError(null)
-    if (next === 'create' && !name.trim()) setName('森几')
-    if (next === 'join' && (name.trim() === '' || name.trim() === '森几')) setName('晓兰')
+    if (!nameTouched) {
+      if (next === 'create') setName(DEFAULT_CHEF_NAME)
+      else if (next === 'join') setName(DEFAULT_TASTER_NAME)
+    }
   }
 
   function validateCredentials(): string | null {
@@ -63,8 +75,13 @@ export function WelcomePage({ onSuccess }: Props) {
 
     let payload: AuthInput
     if (mode === 'create') {
+      if (registrationClosed) {
+        setMode('login')
+        setError('当前小馆已不开放新开餐厅，请使用已有账号登录或凭邀请码入座')
+        return
+      }
       if (setupRequired && !setupCode.trim()) {
-        setError('当前环境需要填写部署者提供的开店码')
+        setError('请先粘贴管理员保存的开店码')
         return
       }
       payload = {
@@ -115,7 +132,8 @@ export function WelcomePage({ onSuccess }: Props) {
     }
   }
 
-  const displayTitle = mode === 'create' && restaurant.trim() ? restaurant.trim() : '兰兰餐厅'
+  const displayTitle =
+    !registrationClosed && mode === 'create' && restaurant.trim() ? restaurant.trim() : '兰兰餐厅'
   const isLanding = mode === 'landing'
 
   return (
@@ -148,61 +166,116 @@ export function WelcomePage({ onSuccess }: Props) {
 
           {isLanding ? (
             <div className="welcome-actions">
-              <button
-                type="button"
-                className="welcome-action-btn primary"
-                onClick={() => switchMode('create')}
-              >
-                <span>开一家餐厅</span>
-                <span className="welcome-action-sub">主厨建店</span>
-              </button>
-              <button
-                type="button"
-                className="welcome-action-btn secondary"
-                onClick={() => switchMode('join')}
-              >
-                <span>凭邀请码入座</span>
-                <span className="welcome-action-sub">第二位</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-block"
-                style={{ marginTop: 2 }}
-                onClick={() => switchMode('login')}
-              >
-                换设备登录 · 已有账号
-              </button>
+              {registrationClosed ? (
+                <>
+                  <button
+                    type="button"
+                    className="welcome-action-btn primary"
+                    onClick={() => switchMode('login')}
+                  >
+                    <span>已有账号登录</span>
+                    <span className="welcome-action-sub">直接进店</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="welcome-action-btn secondary"
+                    onClick={() => switchMode('join')}
+                  >
+                    <span>凭邀请码入座</span>
+                    <span className="welcome-action-sub">首次受邀</span>
+                  </button>
+                  <p className="welcome-closed-note">
+                    小馆已备好席位，暂不开放新开餐厅。已有账号请直接登录；首次受邀可凭邀请码入座。
+                  </p>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="welcome-action-btn primary"
+                    onClick={() => switchMode('create')}
+                  >
+                    <span>开一家餐厅</span>
+                    <span className="welcome-action-sub">主厨建店</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="welcome-action-btn secondary"
+                    onClick={() => switchMode('join')}
+                  >
+                    <span>凭邀请码入座</span>
+                    <span className="welcome-action-sub">第二位</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-block"
+                    style={{ marginTop: 2 }}
+                    onClick={() => switchMode('login')}
+                  >
+                    换设备登录 · 已有账号
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <form onSubmit={handleSubmit} noValidate>
-              <div className="tab-underline-bar welcome-mode-bar" role="tablist" aria-label="入店方式">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'create'}
-                  className={`tab-underline-item ${mode === 'create' ? 'active' : ''}`}
-                  onClick={() => switchMode('create')}
-                >
-                  开店（主厨）
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'join'}
-                  className={`tab-underline-item ${mode === 'join' ? 'active' : ''}`}
-                  onClick={() => switchMode('join')}
-                >
-                  邀请码入座
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'login'}
-                  className={`tab-underline-item ${mode === 'login' ? 'active' : ''}`}
-                  onClick={() => switchMode('login')}
-                >
-                  换设备登录
-                </button>
+              <div
+                className={`tab-underline-bar welcome-mode-bar ${registrationClosed ? 'two-modes' : ''}`}
+                role="tablist"
+                aria-label="入店方式"
+              >
+                {registrationClosed ? (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === 'login'}
+                      className={`tab-underline-item ${mode === 'login' ? 'active' : ''}`}
+                      onClick={() => switchMode('login')}
+                    >
+                      已有账号登录
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === 'join'}
+                      className={`tab-underline-item ${mode === 'join' ? 'active' : ''}`}
+                      onClick={() => switchMode('join')}
+                    >
+                      邀请码入座
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === 'create'}
+                      className={`tab-underline-item ${mode === 'create' ? 'active' : ''}`}
+                      onClick={() => switchMode('create')}
+                    >
+                      开店（主厨）
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === 'join'}
+                      className={`tab-underline-item ${mode === 'join' ? 'active' : ''}`}
+                      onClick={() => switchMode('join')}
+                    >
+                      邀请码入座
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === 'login'}
+                      className={`tab-underline-item ${mode === 'login' ? 'active' : ''}`}
+                      onClick={() => switchMode('login')}
+                    >
+                      换设备登录
+                    </button>
+                  </>
+                )}
               </div>
 
               {mode === 'join' && (
@@ -223,7 +296,7 @@ export function WelcomePage({ onSuccess }: Props) {
                 </div>
               )}
 
-              {mode === 'create' && (
+              {!registrationClosed && mode === 'create' && (
                 <>
                   <div className="field">
                     <label className="field-label" htmlFor="wl-rest">
@@ -244,14 +317,17 @@ export function WelcomePage({ onSuccess }: Props) {
                     <div className="field">
                       <label className="field-label" htmlFor="wl-setup">
                         <span>开店码</span>
-                        <span className="field-hint">由部署环境设置</span>
+                        <span className="field-hint">本地复制后直接粘贴</span>
                       </label>
                       <input
                         id="wl-setup"
                         className="input mono"
                         type="text"
                         autoComplete="off"
-                        placeholder="输入开店码"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        placeholder="粘贴管理员保存的开店码"
                         value={setupCode}
                         onChange={e => setSetupCode(e.target.value)}
                       />
@@ -271,7 +347,7 @@ export function WelcomePage({ onSuccess }: Props) {
                   type="text"
                   autoComplete="username"
                   autoCapitalize="none"
-                  placeholder="例如 senji 或 xiaolan"
+                  placeholder={mode === 'login' ? '输入登录账号' : '设置 3–32 位账号'}
                   value={username}
                   onChange={e => setUsername(e.target.value)}
                 />
@@ -293,27 +369,36 @@ export function WelcomePage({ onSuccess }: Props) {
                 />
               </div>
 
-              {(mode === 'create' || mode === 'join') && (
+              {((!registrationClosed && mode === 'create') || mode === 'join') && (
                 <div className="field">
                   <label className="field-label" htmlFor="wl-name">
                     <span>怎么称呼你</span>
-                    <span className="field-hint">可选，默认{mode === 'create' ? '森几' : '晓兰'}</span>
+                    <span className="field-hint">
+                      可选，默认{mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME}
+                    </span>
                   </label>
                   <input
                     id="wl-name"
                     className="input"
                     type="text"
                     maxLength={30}
-                    placeholder={mode === 'create' ? '森几' : '晓兰'}
+                    placeholder={mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME}
                     value={name}
-                    onChange={e => setName(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value
+                      setName(val)
+                      const trimmed = val.trim()
+                      const modeDefault =
+                        mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME
+                      setNameTouched(trimmed.length > 0 && trimmed !== modeDefault)
+                    }}
                   />
                 </div>
               )}
 
               {mode === 'login' && (
-                <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                  已有账号直接在这里登录就好，不用再填邀请码。
+                <p className="welcome-mode-note">
+                  已有账号直接登录即可，无需再填邀请码。
                 </p>
               )}
 

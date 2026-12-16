@@ -196,6 +196,28 @@
   margin-bottom: 18px;
 }
 
+.welcome-mode-bar.two-modes {
+  justify-content: flex-start;
+  gap: 24px;
+}
+
+.welcome-closed-note {
+  margin: 6px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-hairline);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-tertiary);
+  text-align: center;
+}
+
+.welcome-mode-note {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-tertiary);
+}
+
 .welcome-cover.compact .welcome-illustration,
 .welcome-cover.compact .welcome-colophon {
   display: none;

@@ -400,6 +400,121 @@
 
 /* ---------- TonightPage ---------- */
 
+.df-meal-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.df-meal-bar .cat-strip {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+.df-pending-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-tag);
+  background: var(--accent-tint);
+  border: 1px solid rgba(179, 63, 42, 0.34);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  position: relative;
+  transition: background-color 160ms var(--ease-bistro), border-color 160ms var(--ease-bistro);
+}
+
+.df-pending-jump::after {
+  content: "";
+  position: absolute;
+  inset: -5px -2px;
+}
+
+.df-pending-jump:hover {
+  background: #f3dcd5;
+}
+
+.df-meal-bar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line-hairline);
+  flex-shrink: 0;
+}
+
+.df-meal-chip-pending {
+  background: rgba(247, 232, 227, 0.56);
+  border-color: rgba(179, 63, 42, 0.28);
+  color: var(--ink-primary);
+}
+
+.cat-chip.df-meal-chip-pending:hover {
+  background: var(--accent-tint);
+}
+
+.df-meal-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 5px;
+  flex-shrink: 0;
+}
+
+.df-pending-jump .df-meal-chip-dot {
+  margin-right: 0;
+}
+
+.df-meal-chip-status {
+  margin-left: 4px;
+  font-size: 12px;
+  opacity: 0.78;
+}
+
+.df-meal-chip-status.pending {
+  opacity: 1;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.df-arrival-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  border: 1px solid rgba(179, 63, 42, 0.28);
+  border-left: 3px solid var(--accent);
+}
+
+.df-arrival-body {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.df-arrival-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-primary);
+}
+
+.df-arrival-sub {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
 .df-meal-header {
   display: flex;
   justify-content: space-between;

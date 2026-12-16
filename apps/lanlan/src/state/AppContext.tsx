@@ -59,10 +59,57 @@ export type DishEditorTarget =
   | { mode: 'edit'; dishId: string; initialTab?: 'manual' | 'ai' }
   | null
 
+type PublicConfig = Awaited<ReturnType<typeof getConfig>> & {
+  registrationClosed?: unknown
+}
+
+function isRegistrationClosed(cfg: PublicConfig): boolean {
+  return 'registrationClosed' in cfg && cfg.registrationClosed === true
+}
+
+function findChangedTonightMealId(prev: State, next: State): string | null {
+  let updatedMealId: string | null = null
+  for (const meal of next.meals) {
+    const oldMeal = prev.meals.find(m => m.id === meal.id)
+    if (!oldMeal) {
+      if (meal.by !== next.me.id && meal.status !== 'cancelled') {
+        return meal.id
+      }
+      continue
+    }
+    if (updatedMealId) continue
+    if (oldMeal.status !== meal.status) {
+      if (meal.status !== 'cancelled') {
+        updatedMealId = meal.id
+      }
+      continue
+    }
+    if (oldMeal.version !== meal.version) {
+      if (meal.memories.length > oldMeal.memories.length) continue
+      const shopChanged = meal.shopping.some(item => {
+        const prevItem = oldMeal.shopping.find(pi => pi.id === item.id)
+        return !prevItem || prevItem.status !== item.status
+      })
+      if (
+        shopChanged ||
+        meal.shopping.length > oldMeal.shopping.length ||
+        JSON.stringify(oldMeal.dishIds) !== JSON.stringify(meal.dishIds) ||
+        oldMeal.reply !== meal.reply
+      ) {
+        updatedMealId = meal.id
+      }
+    }
+  }
+  return updatedMealId
+}
+
 type AppContextValue = {
   bootStatus: 'loading' | 'ready' | 'unauthenticated' | 'error'
   bootError: string | null
   setupRequired: boolean
+  registrationClosed: boolean
+  tonightTargetMealId: string | null
+  clearTonightTargetMealId: () => void
   authNotice: string | null
   state: State | null
   dishStats: Map<string, DishStats>
@@ -142,6 +189,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [bootStatus, setBootStatus] = useState<'loading' | 'ready' | 'unauthenticated' | 'error'>('loading')
   const [bootError, setBootError] = useState<string | null>(null)
   const [setupRequired, setSetupRequired] = useState(false)
+  const [registrationClosed, setRegistrationClosed] = useState(false)
+  const [tonightTargetMealId, setTonightTargetMealId] = useState<string | null>(null)
   const [authNotice, setAuthNotice] = useState<string | null>(null)
   const [state, setState] = useState<State | null>(null)
   const [syncIssue, setSyncIssue] = useState<'none' | 'slow' | 'offline'>(() =>
@@ -185,6 +234,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const fallbackTray = useMemo(() => createEmptyTray(), [])
   const tray =
     identityKey !== null && trayState.ownerKey === identityKey ? trayState.tray : fallbackTray
+
+  const clearTonightTargetMealId = useCallback(() => {
+    setTonightTargetMealId(null)
+  }, [])
+
+  const syncPublicConfig = useCallback(async (epoch: number) => {
+    try {
+      const cfg = await getConfig()
+      if (sessionEpochRef.current === epoch) {
+        setSetupRequired(cfg.setupRequired)
+        setRegistrationClosed(isRegistrationClosed(cfg))
+      }
+    } catch {
+      // ignore config error on fallback
+    }
+  }, [])
 
   const setNavigator = useCallback((fn: (to: string) => void) => {
     navRef.current = fn
@@ -253,6 +318,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPantryOpen(false)
     setDishEditor(null)
     setMemoryDrawer(null)
+    setTonightTargetMealId(null)
     // 会话结束时重挂载子树，清空抽屉/弹窗里未持久化的组件局部输入
     setClientResetKey(key => key + 1)
   }, [])
@@ -276,11 +342,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (emitChangeToast && prev && next.revision !== prev.revision) {
         const notice = detectStateChanges(prev, next)
         if (notice) {
+          const targetMealId =
+            notice.route === '/tonight' ? findChangedTonightMealId(prev, next) : null
           pushToast({
             kind: 'info',
             text: notice.text,
             actionLabel: notice.route ? '查看' : undefined,
-            onAction: notice.route ? () => navRef.current(notice.route!) : undefined,
+            onAction: notice.route
+              ? () => {
+                  if (targetMealId) setTonightTargetMealId(targetMealId)
+                  navRef.current(notice.route!)
+                }
+              : undefined,
           })
         }
       }
@@ -299,14 +372,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setAuthNotice(notice ?? '登录状态已失效，请重新登录')
       setBootStatus('unauthenticated')
       const epoch = sessionEpochRef.current
-      try {
-        const cfg = await getConfig()
-        if (sessionEpochRef.current === epoch) setSetupRequired(cfg.setupRequired)
-      } catch {
-        // ignore config error on fallback
-      }
+      await syncPublicConfig(epoch)
     },
-    [resetTransientClientState],
+    [resetTransientClientState, syncPublicConfig],
   )
 
   const reloadAll = useCallback(async () => {
@@ -328,25 +396,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (sessionEpochRef.current !== startedEpoch) return
       if (err instanceof ApiError && err.status === 401) {
-        sessionEpochRef.current += 1
+        const epoch = sessionEpochRef.current + 1
+        sessionEpochRef.current = epoch
         sessionIdentityRef.current = null
         stateRef.current = null
         resetTransientClientState()
         setState(null)
+        await syncPublicConfig(epoch)
+        if (sessionEpochRef.current !== epoch) return
         setBootStatus('unauthenticated')
-        try {
-          const cfg = await getConfig()
-          setSetupRequired(cfg.setupRequired)
-        } catch {
-          // keep default
-        }
         return
       }
       const msg = err instanceof ApiError ? err.message : '连接餐厅服务失败，请稍后重试'
       setBootError(msg)
       setBootStatus('error')
     }
-  }, [applySyncedState, resetTransientClientState])
+  }, [applySyncedState, resetTransientClientState, syncPublicConfig])
 
   useEffect(() => {
     void reloadAll()
@@ -473,7 +538,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const loginOrJoin = useCallback(
     async (input: AuthInput): Promise<State> => {
-      const next = await authenticate(input)
+      let next: State
+      try {
+        next = await authenticate(input)
+      } catch (err) {
+        if (input.action === 'create') {
+          void syncPublicConfig(sessionEpochRef.current)
+        }
+        throw err
+      }
       const epoch = sessionEpochRef.current + 1
       sessionEpochRef.current = epoch
       const nextIdentity = sessionIdentityKey(next)
@@ -483,13 +556,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       syncInFlightRef.current = null
       failCountRef.current = 0
       setToasts([])
+      setTonightTargetMealId(null)
       stateRef.current = null
       if (!applySyncedState(next, false, { epoch, identityKey: nextIdentity })) {
         throw new ApiError(0, 'UNKNOWN_ERROR', '登录状态异常，请重试')
       }
       return next
     },
-    [applySyncedState],
+    [applySyncedState, syncPublicConfig],
   )
 
   const signOut = useCallback(async () => {
@@ -526,13 +600,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return
     }
     const epoch = sessionEpochRef.current
-    try {
-      const cfg = await getConfig()
-      if (sessionEpochRef.current === epoch) setSetupRequired(cfg.setupRequired)
-    } catch {
-      // ignore
-    }
-  }, [pushToast, resetTransientClientState])
+    await syncPublicConfig(epoch)
+  }, [pushToast, resetTransientClientState, syncPublicConfig])
 
   const acquireLock = useCallback((lockKey: string): symbol | null => {
     if (lockTokensRef.current.has(lockKey)) return null
@@ -590,7 +659,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
             error: new ApiError(401, 'SESSION_CHANGED', '登录状态已变化，请重新登录'),
           }
         }
-        applySyncedState(next, false, session)
+        const prevBeforeApply = stateRef.current
+        const applied = applySyncedState(next, false, session)
+        if (applied && mutation.command.type === 'order') {
+          const cmd = mutation.command
+          const createdMeal =
+            next.meals.find(
+              m =>
+                !prevBeforeApply?.meals.some(pm => pm.id === m.id) &&
+                m.date === cmd.date &&
+                m.slot === cmd.slot &&
+                (m.status === 'requested' || m.status === 'accepted' || m.status === 'confirmed'),
+            ) ??
+            next.meals.find(
+              m =>
+                m.date === cmd.date &&
+                m.slot === cmd.slot &&
+                (m.status === 'requested' || m.status === 'accepted' || m.status === 'confirmed'),
+            )
+          if (createdMeal) {
+            setTonightTargetMealId(createdMeal.id)
+          }
+        }
         if (options.successText) {
           pushToast({ kind: 'success', text: options.successText })
         }
@@ -733,6 +823,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     bootStatus,
     bootError,
     setupRequired,
+    registrationClosed,
+    tonightTargetMealId,
+    clearTonightTargetMealId,
     authNotice,
     state,
     dishStats,
