@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { isChef, isMealActive } from '../lib/domainView'
 import { formatHoursLabel } from '../lib/menuViewState'
 import { useApp } from '../state/AppContext'
@@ -14,6 +23,22 @@ import {
   WishTabIcon,
 } from './Icons'
 import { MemberAvatar } from './MemberAvatar'
+
+type AppShellDockContextValue = {
+  register: () => void
+  unregister: () => void
+}
+
+const AppShellDockContext = createContext<AppShellDockContextValue | null>(null)
+
+export function useAppShellDetailDock(active: boolean) {
+  const ctx = useContext(AppShellDockContext)
+  useLayoutEffect(() => {
+    if (!ctx || !active) return
+    ctx.register()
+    return () => ctx.unregister()
+  }, [ctx, active])
+}
 
 export type ActiveTab = 'menu' | 'tonight' | 'wishes' | 'journal' | 'settings'
 
@@ -39,7 +64,16 @@ export function AppShell({
   const { state, syncIssue, syncNow, tray } = useApp()
   const [keyboardOpen, setKeyboardOpen] = useState(false)
   const [trayAnnouncement, setTrayAnnouncement] = useState('')
+  const [detailDockCount, setDetailDockCount] = useState(0)
   const prevTrayRef = useRef<{ identity: string; count: number; tab: ActiveTab } | null>(null)
+
+  const dockContextValue = useMemo<AppShellDockContextValue>(
+    () => ({
+      register: () => setDetailDockCount(c => c + 1),
+      unregister: () => setDetailDockCount(c => Math.max(0, c - 1)),
+    }),
+    [],
+  )
 
   const activeDishSet = useMemo(
     () => new Set((state?.dishes ?? []).filter(d => !d.archived).map(d => d.id)),
@@ -103,6 +137,8 @@ export function AppShell({
 
   if (!state) return null
 
+  const hasDetailDock = detailDockCount > 0
+  const showFloatingTray = Boolean(floatingTray) && !hasDetailDock
   const activeMealsCount = state.meals.filter(isMealActive).length
   const unfulfilledWishes = state.wishes.filter(w => !w.dishId).length
   const chef = isChef(state)
@@ -136,7 +172,8 @@ export function AppShell({
   }
 
   return (
-    <div className={`app-shell ${keyboardOpen ? 'keyboard-open' : ''}`}>
+    <AppShellDockContext.Provider value={dockContextValue}>
+      <div className={`app-shell ${keyboardOpen ? 'keyboard-open' : ''} ${hasDetailDock ? 'has-detail-dock' : ''}`}>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {trayAnnouncement}
       </span>
@@ -236,9 +273,11 @@ export function AppShell({
           className={`main-canvas ${
             cookMode
               ? 'cook-mode'
-              : trayCount > 0 && floatingTray
-                ? 'with-tray'
-                : ''
+              : hasDetailDock
+                ? 'with-detail-dock'
+                : trayCount > 0 && showFloatingTray
+                  ? 'with-tray'
+                  : ''
           }`}
         >
           {children}
@@ -253,7 +292,7 @@ export function AppShell({
       </div>
 
       {/* 手机端悬浮点单托盘 */}
-      {floatingTray}
+      {showFloatingTray ? floatingTray : null}
 
       {/* 手机端底部 4 Tab 栏 */}
       {!cookMode && (
@@ -283,6 +322,7 @@ export function AppShell({
           })}
         </nav>
       )}
-    </div>
+      </div>
+    </AppShellDockContext.Provider>
   )
 }

@@ -3,7 +3,9 @@ import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Dish, State } from '../contract'
+import { AppShell } from '../src/components/AppShell'
 import { OrderSheet } from '../src/components/OrderSheet'
+import { MobileOrderTray } from '../src/components/OrderTrayBar'
 import { computeAllDishStats } from '../src/lib/domainView'
 import { DishDetailPage } from '../src/pages/DishDetailPage'
 import { MenuPage } from '../src/pages/MenuPage'
@@ -56,6 +58,8 @@ function mockApp(state: State, trayDishIds: string[] = []) {
   const value = {
     state,
     dishStats,
+    syncIssue: 'none' as const,
+    syncNow: vi.fn(),
     tray: { date: '2026-12-16', slot: 'dinner' as const, dishIds: trayDishIds, note: '' },
     toggleTrayDish,
     setTrayDishes: vi.fn(),
@@ -112,7 +116,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-test('DishDetailPage 展示返回菜单、自适应已选操作条与份数预览口径提示（LL-16 / LL-20 / LL-24）', async () => {
+test('DishDetailPage 统一单一点单入口、按有意义字段折行元信息并保留份数预览提示（LL-16 / LL-20 / LL-24）', async () => {
   const dish = makeDish({
     id: 'dish-egg',
     title: '洋葱炒鸡蛋',
@@ -124,29 +128,102 @@ test('DishDetailPage 展示返回菜单、自适应已选操作条与份数预�
     ],
     steps: ['滑蛋炒匀'],
   })
-  const state = makeState({ dishes: [dish] })
+  const fishDish = makeDish({
+    id: 'dish-fish',
+    title: '清蒸鲈鱼',
+    category: '水产',
+    minutes: 18,
+    createdAt: '2026-10-30T08:00:00Z',
+  })
+  const archivedDish = makeDish({
+    id: 'dish-old',
+    title: '老卤牛腩',
+    category: '荤菜',
+    archived: true,
+  })
+  const state = makeState({
+    dishes: [dish, fishDish, archivedDish],
+    meals: [
+      {
+        id: 'meal-1',
+        date: '2026-12-06',
+        slot: 'dinner',
+        by: 'chef',
+        note: '',
+        requestedIds: [fishDish.id],
+        dishIds: [fishDish.id],
+        reply: '',
+        status: 'completed',
+        version: 1,
+        createdAt: '2026-12-06T10:00:00Z',
+        updatedAt: '2026-12-06T12:00:00Z',
+        completedAt: '2026-12-06T12:00:00Z',
+        snapshots: [],
+        shopping: [],
+        memories: [
+          {
+            dishId: fishDish.id,
+            by: 'chef',
+            rating: 5,
+            again: true,
+            note: '鱼很嫩',
+            photo: null,
+            updatedAt: '2026-12-06T13:00:00Z',
+          },
+        ],
+      },
+      {
+        id: 'meal-2',
+        date: '2026-12-14',
+        slot: 'dinner',
+        by: 'chef',
+        note: '',
+        requestedIds: [fishDish.id],
+        dishIds: [fishDish.id],
+        reply: '',
+        status: 'completed',
+        version: 1,
+        createdAt: '2026-12-14T10:00:00Z',
+        updatedAt: '2026-12-14T12:00:00Z',
+        completedAt: '2026-12-14T12:00:00Z',
+        snapshots: [],
+        shopping: [],
+        memories: [],
+      },
+    ],
+  })
   mockApp(state, [dish.id])
   const { host, render } = setupMount()
 
   await render(
-    <DishDetailPage
-      dishId={dish.id}
-      onBack={vi.fn()}
-      onOpenJournalForDish={vi.fn()}
-      onOpenTonight={vi.fn()}
-    />,
+    <AppShell
+      activeTab="menu"
+      onNavigate={vi.fn()}
+      floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
+    >
+      <DishDetailPage
+        dishId={dish.id}
+        onBack={vi.fn()}
+        onOpenJournalForDish={vi.fn()}
+        onOpenTonight={vi.fn()}
+      />
+    </AppShell>,
   )
 
   const backBtn = host.querySelector('.page-topbar button')!
   expect(backBtn.textContent?.trim()).toBe('返回菜单')
 
+  expect(host.querySelector('.floating-tray')).toBeNull()
+  const checkoutButtons = Array.from(host.querySelectorAll('button')).filter(b =>
+    (b.textContent ?? '').includes('去点单'),
+  )
+  expect(checkoutButtons).toHaveLength(1)
+  expect(checkoutButtons[0].textContent).toContain('去点单 · 1 道')
+
   const primaryBtn = host.querySelector<HTMLButtonElement>('.dish-detail-order-primary')
-  const secondaryBtn = host.querySelector<HTMLButtonElement>('.dish-detail-order-secondary')
   expect(primaryBtn).not.toBeNull()
-  expect(primaryBtn!.classList.contains('btn-block')).toBe(false)
-  expect(primaryBtn!.textContent).toContain('已在待点单 · 移出')
-  expect(secondaryBtn).not.toBeNull()
-  expect(secondaryBtn!.textContent).toContain('去点单')
+  expect(primaryBtn!.getAttribute('aria-pressed')).toBe('true')
+  expect(primaryBtn!.textContent).toContain('已选 · 移出')
 
   expect(host.textContent).toContain('份数切换仅用于预览食材与热量换算；实际点单与采购固定按 2 人份')
 
@@ -164,6 +241,53 @@ test('DishDetailPage 展示返回菜单、自适应已选操作条与份数预�
   })
   expect(host.querySelector('.dish-servings-note.is-preview')).toBeNull()
   expect(host.textContent).toContain('2 人份')
+
+  // 切换到未选中菜品时：保留加入待点与单一「去点单 · 1 道」，且「首做 2026-12-06」独立成字段不被拆断
+  await render(
+    <AppShell
+      activeTab="menu"
+      onNavigate={vi.fn()}
+      floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
+    >
+      <DishDetailPage
+        dishId={fishDish.id}
+        onBack={vi.fn()}
+        onOpenJournalForDish={vi.fn()}
+        onOpenTonight={vi.fn()}
+      />
+    </AppShell>,
+  )
+
+  const fishMetaItems = Array.from(host.querySelectorAll('.dish-meta-item')).map(el => el.textContent?.trim())
+  expect(fishMetaItems).toEqual([
+    '水产',
+    '约 18 分钟',
+    '做过 2 次',
+    '首做 2026-12-06',
+    '评分 5',
+    '上架 2026-10-30',
+  ])
+  expect(host.querySelector('.floating-tray')).toBeNull()
+  expect(host.querySelector('.dish-detail-order-primary')?.textContent).toContain('加入待点')
+  expect(host.querySelector('.dish-detail-order-checkout')?.textContent).toContain('去点单 · 1 道')
+
+  // 查看已归档菜品或回到菜单时，全局悬浮托盘立刻恢复
+  await render(
+    <AppShell
+      activeTab="menu"
+      onNavigate={vi.fn()}
+      floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
+    >
+      <DishDetailPage
+        dishId={archivedDish.id}
+        onBack={vi.fn()}
+        onOpenJournalForDish={vi.fn()}
+        onOpenTonight={vi.fn()}
+      />
+    </AppShell>,
+  )
+  expect(host.querySelector('.dish-detail-dock')).toBeNull()
+  expect(host.querySelector('.floating-tray')).not.toBeNull()
 })
 
 test('DishDetailPage 对未分类轻录菜按中国日期显示上架时间、不伪造录入人且无图时不误称凭照片上架（LL-25）', async () => {
@@ -187,8 +311,9 @@ test('DishDetailPage 对未分类轻录菜按中国日期显示上架时间、�
     />,
   )
 
+  const metaItems = Array.from(host.querySelectorAll('.dish-meta-item')).map(el => el.textContent?.trim())
+  expect(metaItems).toEqual(['未分类', '上架 2026-12-16', '还没做过'])
   const text = host.textContent ?? ''
-  expect(text).toContain('未分类 · 上架 2026-12-16 · 还没做过')
   expect(text).not.toContain('录入人')
   expect(text).toContain('先凭菜名上架了，照片、用料、步骤和热量都可以做饭时再补齐')
   expect(text).not.toContain('先凭照片和菜名上架了')

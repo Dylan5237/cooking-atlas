@@ -295,31 +295,155 @@
   object-fit: contain;
 }
 
-.dish-detail-order-bar {
-  margin-top: 14px;
+.dish-meta-wrap {
+  margin-top: 6px;
+  overflow: hidden;
+}
+
+.dish-meta-list {
+  list-style: none;
+  margin: 0 0 0 -14px;
+  padding: 0;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  row-gap: 4px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.dish-meta-item {
+  position: relative;
+  padding-left: 14px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dish-meta-item::before {
+  content: "·";
+  position: absolute;
+  left: 5px;
+  top: 0;
+  color: var(--ink-tertiary);
+  pointer-events: none;
+}
+
+.app-shell:has(.dish-detail-dock) .floating-tray,
+.app-shell.has-detail-dock .floating-tray {
+  display: none;
+}
+
+.main-canvas.with-detail-dock {
+  padding-bottom: calc(144px + var(--safe-bottom));
+}
+
+.dish-detail-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(57px + var(--safe-bottom));
+  z-index: var(--z-tray);
+  padding: 8px calc(var(--space-page-x) + var(--safe-right)) 8px calc(var(--space-page-x) + var(--safe-left));
+  background: rgba(252, 251, 248, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid var(--line-hairline);
+  box-shadow: 0 -6px 20px -12px rgba(35, 29, 24, 0.16);
+}
+
+.dish-detail-dock-inner {
+  display: flex;
   align-items: stretch;
   gap: 8px;
-  max-width: 100%;
+  max-width: 740px;
+  margin: 0 auto;
 }
 
-.dish-detail-order-bar .dish-detail-order-primary {
-  flex: 1 1 160px;
+.dish-detail-dock .dish-detail-order-primary,
+.dish-detail-dock .dish-detail-order-checkout {
   min-width: 0;
-  width: auto;
   min-height: 44px;
   padding: 8px 12px;
-  white-space: normal;
-  text-align: center;
-  line-height: 1.3;
+  font-size: 14px;
+  line-height: 1.25;
 }
 
-.dish-detail-order-bar .dish-detail-order-secondary {
-  flex: 0 1 auto;
-  min-width: 76px;
-  min-height: 44px;
-  padding: 8px 14px;
+.dish-detail-dock .dish-detail-order-primary {
+  flex: 1 1 0;
+}
+
+.dish-detail-dock .dish-detail-order-checkout {
+  flex: 1.2 1 0;
+}
+
+.dish-detail-desktop-tray-note {
+  display: none;
+}
+
+.app-shell.keyboard-open .dish-detail-dock {
+  display: none;
+}
+
+@media (max-width: 359px) {
+  .dish-detail-dock .dish-detail-order-primary,
+  .dish-detail-dock .dish-detail-order-checkout {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 959px) {
+  .app-shell.has-detail-dock ~ .toast-host,
+  .app-shell:has(.dish-detail-dock) ~ .toast-host {
+    bottom: calc(132px + var(--safe-bottom));
+  }
+}
+
+@media (min-width: 960px) {
+  .main-canvas.with-detail-dock {
+    padding: 12px 0 48px;
+  }
+
+  .dish-detail-dock {
+    position: static;
+    margin-top: 16px;
+    padding: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-top: 0;
+    box-shadow: none;
+  }
+
+  .dish-detail-dock-inner {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    max-width: none;
+    margin: 0;
+  }
+
+  .dish-detail-dock .dish-detail-order-primary,
+  .dish-detail-dock .dish-detail-order-checkout {
+    flex: 0 1 auto;
+    min-width: 148px;
+    padding: 0 18px;
+    font-size: 15px;
+  }
+
+  .shell-body:not(.no-aside) .dish-detail-order-checkout {
+    display: none;
+  }
+
+  .shell-body:not(.no-aside) .dish-detail-desktop-tray-note {
+    display: inline-flex;
+    align-items: center;
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
 }
 
 .dish-ingredients-head {

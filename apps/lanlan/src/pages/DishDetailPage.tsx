@@ -21,6 +21,7 @@ import {
   isDishUsedInActiveMeal,
 } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
+import { useAppShellDetailDock } from '../components/AppShell'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DishFallbackCard } from '../components/DishFallbackCard'
 import { EnergySummary } from '../components/EnergySummary'
@@ -92,6 +93,11 @@ export function DishDetailPage({
     () => new Set((state?.pantry ?? []).map(p => p.trim().toLowerCase())),
     [state?.pantry],
   )
+  const activeDishIds = useMemo(
+    () => new Set((state?.dishes ?? []).filter(d => !d.archived).map(d => d.id)),
+    [state?.dishes],
+  )
+  useAppShellDetailDock(Boolean(state && dish && !dish.archived))
 
   if (!state) return null
 
@@ -116,6 +122,8 @@ export function DishDetailPage({
   const favSet = getFavoritesSet(state)
   const isFav = favSet.has(dish.id)
   const isSelected = tray.dishIds.includes(dish.id)
+  const trayCount = tray.dishIds.filter(id => activeDishIds.has(id)).length
+  const slotLabel = tray.slot === 'lunch' ? '午餐' : '晚餐'
   const stats = dishStats.get(dish.id)
   const usedInActiveMeal = isDishUsedInActiveMeal(state, dish.id)
   const archiveBusy = isCommandBusy(`archive:${dish.id}`)
@@ -246,8 +254,14 @@ export function DishDetailPage({
               </span>
             )}
           </div>
-          <div className="tabular" style={{ marginTop: 6, fontSize: 14, color: 'var(--ink-secondary)', overflowWrap: 'anywhere' }}>
-            {detailMetaItems.join(' · ')}
+          <div className="dish-meta-wrap">
+            <ul className="dish-meta-list tabular" aria-label="菜品信息">
+              {detailMetaItems.map((item, idx) => (
+                <li key={`${idx}-${item}`} className="dish-meta-item">
+                  {item}
+                </li>
+              ))}
+            </ul>
           </div>
           {dish.description && (
             <p style={{ margin: '10px 0 0', fontSize: 15, color: 'var(--ink-primary)', lineHeight: 1.65 }}>
@@ -256,27 +270,53 @@ export function DishDetailPage({
           )}
         </div>
 
-        {/* 首屏点单主操作（文档流内，不与底部导航或悬浮托盘重叠） */}
+        {/* 菜品详情唯一点单操作条：手机端吸底占位（与全局托盘互斥），桌面端回文档流 */}
         {!dish.archived && (
-          <div className="dish-detail-order-bar">
-            <button
-              type="button"
-              className={`btn dish-detail-order-primary ${isSelected ? 'btn-olive' : 'btn-primary'}`}
-              aria-pressed={isSelected}
-              onClick={() => toggleTrayDish(dish.id)}
-            >
-              {isSelected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
-              <span>{isSelected ? '已在待点单 · 移出' : '点进今晚菜单'}</span>
-            </button>
-            {isSelected && (
+          <div
+            className={`dish-detail-dock ${trayCount > 0 ? 'has-tray' : ''}`}
+            role="region"
+            aria-label="当前菜品点单操作"
+          >
+            <div className="dish-detail-dock-inner">
               <button
                 type="button"
-                className="btn btn-secondary dish-detail-order-secondary"
-                onClick={onOpenTonight}
+                className={`btn dish-detail-order-primary ${
+                  isSelected
+                    ? 'btn-olive'
+                    : trayCount > 0
+                      ? 'btn-secondary'
+                      : 'btn-primary'
+                }`}
+                aria-pressed={isSelected}
+                aria-label={isSelected ? `已选「${dish.title}」，点击移出待点单` : `将「${dish.title}」加入待点单`}
+                onClick={() => toggleTrayDish(dish.id)}
               >
-                去点单
+                {isSelected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
+                <span>
+                  {isSelected
+                    ? '已选 · 移出'
+                    : trayCount > 0
+                      ? '加入待点'
+                      : '点进今晚菜单'}
+                </span>
               </button>
-            )}
+              {trayCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary dish-detail-order-checkout tabular"
+                    aria-label={`去点单，待点单已选 ${trayCount} 道（${slotLabel}）`}
+                    onClick={onOpenTonight}
+                  >
+                    <span>去点单 · {trayCount} 道</span>
+                    <ChevronRightIcon size={15} />
+                  </button>
+                  <span className="dish-detail-desktop-tray-note tabular">
+                    待点餐牌已选 {trayCount} 道（{slotLabel}）
+                  </span>
+                </>
+              )}
+            </div>
           </div>
         )}
 

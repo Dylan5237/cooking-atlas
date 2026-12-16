@@ -90,10 +90,11 @@ export function DesktopOrderAside({
   const archivedDishCount = state.dishes.filter(d => d.archived).length
   const activeMeals = state.meals.filter(isMealActive)
   const chef = isChef(state)
+  const slotLabel = tray.slot === 'lunch' ? '午餐' : '晚餐'
 
   const subtitleText =
     selectedDishes.length > 0
-      ? `已挑 ${selectedDishes.length} 道菜`
+      ? `已选 ${selectedDishes.length} 道 · ${slotLabel}`
       : activeDishCount === 0
         ? '餐牌还没有在架菜品'
         : '从左侧菜牌点 + 加入'
