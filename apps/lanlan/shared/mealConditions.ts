@@ -175,7 +175,10 @@ export function parseConstraints(text: string): RecommendConstraints {
     const match = avoidMatches[i]
     const start = (match.index ?? 0) + match[0].length
     const end = avoidMatches[i + 1]?.index ?? working.length
+    // 「忌口：鸡蛋 和 大蒜」里的排版空格不应截断清单，换行仍可结束一条要求。
     const raw = working.slice(start, end)
+      .replace(/^[ \t]*[:：]?[ \t]*/, '')
+      .replace(/[ \t]*([和跟与及、])[ \t]*/g, '$1')
     const stopIndex = raw.search(avoidStop)
     const head = stopIndex >= 0 ? raw.slice(0, stopIndex) : raw
     for (const piece of head.split(/和|跟|与|及|、/)) {

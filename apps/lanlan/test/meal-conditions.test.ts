@@ -87,6 +87,9 @@ describe('配餐自然语言条件（共享纯 TS 规则）', () => {
     expect(repeated.avoidTerms.some(term => term.includes('也不'))).toBe(false)
 
     expect(parseConstraints('不吃鸡蛋和大蒜').avoidTerms).toEqual(['鸡蛋', '大蒜'])
+    expect(parseConstraints('不吃 鸡蛋').avoidTerms).toEqual(['鸡蛋'])
+    expect(parseConstraints('忌口： 鸡蛋 和 大蒜 、 香菜 清淡一点').avoidTerms).toEqual(['鸡蛋', '大蒜', '香菜'])
+    expect(parseConstraints('不吃 鸡蛋\n想吃清淡点').avoidTerms).toEqual(['鸡蛋'])
     expect(parseConstraints('不吃鸡蛋也不吃辣').avoidTerms).toEqual(['鸡蛋', '辣'])
 
     const light = parseConstraints('今天不吃鸡蛋，想吃清淡点')
