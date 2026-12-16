@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi, type Mock } from 'vitest'
 import type { Command, Dish, State } from '../contract'
@@ -74,6 +74,59 @@ function setApp(options: {
   return { executeCommand, pushToast }
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function setBusyApp(options: {
+  state: State
+  execute: (command: Command, options?: unknown) => Promise<CommandOutcome>
+}) {
+  let setBusyKey: ((key: string | null) => void) | null = null
+  const pushToast = vi.fn()
+  const executeCommand = vi.fn<ExecuteCommandFn>(async (command, commandOptions) => {
+    const key = (commandOptions as { lockKey?: string } | undefined)?.lockKey ?? command.type
+    setBusyKey?.(key)
+    try {
+      return await options.execute(command, commandOptions)
+    } finally {
+      setBusyKey?.(null)
+    }
+  })
+  vi.mocked(useApp).mockImplementation(() => {
+    const [busyKey, setBusy] = useState<string | null>(null)
+    setBusyKey = setBusy
+    return {
+      state: options.state,
+      isOnline: true,
+      executeCommand,
+      isCommandBusy: (key: string) => busyKey === key,
+      pushToast,
+    } as unknown as ReturnType<typeof useApp>
+  })
+  return { executeCommand, pushToast }
+}
+
+function lockFieldset(host: HTMLElement): HTMLFieldSetElement {
+  const fieldset = host.querySelector<HTMLFieldSetElement>('.drawer-body > fieldset')
+  if (!fieldset) throw new Error('未找到抽屉内容锁')
+  return fieldset
+}
+
+async function pressEscape() {
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    )
+  })
+}
+
 const mounted: { root: Root; host: HTMLElement }[] = []
 
 function setupRender() {
@@ -133,7 +186,7 @@ function dialog(host: HTMLElement): HTMLElement {
 }
 
 function ingredientRows(host: HTMLElement): Element[] {
-  return Array.from(host.querySelectorAll('fieldset'))
+  return Array.from(host.querySelectorAll('fieldset[data-row-key]'))
 }
 
 function rowInput(row: Element, kind: 'name' | 'qty' | 'unit' | 'note'): HTMLInputElement {
@@ -637,4 +690,156 @@ test('编辑草稿跨关闭重开保留原基线版本，服务端已更新时�
     dish: { title: '本地修改' },
   })
   expect(dialog(host).textContent).toContain('v3')
+})
+
+test('编辑保存等待落库期间锁住内容、关闭与重复提交，成功后仍正常关闭并清除草稿', async () => {
+  const dish = makeDish({
+    id: 'dish-edit',
+    title: '番茄滑蛋',
+    description: '初始描述',
+    version: 2,
+  })
+  const pending = deferred<CommandOutcome>()
+  const { executeCommand } = setBusyApp({
+    state: makeState({ dishes: [dish] }),
+    execute: () => pending.promise,
+  })
+  const { host, render, onClose, onSaved } = setupRender()
+
+  await render({ mode: 'edit', dishId: dish.id })
+  await ensureDetailsOpen(host)
+  const desc = host.querySelector<HTMLTextAreaElement>('#dish-desc')!
+  await typeInto(desc, '原来描述')
+  const draftKey = 'lanlan:v2:home:chef:draft:dish:edit:dish-edit'
+  expect(JSON.parse(localStorage.getItem(draftKey)!).form.description).toBe('原来描述')
+
+  await clickEl(buttonWithText(host, '保存修改'))
+
+  expect(executeCommand).toHaveBeenCalledTimes(1)
+  expect(buttonWithText(host, '正在保存…').disabled).toBe(true)
+  expect(lockFieldset(host).disabled).toBe(true)
+  expect(desc.matches(':disabled')).toBe(true)
+  expect(host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.disabled).toBe(true)
+  expect(JSON.parse(localStorage.getItem(draftKey)!).form.description).toBe('原来描述')
+
+  await clickEl(buttonWithText(host, '收起'))
+  await clickEl(host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!)
+  await clickEl(host.querySelector<HTMLElement>('.drawer-backdrop')!)
+  await clickEl(buttonWithText(host, '正在保存…'))
+  await pressEscape()
+
+  expect(executeCommand).toHaveBeenCalledTimes(1)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(executeCommand.mock.calls[0][0]).toMatchObject({
+    type: 'editDish',
+    id: 'dish-edit',
+    version: 2,
+    dish: { description: '原来描述' },
+  })
+
+  await act(async () => {
+    pending.resolve({
+      ok: true,
+      state: makeState({ dishes: [{ ...dish, version: 3 }], revision: 13 }),
+    })
+    await pending.promise
+  })
+
+  expect(onSaved).toHaveBeenCalledWith('dish-edit', false)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem(draftKey)).toBeNull()
+})
+
+test('编辑保存失败后解锁并可继续编辑重试，草稿保持不丢', async () => {
+  const dish = makeDish({
+    id: 'dish-edit',
+    title: '番茄滑蛋',
+    description: '初始描述',
+    version: 2,
+  })
+  const pending = deferred<CommandOutcome>()
+  const execute = vi
+    .fn<ExecuteCommandFn>()
+    .mockImplementationOnce(() => pending.promise)
+    .mockImplementationOnce(async () => ({
+      ok: true,
+      state: makeState({ dishes: [{ ...dish, version: 3 }], revision: 13 }),
+    }))
+  const { executeCommand } = setBusyApp({ state: makeState({ dishes: [dish] }), execute })
+  const { host, render, onClose, onSaved } = setupRender()
+
+  await render({ mode: 'edit', dishId: dish.id })
+  await ensureDetailsOpen(host)
+  const desc = host.querySelector<HTMLTextAreaElement>('#dish-desc')!
+  await typeInto(desc, '原来描述')
+  const draftKey = 'lanlan:v2:home:chef:draft:dish:edit:dish-edit'
+
+  await clickEl(buttonWithText(host, '保存修改'))
+  expect(lockFieldset(host).disabled).toBe(true)
+  await pressEscape()
+  expect(onClose).not.toHaveBeenCalled()
+
+  await act(async () => {
+    pending.resolve({
+      ok: false,
+      error: new ApiError(0, 'TIMEOUT', '请求超时，请检查网络后重试'),
+    })
+    await pending.promise
+  })
+
+  expect(onClose).not.toHaveBeenCalled()
+  expect(lockFieldset(host).disabled).toBe(false)
+  expect(desc.matches(':disabled')).toBe(false)
+  expect(desc.value).toBe('原来描述')
+  expect(dialog(host).textContent).toContain('请求超时')
+  expect(JSON.parse(localStorage.getItem(draftKey)!).form.description).toBe('原来描述')
+
+  await typeInto(desc, '失败后重试内容')
+  await clickEl(buttonWithText(host, '保存修改'))
+
+  expect(executeCommand).toHaveBeenCalledTimes(2)
+  expect(executeCommand.mock.calls[1][0]).toMatchObject({
+    type: 'editDish',
+    id: 'dish-edit',
+    version: 2,
+    dish: { description: '失败后重试内容' },
+  })
+  expect(onSaved).toHaveBeenCalledWith('dish-edit', false)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem(draftKey)).toBeNull()
+})
+
+test('新建菜保存等待落库期间同样锁住输入、关闭与重复提交，成功后上架关闭', async () => {
+  const pending = deferred<CommandOutcome>()
+  const { executeCommand } = setBusyApp({
+    state: makeState(),
+    execute: () => pending.promise,
+  })
+  const { host, render, onClose, onSaved } = setupRender()
+
+  await render({ mode: 'create' })
+  const title = host.querySelector<HTMLInputElement>('#dish-title-input')!
+  await typeInto(title, '清炒时蔬')
+  await clickEl(buttonWithText(host, '直接上架'))
+
+  expect(executeCommand).toHaveBeenCalledTimes(1)
+  expect(lockFieldset(host).disabled).toBe(true)
+  expect(title.matches(':disabled')).toBe(true)
+  await clickEl(host.querySelector<HTMLElement>('.drawer-backdrop')!)
+  await pressEscape()
+  await clickEl(buttonWithText(host, '正在保存…'))
+  expect(executeCommand).toHaveBeenCalledTimes(1)
+  expect(onClose).not.toHaveBeenCalled()
+
+  const created = makeDish({ id: 'new-dish', title: '清炒时蔬' })
+  await act(async () => {
+    pending.resolve({
+      ok: true,
+      state: makeState({ dishes: [created], revision: 13 }),
+    })
+    await pending.promise
+  })
+  expect(onSaved).toHaveBeenCalledWith('new-dish', true)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem('lanlan:v2:home:chef:draft:dish:create')).toBeNull()
 })

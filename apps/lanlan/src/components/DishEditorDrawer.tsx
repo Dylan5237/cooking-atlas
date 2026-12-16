@@ -649,6 +649,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   }
 
   async function handleSave(overrideVersion?: number) {
+    if (saving) return
     setFormError(null)
     setValidationAttempted(true)
     if (!target || !state) return
@@ -839,7 +840,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   }
 
   function handleAdoptLatest() {
-    if (!conflictDish || !target || !state) return
+    if (saving || !conflictDish || !target || !state) return
     const identity = storageIdentityOf(state)
     const suffix = draftSuffix(target)
     const key = scopedStorageKey(identity, suffix)
@@ -967,7 +968,8 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   return (
     <Drawer
       open={Boolean(target)}
-      onClose={() => { if (!saving) onClose() }}
+      onClose={onClose}
+      busy={saving}
       title={drawerTitle}
       subtitle={
         isEdit

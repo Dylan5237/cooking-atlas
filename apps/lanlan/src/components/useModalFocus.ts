@@ -9,10 +9,15 @@ let savedOverflow: string | null = null
 const FOCUSABLE =
   'a[href], area[href], button, input, select, textarea, iframe, object, embed, summary, [tabindex], [contenteditable]:not([contenteditable="false"])'
 
+function isDisabledControl(el: HTMLElement): boolean {
+  if ((el as HTMLButtonElement).disabled) return true
+  return typeof el.matches === 'function' && el.matches(':disabled')
+}
+
 function focusableIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(el => {
     if (el.tabIndex < 0) return false
-    if ((el as HTMLButtonElement).disabled) return false
+    if (isDisabledControl(el)) return false
     if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false
     if (el instanceof HTMLInputElement && el.type === 'hidden') return false
     return true
@@ -21,7 +26,7 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
 
 function canRestore(el: HTMLElement): boolean {
   if (!el.isConnected) return false
-  if ((el as HTMLButtonElement).disabled) return false
+  if (isDisabledControl(el)) return false
   if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false
   return true
 }

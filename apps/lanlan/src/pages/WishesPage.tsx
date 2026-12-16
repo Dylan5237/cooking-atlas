@@ -63,6 +63,7 @@ export function WishesPage({ onOpenDish }: Props) {
 
   async function handleAddWish(e: React.FormEvent) {
     e.preventDefault()
+    if (wishBusy) return
     setError(null)
     const cleanTitle = title.trim()
     if (!cleanTitle) {
@@ -295,11 +296,17 @@ export function WishesPage({ onOpenDish }: Props) {
       <Drawer
         open={wishOpen}
         onClose={() => setWishOpen(false)}
+        busy={wishBusy}
         title="许个想吃的愿"
         subtitle="写下菜名就行，也可以附上做法来源或馋的理由"
         footer={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => setWishOpen(false)}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={wishBusy}
+              onClick={() => setWishOpen(false)}
+            >
               取消
             </button>
             <button

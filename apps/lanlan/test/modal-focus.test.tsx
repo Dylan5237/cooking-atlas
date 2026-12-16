@@ -63,12 +63,14 @@ function renderApp(options: { initialDrawer?: boolean; initialConfirm?: boolean;
   const calls = {
     drawerClose: 0,
     closedVersion: -1,
+    drawerFooter: 0,
     confirmCancel: 0,
     confirmConfirm: 0,
     lightboxClose: 0,
   }
   let set!: {
     drawerOpen: (value: boolean) => void
+    drawerBusy: (value: boolean) => void
     confirmOpen: (value: boolean) => void
     busy: (value: boolean) => void
     lightboxSrc: (value: string | null) => void
@@ -79,6 +81,7 @@ function renderApp(options: { initialDrawer?: boolean; initialConfirm?: boolean;
 
   function App() {
     const [drawerOpen, setDrawerOpen] = useState(options.initialDrawer ?? false)
+    const [drawerBusy, setDrawerBusy] = useState(false)
     const [confirmOpen, setConfirmOpen] = useState(options.initialConfirm ?? false)
     const [busy, setBusy] = useState(options.initialBusy ?? false)
     const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
@@ -88,6 +91,7 @@ function renderApp(options: { initialDrawer?: boolean; initialConfirm?: boolean;
 
     set = {
       drawerOpen: setDrawerOpen,
+      drawerBusy: setDrawerBusy,
       confirmOpen: setConfirmOpen,
       busy: setBusy,
       lightboxSrc: setLightboxSrc,
@@ -117,7 +121,17 @@ function renderApp(options: { initialDrawer?: boolean; initialConfirm?: boolean;
               calls.closedVersion = version
               setDrawerOpen(false)
             }}
-            footer={<button type="button">保存菜单</button>}
+            busy={drawerBusy}
+            footer={
+              <button
+                type="button"
+                onClick={() => {
+                  calls.drawerFooter += 1
+                }}
+              >
+                保存菜单
+              </button>
+            }
           >
             <input aria-label="搜索菜名" />
             <button type="button">选这道</button>
@@ -174,6 +188,7 @@ function renderApp(options: { initialDrawer?: boolean; initialConfirm?: boolean;
   return {
     calls,
     setDrawerOpen: run((value: boolean) => set.drawerOpen(value)),
+    setDrawerBusy: run((value: boolean) => set.drawerBusy(value)),
     setConfirmOpen: run((value: boolean) => set.confirmOpen(value)),
     setBusy: run((value: boolean) => set.busy(value)),
     setLightboxSrc: run((value: string | null) => set.lightboxSrc(value)),
@@ -494,4 +509,51 @@ test('React StrictMode 下焦点陷阱、滚动锁与焦点还原保持正确', 
   pressKey('Escape')
   expect(active()).toBe(trigger)
   expect(document.body.style.overflow).toBe('')
+})
+
+test('Drawer 忙碌时阻止内容交互、遮罩/Esc/关闭与重复提交，Tab 跳过禁用控件，解除后焦点仍正常还原', () => {
+  document.body.style.overflow = 'auto'
+  const app = renderApp()
+  const trigger = byLabel(document, '帮我配一桌')
+  focus(trigger)
+  click(trigger)
+  const input = document.querySelector<HTMLInputElement>('[aria-label="搜索菜名"]')!
+  focus(input)
+
+  app.setDrawerBusy(true)
+  const lock = document.querySelector<HTMLFieldSetElement>('.drawer-body > fieldset')!
+  expect(lock.disabled).toBe(true)
+  expect(input.matches(':disabled')).toBe(true)
+  expect(byLabel(document, '关闭').disabled).toBe(true)
+
+  click(byLabel(document, '关闭'))
+  click(document.querySelector<HTMLElement>('.drawer-backdrop')!)
+  click(byLabel(document, '保存菜单'))
+  pressKey('Escape')
+  expect(app.calls.drawerClose).toBe(0)
+  expect(app.calls.drawerFooter).toBe(0)
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(document.body.style.overflow).toBe('hidden')
+
+  const keyEvent = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
+  const inputEvent = new Event('input', { bubbles: true, cancelable: true })
+  act(() => {
+    input.dispatchEvent(keyEvent)
+    input.dispatchEvent(inputEvent)
+  })
+  expect(keyEvent.defaultPrevented).toBe(true)
+  expect(inputEvent.defaultPrevented).toBe(true)
+
+  pressKey('Tab')
+  expect(inside(active(), '[role="dialog"]')).toBe(true)
+
+  app.setDrawerBusy(false)
+  expect(lock.disabled).toBe(false)
+  expect(input.matches(':disabled')).toBe(false)
+  focus(input)
+  pressKey('Escape')
+  expect(app.calls.drawerClose).toBe(1)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.body.style.overflow).toBe('auto')
+  expect(active()).toBe(trigger)
 })

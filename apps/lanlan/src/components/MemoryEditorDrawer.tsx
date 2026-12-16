@@ -297,7 +297,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   const busy = isCommandBusy(`memory:${meal.id}`) || savingAll
 
   function patchCurrentDraft(patch: Partial<Omit<DishMemoryDraft, 'baseVersion' | 'baseline'>>) {
-    if (!currentId || !meal || !state) return
+    if (!currentId || !meal || !state || busy) return
     setSavedBanner(null)
     setFormError(null)
     setDraftsByDish(prev => {
@@ -318,7 +318,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   }
 
   function handleSwitchDish(nextDishId: string) {
-    if (nextDishId === currentId) return
+    if (busy || nextDishId === currentId) return
     if (uploading) {
       setFormError('图片还在上传中，等传完再切换菜品')
       return
@@ -463,7 +463,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   }
 
   async function handleSaveCurrent() {
-    if (!currentId || !meal) return
+    if (busy || !currentId || !meal) return
     setFormError(null)
     setConflictNotice(null)
     if (uploading) {
@@ -474,7 +474,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   }
 
   async function handleSaveAllAndMaybeClose(closeAfter: boolean) {
-    if (!meal || !state) return
+    if (busy || !meal || !state) return
     setFormError(null)
     setConflictNotice(null)
     if (uploading) {
@@ -551,6 +551,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   }
 
   function requestCloseDrawer() {
+    if (busy) return
     if (uploading) {
       setFormError('图片还在上传中，等传完再收起')
       return
@@ -564,11 +565,13 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   }
 
   function handleStashAndClose() {
+    if (busy) return
     setCloseGuardOpen(false)
     onClose()
   }
 
   function handleDiscardAndClose() {
+    if (busy) return
     draftGuardRef.current = emptyDraftWriteGuard()
     loadedSessionRef.current = null
     setDraftsByDish({})
@@ -617,6 +620,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
     <Drawer
       open={Boolean(target)}
       onClose={requestCloseDrawer}
+      busy={busy}
       title={`${meal.date} ${slotLabel} · 餐后记事`}
       subtitle="每人每道菜各自保留一条记忆，切换菜品会暂存未保存输入"
       footer={

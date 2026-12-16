@@ -98,6 +98,7 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
   }
 
   async function handleSubmit() {
+    if (busy) return
     setFormError(null)
     setConflictNotice(null)
     if (selectedDishes.length === 0) {
@@ -136,11 +137,12 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
     <Drawer
       open={open}
       onClose={onClose}
+      busy={busy}
       title="核对这桌点单"
       subtitle="同一天同餐期同时只安排一桌"
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>
             继续挑菜
           </button>
           <button

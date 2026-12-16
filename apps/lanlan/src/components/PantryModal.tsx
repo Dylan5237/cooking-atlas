@@ -77,6 +77,7 @@ export function PantryModal({ open, onClose }: Props) {
   }
 
   async function handleSave() {
+    if (saving) return
     setError(null)
     const clean = Array.from(new Set(items.map(i => i.trim()).filter(Boolean)))
     const res = await executeCommand(
@@ -91,11 +92,12 @@ export function PantryModal({ open, onClose }: Props) {
     <Drawer
       open={open}
       onClose={onClose}
+      busy={saving}
       title="家里常备食材"
       subtitle="确认采购清单时会自动核对这些常备料（双方都能更新）"
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-secondary" disabled={saving} onClick={onClose}>
             取消
           </button>
           <button

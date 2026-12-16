@@ -7,12 +7,21 @@ type Props = {
   title: string
   subtitle?: string
   onClose: () => void
+  busy?: boolean
   footer?: ReactNode
   children: ReactNode
 }
 
-export function Drawer({ open, title, subtitle, onClose, footer, children }: Props) {
-  const { dialogRef, panelRef } = useModalFocus(open, onClose)
+export function Drawer({ open, title, subtitle, onClose, busy = false, footer, children }: Props) {
+  const requestClose = () => {
+    if (!busy) onClose()
+  }
+  const { dialogRef, panelRef } = useModalFocus(open, requestClose)
+  const blockWhileBusy = (e: React.SyntheticEvent) => {
+    if (!busy) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
 
   if (!open) return null
 
@@ -24,10 +33,24 @@ export function Drawer({ open, title, subtitle, onClose, footer, children }: Pro
       aria-modal="true"
       aria-label={title}
       onClick={e => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget) requestClose()
       }}
     >
-      <div ref={panelRef} tabIndex={-1} className="drawer-panel">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="drawer-panel"
+        onClickCapture={blockWhileBusy}
+        onKeyDownCapture={blockWhileBusy}
+        onBeforeInputCapture={blockWhileBusy}
+        onInputCapture={blockWhileBusy}
+        onChangeCapture={blockWhileBusy}
+        onSubmitCapture={blockWhileBusy}
+        onPasteCapture={blockWhileBusy}
+        onDropCapture={blockWhileBusy}
+        onCompositionStartCapture={blockWhileBusy}
+        onCompositionEndCapture={blockWhileBusy}
+      >
         <div className="drawer-header">
           <div style={{ minWidth: 0 }}>
             <h2 className="drawer-title">{title}</h2>
@@ -41,12 +64,27 @@ export function Drawer({ open, title, subtitle, onClose, footer, children }: Pro
             type="button"
             className="icon-btn"
             aria-label="关闭"
-            onClick={onClose}
+            disabled={busy}
+            onClick={requestClose}
           >
             <CloseIcon size={20} />
           </button>
         </div>
-        <div className="drawer-body">{children}</div>
+        <div className="drawer-body">
+          {/* 原生禁用容器常驻，busy 切换不重挂载子树；display: contents 不改变普通编辑布局 */}
+          <fieldset
+            disabled={busy}
+            style={{
+              display: 'contents',
+              border: 0,
+              padding: 0,
+              margin: 0,
+              minWidth: 0,
+            }}
+          >
+            {children}
+          </fieldset>
+        </div>
         {footer && <div className="drawer-footer">{footer}</div>}
       </div>
     </div>

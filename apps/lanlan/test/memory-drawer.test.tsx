@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
 import { MemoryEditorDrawer } from '../src/components/MemoryEditorDrawer'
@@ -155,6 +155,7 @@ async function openMemoryDrawer(
   state: State,
   executeCommand: unknown,
   target: { mealId: string; dishId?: string } = { mealId: state.meals[0].id },
+  helperOptions: { trackBusy?: boolean; onClose?: () => void } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = executeCommand as (
@@ -162,34 +163,47 @@ async function openMemoryDrawer(
     options?: unknown,
   ) => Promise<CommandOutcome>
   let currentState = state
+  let setBusyKey: ((key: string | null) => void) | null = null
   const syncedExecute = async (command: Command, options?: unknown) => {
-    const outcome = await original(command, options)
-    if (outcome.ok) {
-      currentState = outcome.state
-    } else if (
-      outcome.conflict &&
-      outcome.latestState &&
-      outcome.latestState.id === currentState.id &&
-      outcome.latestState.me.id === currentState.me.id
-    ) {
-      currentState = outcome.latestState
+    const lockKey =
+      (options as { lockKey?: string } | undefined)?.lockKey ?? command.type
+    if (helperOptions.trackBusy) setBusyKey?.(lockKey)
+    try {
+      const outcome = await original(command, options)
+      if (outcome.ok) {
+        currentState = outcome.state
+      } else if (
+        outcome.conflict &&
+        outcome.latestState &&
+        outcome.latestState.id === currentState.id &&
+        outcome.latestState.me.id === currentState.me.id
+      ) {
+        currentState = outcome.latestState
+      }
+      return outcome
+    } finally {
+      if (helperOptions.trackBusy) setBusyKey?.(null)
     }
-    return outcome
   }
-  vi.mocked(useApp).mockImplementation(
-    () =>
-      ({
-        state: currentState,
-        executeCommand: syncedExecute,
-        isCommandBusy: () => false,
-        openLightbox: vi.fn(),
-      }) as unknown as ReturnType<typeof useApp>,
-  )
+  vi.mocked(useApp).mockImplementation(() => {
+    const [busyKey, setBusy] = useState<string | null>(null)
+    setBusyKey = setBusy
+    return {
+      state: currentState,
+      executeCommand: syncedExecute,
+      isCommandBusy: (key: string) => (helperOptions.trackBusy ? busyKey === key : false),
+      openLightbox: vi.fn(),
+    } as unknown as ReturnType<typeof useApp>
+  })
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   const render = (nextTarget: { mealId: string; dishId?: string } | null) =>
-    act(async () => root.render(<MemoryEditorDrawer target={nextTarget} onClose={() => {}} />))
+    act(async () =>
+      root.render(
+        <MemoryEditorDrawer target={nextTarget} onClose={helperOptions.onClose ?? (() => {})} />,
+      ),
+    )
   await render(null)
   await render(target)
   return {
@@ -232,6 +246,31 @@ function storedMemoryDrafts(): Record<
 > {
   const raw = localStorage.getItem(draftKey)
   return raw ? JSON.parse(raw) : {}
+}
+
+
+function memoryDeferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function memoryLockFieldset(host: HTMLElement): HTMLFieldSetElement {
+  const fieldset = host.querySelector<HTMLFieldSetElement>('.drawer-body > fieldset')
+  if (!fieldset) throw new Error('missing drawer lock fieldset')
+  return fieldset
+}
+
+async function pressEscapeInMemory() {
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    )
+  })
 }
 
 test('两人同时给同一道菜写记忆：后到端明确版本冲突后按最新版本自动补交一次', async () => {
@@ -520,6 +559,181 @@ test.each([
     expect(host.textContent).toContain('餐后记录刚刚在另一端更新过')
     expect(host.querySelector<HTMLTextAreaElement>('#memory-note-input')!.value).toBe('保留我的输入')
     expect(storedMemoryDrafts().soup.note).toBe('保留我的输入')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('餐后记忆保存等待落库期间锁住内容、切换、关闭与重复提交，成功后保留已保存结果', async () => {
+  const onClose = vi.fn()
+  const pending = memoryDeferred<CommandOutcome>()
+  const saved = appState({
+    version: 6,
+    memories: [memoryEntry({ by: 'chef', dishId: 'soup', note: '今晚很鲜', rating: 5 })],
+  })
+  const executeCommand = vi
+    .fn()
+    .mockImplementationOnce(() => pending.promise)
+    .mockImplementationOnce(async () => ({ ok: true, state: saved }))
+  const { host, cleanup } = await openMemoryDrawer(
+    appState(),
+    executeCommand,
+    { mealId: 'dinner', dishId: 'soup' },
+    { trackBusy: true, onClose },
+  )
+  try {
+    await typeMemoryNote(host, '今晚很鲜')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="5 分"]')!.click())
+    await clickMemoryButton(host, '保存这道记忆')
+
+    expect(executeCommand).toHaveBeenCalledTimes(1)
+    expect(memoryLockFieldset(host).disabled).toBe(true)
+    const note = host.querySelector<HTMLTextAreaElement>('#memory-note-input')!
+    expect(note.matches(':disabled')).toBe(true)
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="4 分"]')!.matches(':disabled')).toBe(true)
+    const riceTab = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(el =>
+      el.textContent?.includes('米饭'),
+    )!
+    expect(riceTab.matches(':disabled')).toBe(true)
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.disabled).toBe(true)
+
+    await act(async () => {
+      host.querySelector<HTMLElement>('.drawer-backdrop')!.click()
+      host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click()
+      const saveAgain = [...host.querySelectorAll<HTMLButtonElement>('button')].find(el =>
+        el.textContent?.includes('正在保存…'),
+      )!
+      saveAgain.click()
+      buttonByText(host, '收起').click()
+    })
+    await pressEscapeInMemory()
+
+    expect(executeCommand).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(executeCommand.mock.calls[0][0]).toMatchObject({
+      type: 'memory',
+      id: 'dinner',
+      version: 5,
+      dishId: 'soup',
+      note: '今晚很鲜',
+      rating: 5,
+    })
+
+    await act(async () => {
+      pending.resolve({ ok: true, state: saved })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    expect(onClose).not.toHaveBeenCalled()
+    expect(memoryLockFieldset(host).disabled).toBe(false)
+    expect(note.matches(':disabled')).toBe(false)
+    expect(host.textContent).toContain('已保存「排骨汤」')
+    expect(localStorage.getItem(draftKey)).toBeNull()
+  } finally {
+    await cleanup()
+  }
+})
+
+test('餐后记忆保存失败后解锁并保留草稿，可继续修改重试', async () => {
+  const onClose = vi.fn()
+  const pending = memoryDeferred<CommandOutcome>()
+  const executeCommand = vi
+    .fn()
+    .mockImplementationOnce(() => pending.promise)
+    .mockImplementationOnce(async () => ({
+      ok: true,
+      state: appState({
+        version: 6,
+        memories: [memoryEntry({ by: 'chef', dishId: 'soup', note: '失败后重试', rating: 3 })],
+      }),
+    }))
+  const { host, cleanup } = await openMemoryDrawer(
+    appState(),
+    executeCommand,
+    { mealId: 'dinner', dishId: 'soup' },
+    { trackBusy: true, onClose },
+  )
+  try {
+    await typeMemoryNote(host, '失败后重试')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="3 分"]')!.click())
+    await clickMemoryButton(host, '保存这道记忆')
+    expect(memoryLockFieldset(host).disabled).toBe(true)
+    await pressEscapeInMemory()
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve({
+        ok: false,
+        error: new ApiError(0, 'TIMEOUT', '请求超时，请检查网络后重试'),
+      })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
+    expect(onClose).not.toHaveBeenCalled()
+    expect(memoryLockFieldset(host).disabled).toBe(false)
+    const note = host.querySelector<HTMLTextAreaElement>('#memory-note-input')!
+    expect(note.matches(':disabled')).toBe(false)
+    expect(note.value).toBe('失败后重试')
+    expect(host.textContent).toContain('请求超时')
+    expect(storedMemoryDrafts().soup.note).toBe('失败后重试')
+
+    await clickMemoryButton(host, '保存这道记忆')
+    expect(executeCommand).toHaveBeenCalledTimes(2)
+    expect(executeCommand.mock.calls[1][0]).toMatchObject({
+      type: 'memory',
+      dishId: 'soup',
+      note: '失败后重试',
+      rating: 3,
+    })
+    expect(localStorage.getItem(draftKey)).toBeNull()
+  } finally {
+    await cleanup()
+  }
+})
+
+test('餐后记忆保存全部并收起等待期间不可误操作，成功后仍正常收起', async () => {
+  const onClose = vi.fn()
+  const pending = memoryDeferred<CommandOutcome>()
+  const executeCommand = vi.fn().mockImplementationOnce(() => pending.promise)
+  const { host, cleanup } = await openMemoryDrawer(
+    appState(),
+    executeCommand,
+    { mealId: 'dinner', dishId: 'soup' },
+    { trackBusy: true, onClose },
+  )
+  try {
+    await typeMemoryNote(host, '两道都存')
+    await clickMemoryButton(host, '收起')
+    expect(host.textContent).toContain('还有未保存的记录')
+    await clickMemoryButton(host, '保存全部并收起')
+
+    expect(executeCommand).toHaveBeenCalledTimes(1)
+    expect(memoryLockFieldset(host).disabled).toBe(true)
+    const guardButton = buttonByText(host, '暂存草稿先收起')
+    expect(guardButton.matches(':disabled')).toBe(true)
+    expect(buttonByText(host, '不保存，放弃改动').matches(':disabled')).toBe(true)
+    await act(async () => {
+      host.querySelector<HTMLElement>('.drawer-backdrop')!.click()
+      host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click()
+      guardButton.click()
+      buttonByText(host, '正在保存…').click()
+    })
+    await pressEscapeInMemory()
+    expect(executeCommand).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve({
+        ok: true,
+        state: appState({
+          version: 6,
+          memories: [memoryEntry({ by: 'chef', dishId: 'soup', note: '两道都存' })],
+        }),
+      })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem(draftKey)).toBeNull()
   } finally {
     await cleanup()
   }

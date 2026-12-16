@@ -763,6 +763,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
 
   async function handleSaveAdjust(options: { andConfirm?: boolean } = {}) {
     if (!meal) return
+    if (isCommandBusy(`adjust:${meal.id}`) || isCommandBusy(`confirm:${meal.id}`)) return
     setAdjustError(null)
     setAdjustConflict(null)
 
@@ -1876,6 +1877,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
         <Drawer
           open={adjustOpen}
           onClose={requestCloseAdjustDrawer}
+          busy={adjustBusy || confirmBusy}
           title={
             adjustView === 'pick'
               ? replaceTargetId
@@ -1897,6 +1899,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
               <button
                 type="button"
                 className="btn btn-secondary"
+                disabled={adjustBusy || confirmBusy}
                 onClick={() => {
                   setAdjustView('edit')
                   setReplaceTargetId(null)
