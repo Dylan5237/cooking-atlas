@@ -74,9 +74,9 @@ export function removeScopedKey(identity: StorageIdentity, suffix: string): void
   removeStorageKey(scopedStorageKey(identity, suffix))
 }
 
-export function removeStorageByPrefix(prefix: string): void {
+export function removeStorageByPrefix(prefix: string, kind: 'localStorage' | 'sessionStorage' = 'localStorage'): void {
   try {
-    const storage = window.localStorage
+    const storage = window[kind]
     const keys: string[] = []
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i)
@@ -91,6 +91,7 @@ export function removeStorageByPrefix(prefix: string): void {
 /** 仅清空该身份名下（托盘、草稿等）持久化记录，不影响其他成员、餐厅和未归属历史键。 */
 export function clearIdentityStorage(identity: StorageIdentity): void {
   removeStorageByPrefix(scopedStoragePrefix(identity))
+  removeStorageByPrefix(scopedStoragePrefix(identity), 'sessionStorage')
 }
 
 export type DraftWriteGuard = {

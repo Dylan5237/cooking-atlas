@@ -463,7 +463,7 @@ export function SettingsPage({ onBack }: Props) {
       <ConfirmDialog
         open={logoutConfirmOpen}
         title="退出当前设备登录？"
-        message="餐厅数据、菜单和日记都会安全保存在服务端，随时用账号和口令重新登录即可。"
+        message="退出会清除这台设备上未提交的点单和草稿。已保存的菜谱与日记，重新登录就能看到。"
         confirmLabel="确认退出"
         danger
         onCancel={() => setLogoutConfirmOpen(false)}

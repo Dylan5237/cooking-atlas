@@ -178,6 +178,8 @@ describe('本机存储身份隔离', () => {
     writeScopedJson(c, 'draft:dish:edit:d1', draftFixture())
     storage.setItem('lanlan:tray:v1', 'legacy')
     removeScopedKey(a, 'draft:dish:create')
+    window.sessionStorage.setItem(scopedStorageKey(a, 'adjust:meal1'), '我的修改')
+    window.sessionStorage.setItem(scopedStorageKey(c, 'journal:all'), '对方的位置')
 
     clearIdentityStorage(a)
 
@@ -186,6 +188,8 @@ describe('本机存储身份隔离', () => {
     expect(readScopedJson(c, 'tray', null)).toEqual({ dishIds: ['dish-c'] })
     expect(readScopedJson(c, 'draft:dish:edit:d1', null)).not.toBeNull()
     expect(storage.getItem('lanlan:tray:v1')).toBe('legacy')
+    expect(window.sessionStorage.getItem(scopedStorageKey(a, 'adjust:meal1'))).toBeNull()
+    expect(window.sessionStorage.getItem(scopedStorageKey(c, 'journal:all'))).toBe('对方的位置')
   })
 })
 
