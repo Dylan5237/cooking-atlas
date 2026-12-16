@@ -349,7 +349,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setBootStatus('loading')
     setBootError(null)
     try {
-      const next = await fetchState()
+      const next = await fetchState(undefined, { acceptBootConfig: true })
       if (sessionEpochRef.current !== startedEpoch) return
       const nextIdentity = sessionIdentityKey(next)
       if (sessionIdentityRef.current === null) {
@@ -369,8 +369,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         stateRef.current = null
         resetTransientClientState()
         setState(null)
-        await syncPublicConfig(epoch)
-        if (sessionEpochRef.current !== epoch) return
+        if (err.config) {
+          setSetupRequired(err.config.setupRequired)
+          setRegistrationClosed(err.config.registrationClosed === true)
+        } else {
+          await syncPublicConfig(epoch)
+          if (sessionEpochRef.current !== epoch) return
+        }
         setBootStatus('unauthenticated')
         return
       }

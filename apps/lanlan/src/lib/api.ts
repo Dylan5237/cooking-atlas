@@ -14,12 +14,14 @@ const API_BASE = '/lanlan-api'
 export class ApiError extends Error {
   status: number
   code: string
+  config?: PublicConfig
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, config?: PublicConfig) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    if (config) this.config = config
   }
 }
 
@@ -155,13 +157,20 @@ export function photoUrl(id: string, size?: 'thumb'): string {
   return size === 'thumb' ? `${API_BASE}/photo/${encoded}?size=thumb` : `${API_BASE}/photo/${encoded}`
 }
 
-async function parseErrorResponse(res: Response): Promise<ApiError> {
+async function parseErrorResponse(res: Response, acceptBootConfig = false): Promise<ApiError> {
   const contentType = res.headers.get('content-type') ?? ''
   if (contentType.includes('application/json')) {
     try {
-      const data = (await res.json()) as Partial<ApiFailure>
+      const data = (await res.json()) as Partial<ApiFailure> & { config?: unknown }
       if (typeof data.message === 'string' && data.message.trim()) {
-        return new ApiError(res.status, data.error ?? `HTTP_${res.status}`, data.message)
+        const config =
+          acceptBootConfig && res.status === 401 ? parsePublicConfig(data.config) : null
+        return new ApiError(
+          res.status,
+          data.error ?? `HTTP_${res.status}`,
+          data.message,
+          config ?? undefined,
+        )
       }
     } catch {
       // fall through
@@ -188,6 +197,16 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
   return new ApiError(res.status, `HTTP_${res.status}`, `服务请求失败（${res.status}），请稍后重试`)
 }
 
+/** 严格只接受 /config 暴露的两个布尔项；类型不符返回 null 以回退 GET config。 */
+function parsePublicConfig(value: unknown): PublicConfig | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  if (typeof raw.setupRequired !== 'boolean') return null
+  if (raw.registrationClosed === undefined) return { setupRequired: raw.setupRequired }
+  if (typeof raw.registrationClosed !== 'boolean') return null
+  return { setupRequired: raw.setupRequired, registrationClosed: raw.registrationClosed }
+}
+
 async function requestJson<T>(
   path: string,
   options: {
@@ -195,6 +214,7 @@ async function requestJson<T>(
     body?: unknown
     signal?: AbortSignal
     timeoutMs?: number
+    acceptBootConfig?: boolean
   },
 ): Promise<T> {
   const headers: Record<string, string> = { ...memberHeaders(path) }
@@ -202,6 +222,11 @@ async function requestJson<T>(
     headers['X-Lanlan'] = '1'
     headers['Content-Type'] = 'application/json'
   }
+  const acceptBootConfig =
+    options.acceptBootConfig === true &&
+    options.method === 'GET' &&
+    path === `${API_BASE}/state` &&
+    headers[MEMBER_HEADER] === undefined
   const timeout = createRequestTimeout(options.signal, options.timeoutMs ?? REQUEST_TIMEOUT_MS)
   try {
     const res = await fetch(path, {
@@ -212,7 +237,7 @@ async function requestJson<T>(
       signal: timeout.signal,
     })
     if (!res.ok) {
-      throw await parseErrorResponse(res)
+      throw await parseErrorResponse(res, acceptBootConfig)
     }
     return (await res.json()) as T
   } catch (err) {
@@ -234,8 +259,15 @@ export async function logout(): Promise<{ ok: true }> {
   return requestJson<{ ok: true }>(`${API_BASE}/logout`, { method: 'POST', body: {} })
 }
 
-export async function fetchState(signal?: AbortSignal): Promise<State> {
-  return requestJson<State>(`${API_BASE}/state`, { method: 'GET', signal })
+export async function fetchState(
+  signal?: AbortSignal,
+  options: { acceptBootConfig?: boolean } = {},
+): Promise<State> {
+  return requestJson<State>(`${API_BASE}/state`, {
+    method: 'GET',
+    signal,
+    acceptBootConfig: options.acceptBootConfig,
+  })
 }
 
 export async function fetchRevision(signal?: AbortSignal): Promise<{ revision: number }> {

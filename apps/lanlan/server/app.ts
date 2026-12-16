@@ -123,6 +123,15 @@ function pathnameOf(url: string | undefined): string {
   return q < 0 ? raw : raw.slice(0, q)
 }
 
+/** 首次匿名启动的 state 请求不带期望成员头；仅这类 401 可附带公开配置。 */
+function isInitialAnonymousStateRequest(req: FastifyRequest): boolean {
+  return (
+    req.method === 'GET' &&
+    pathnameOf(req.url) === '/lanlan-api/state' &&
+    req.headers['x-lanlan-member'] === undefined
+  )
+}
+
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex')
 }
@@ -376,6 +385,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof HttpError) {
+      if (err.statusCode === 401 && isInitialAnonymousStateRequest(req)) {
+        return reply.code(401).send({ error: err.code, message: err.message, config: readPublicConfig() })
+      }
       return reply.code(err.statusCode).send({ error: err.code, message: err.message })
     }
     const e = err as { code?: unknown; statusCode?: unknown }
@@ -447,6 +459,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     "SELECT r.revision FROM restaurants r WHERE r.id = ? AND json_type(r.doc, '$.members') = 'array' AND EXISTS (SELECT 1 FROM json_each(r.doc, '$.members') m WHERE json_extract(m.value, '$.id') = ?)",
   )
   const findAnyRestaurant = db.prepare('SELECT 1 AS ok FROM restaurants LIMIT 1')
+  const readPublicConfig = (): PublicConfig =>
+    singleRestaurant && findAnyRestaurant.get()
+      ? { setupRequired: setupCode !== undefined, registrationClosed: true }
+      : { setupRequired: setupCode !== undefined }
   const findPhotoBytes = db.prepare('SELECT restaurant_id, mime, bytes AS data FROM photos WHERE id = ?')
   const findPhotoThumb = db.prepare('SELECT restaurant_id, mime, thumb AS data FROM photos WHERE id = ?')
 
@@ -698,13 +714,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.get('/health', async () => ({ ok: true }))
 
-  app.get(
-    '/lanlan-api/config',
-    async (): Promise<PublicConfig> =>
-      singleRestaurant && findAnyRestaurant.get()
-        ? { setupRequired: setupCode !== undefined, registrationClosed: true }
-        : { setupRequired: setupCode !== undefined },
-  )
+  app.get('/lanlan-api/config', async (): Promise<PublicConfig> => readPublicConfig())
 
   app.post(
     '/lanlan-api/auth',

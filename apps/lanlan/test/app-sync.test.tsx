@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Meal, Mutation, ShoppingItem, State } from '../contract'
+import { setExpectedMemberId } from '../src/lib/api'
 import { AppProvider, useApp } from '../src/state/AppContext'
 
 const chef = { id: 'chef', role: 'chef' as const, name: '森几', avatar: null }
@@ -84,6 +85,7 @@ type World = {
   revisionGate: (() => Promise<Response> | Response) | null
   stateGate: (() => Promise<Response> | Response) | null
   authState: State | null
+  authFailure: { status: number; body: unknown } | null
 }
 
 function applyCommand(world: World, mutation: Mutation): State {
@@ -126,6 +128,7 @@ function makeWorld(initial: State): World {
     revisionGate: null,
     stateGate: null,
     authState: null,
+    authFailure: null,
   }
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -151,6 +154,7 @@ function makeWorld(initial: State): World {
     }
     if (method === 'POST' && path === 'auth') {
       world.calls.push('auth')
+      if (world.authFailure) return jsonResponse(world.authFailure.body, world.authFailure.status)
       const next = world.authState
       if (!next) return jsonResponse({ error: 'INVALID', message: '账号或口令不正确' }, 401)
       world.state = next
@@ -296,6 +300,7 @@ afterEach(async () => {
   }
   document.body.innerHTML = ''
   currentApp = null
+  setExpectedMemberId(null)
   vi.clearAllTimers()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -587,4 +592,212 @@ test('卸载时清除待执行的短核对和空闲轮询', async () => {
   world.calls.length = 0
   await advance(10000)
   expect(world.calls).toEqual([])
+})
+
+type BootRequest = { path: string; memberHeader: string | null }
+
+async function bootWithFetch(
+  handler: (path: string, request: BootRequest) => Promise<Response> | Response,
+) {
+  const requests: BootRequest[] = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const path = raw.split('/lanlan-api/')[1]?.split('?')[0] ?? raw
+    const rawHeaders = (init?.headers ?? {}) as Record<string, string>
+    const request: BootRequest = {
+      path,
+      memberHeader: rawHeaders['X-Lanlan-Member'] ?? rawHeaders['x-lanlan-member'] ?? null,
+    }
+    requests.push(request)
+    return handler(path, request)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  mounted.push(root)
+  currentApp = null
+  await act(async () => {
+    root.render(
+      <AppProvider>
+        <Probe />
+      </AppProvider>,
+    )
+  })
+  await flush()
+  const app = () => {
+    if (!currentApp) throw new Error('AppProvider 尚未挂载')
+    return currentApp
+  }
+  return { requests, calls: requests.map(request => request.path), app, root }
+}
+
+test('首次匿名启动 401 随附公开配置时只发一次请求，直接进入欢迎页', async () => {
+  const { requests, calls, app } = await bootWithFetch(path => {
+    if (path === 'state') {
+      return jsonResponse(
+        {
+          error: 'UNAUTHENTICATED',
+          message: '请先登录',
+          config: { setupRequired: true, registrationClosed: true },
+        },
+        401,
+      )
+    }
+    throw new Error(`unexpected ${path}`)
+  })
+
+  expect(calls).toEqual(['state'])
+  expect(requests[0].memberHeader).toBeNull()
+  expect(app().bootStatus).toBe('unauthenticated')
+  expect(app().state).toBeNull()
+  expect(app().setupRequired).toBe(true)
+  expect(app().registrationClosed).toBe(true)
+})
+
+test('旧版 401 没有公开配置时仍回退 GET config', async () => {
+  const { calls, app } = await bootWithFetch(path => {
+    if (path === 'state') {
+      return jsonResponse({ error: 'UNAUTHENTICATED', message: '请先登录' }, 401)
+    }
+    if (path === 'config') {
+      return jsonResponse({ setupRequired: true, registrationClosed: true })
+    }
+    throw new Error(`unexpected ${path}`)
+  })
+
+  expect(calls).toEqual(['state', 'config'])
+  expect(app().bootStatus).toBe('unauthenticated')
+  expect(app().setupRequired).toBe(true)
+  expect(app().registrationClosed).toBe(true)
+})
+
+test('401 随附公开配置字段类型不对时忽略并回退 GET config', async () => {
+  const invalidConfigs: unknown[] = [
+    { setupRequired: 'true' },
+    { setupRequired: true, registrationClosed: 'yes' },
+    'invalid',
+    null,
+    [],
+  ]
+  for (const config of invalidConfigs) {
+    const { calls, app, root } = await bootWithFetch(path => {
+      if (path === 'state') {
+        return jsonResponse({ error: 'UNAUTHENTICATED', message: '请先登录', config }, 401)
+      }
+      if (path === 'config') {
+        return jsonResponse({ setupRequired: false, registrationClosed: true })
+      }
+      throw new Error(`unexpected ${path}`)
+    })
+    expect(calls).toEqual(['state', 'config'])
+    expect(app().bootStatus).toBe('unauthenticated')
+    expect(app().setupRequired).toBe(false)
+    expect(app().registrationClosed).toBe(true)
+    mounted.pop()
+    await act(async () => root.unmount())
+  }
+})
+
+test('携带期望成员的 401 即使附带配置也不走快捷路径，仍回退 GET config', async () => {
+  setExpectedMemberId('stale-member')
+  const { requests, calls, app } = await bootWithFetch(path => {
+    if (path === 'state') {
+      return jsonResponse(
+        {
+          error: 'SESSION_CHANGED',
+          message: '登录身份已变化，请重新登录',
+          config: { setupRequired: false, registrationClosed: false },
+        },
+        401,
+      )
+    }
+    if (path === 'config') {
+      return jsonResponse({ setupRequired: true, registrationClosed: true })
+    }
+    throw new Error(`unexpected ${path}`)
+  })
+
+  expect(requests[0].memberHeader).toBe('stale-member')
+  expect(calls).toEqual(['state', 'config'])
+  expect(app().bootStatus).toBe('unauthenticated')
+  expect(app().setupRequired).toBe(true)
+  expect(app().registrationClosed).toBe(true)
+})
+
+test('普通启动错误保持 error 页且不额外请求 config', async () => {
+  const { calls, app } = await bootWithFetch(path => {
+    if (path === 'state') {
+      return jsonResponse({ error: 'INTERNAL_ERROR', message: '服务器暂时无法处理请求，请稍后重试' }, 500)
+    }
+    throw new Error(`unexpected ${path}`)
+  })
+
+  expect(calls).toEqual(['state'])
+  expect(app().bootStatus).toBe('error')
+  expect(app().bootError).toBe('服务器暂时无法处理请求，请稍后重试')
+})
+
+test('已登录会话失效遇 401 仍按原逻辑刷新 GET config，不使用 401 附带配置', async () => {
+  const { world, app } = await mountApp(makeState({ revision: 1 }))
+  world.calls.length = 0
+  world.revisionGate = () =>
+    jsonResponse(
+      {
+        error: 'UNAUTHORIZED',
+        message: '登录状态已失效',
+        config: { setupRequired: true, registrationClosed: false },
+      },
+      401,
+    )
+  expect(app().setupRequired).toBe(false)
+  expect(app().registrationClosed).toBe(false)
+
+  await advance(5000)
+  await flush()
+
+  expect(world.calls).toEqual(['revision', 'config'])
+  expect(app().bootStatus).toBe('unauthenticated')
+  expect(app().state).toBeNull()
+  expect(app().authNotice).toBe('会话已过期，请重新登录')
+  expect(app().setupRequired).toBe(false)
+  expect(app().registrationClosed).toBe(true)
+})
+
+test('退出后仍刷新公开配置，不依赖启动快捷路径', async () => {
+  const { world, app } = await mountApp(makeState({ revision: 1 }))
+  world.calls.length = 0
+  await act(async () => {
+    await app().signOut()
+  })
+  await flush()
+
+  expect(world.calls).toEqual(['logout', 'config'])
+  expect(app().bootStatus).toBe('unauthenticated')
+  expect(app().setupRequired).toBe(false)
+  expect(app().registrationClosed).toBe(true)
+})
+
+test('开店失败仍刷新公开配置，不依赖启动快捷路径', async () => {
+  const { world, app } = await mountApp(makeState({ revision: 1 }))
+  world.calls.length = 0
+  world.authFailure = {
+    status: 409,
+    body: {
+      error: 'REGISTRATION_CLOSED',
+      message: '本站仅开放一家餐厅，已有餐厅开张，无法再新建。请使用已有账号登录，或凭主厨分享的邀请码入座。',
+    },
+  }
+  expect(app().registrationClosed).toBe(false)
+
+  await act(async () => {
+    await expect(
+      app().loginOrJoin({ action: 'create', username: 'new_chef', password: 'password123' }),
+    ).rejects.toMatchObject({ status: 409, code: 'REGISTRATION_CLOSED' })
+  })
+  await flush()
+
+  expect(world.calls).toEqual(['auth', 'config'])
+  expect(app().registrationClosed).toBe(true)
+  expect(app().bootStatus).toBe('ready')
 })

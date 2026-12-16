@@ -286,6 +286,172 @@ describe('config 与开店码', () => {
   })
 })
 
+describe('匿名首开 state 401 附带公开配置', () => {
+  it('未登录 GET /state 保留原 error/message 并附带与 /config 相同的公开配置，no-store 且不下发 Cookie', async () => {
+    const { app } = await openApp({ setupCode: 'OPEN-BOOT' })
+    const config = await app.inject({ method: 'GET', url: '/lanlan-api/config' })
+    const res = await app.inject({ method: 'GET', url: '/lanlan-api/state' })
+    expect(res.statusCode).toBe(401)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(res.headers['set-cookie']).toBeUndefined()
+    const body = res.json()
+    expect(body).toEqual({
+      error: 'UNAUTHENTICATED',
+      message: '请先登录',
+      config: { setupRequired: true },
+    })
+    expect(body.config).toEqual(config.json())
+    expect(Object.keys(body).sort()).toEqual(['config', 'error', 'message'])
+    expect(Object.keys(body.config)).toEqual(['setupRequired'])
+    expect(typeof body.config.setupRequired).toBe('boolean')
+
+    const plain = await openApp()
+    const plainState = await plain.app.inject({ method: 'GET', url: '/lanlan-api/state' })
+    expect(plainState.statusCode).toBe(401)
+    expect(plainState.json()).toEqual({
+      error: 'UNAUTHENTICATED',
+      message: '请先登录',
+      config: { setupRequired: false },
+    })
+  })
+
+  it('单店已开张时 401 配置带 registrationClosed 隐藏开店，多店不带；正文不泄露账号与餐厅信息', async () => {
+    const { app, dbPath } = await openApp({ setupCode: 'OPEN-ONE-BOOT', singleRestaurant: true })
+    const before = await app.inject({ method: 'GET', url: '/lanlan-api/state' })
+    expect(before.statusCode).toBe(401)
+    expect(before.json().config).toEqual({ setupRequired: true })
+
+    const chef = await createChef(app, 'secret_chef_boot', 'password123', {
+      setupCode: 'OPEN-ONE-BOOT',
+      restaurant: '秘密小馆',
+    })
+    const after = await app.inject({ method: 'GET', url: '/lanlan-api/state' })
+    expect(after.statusCode).toBe(401)
+    expect(after.headers['set-cookie']).toBeUndefined()
+    expect(after.headers['cache-control']).toBe('no-store')
+    const body = after.json()
+    const config = await app.inject({ method: 'GET', url: '/lanlan-api/config' })
+    expect(body).toEqual({
+      error: 'UNAUTHENTICATED',
+      message: '请先登录',
+      config: { setupRequired: true, registrationClosed: true },
+    })
+    expect(body.config).toEqual(config.json())
+    expect(Object.keys(body.config).sort()).toEqual(['registrationClosed', 'setupRequired'])
+    const text = after.body
+    expect(text).not.toContain('秘密小馆')
+    expect(text).not.toContain('secret_chef_boot')
+    expect(text).not.toContain('password123')
+    expect(text).not.toContain(chef.state.id)
+    expect(text).not.toContain(chef.state.me.id)
+    expect(text).not.toContain(chef.state.invite.code)
+
+    // 无成员头的过期会话仍按原错误返回，并附带同一份公开配置
+    const token = chef.cookie.slice('lanlan_session='.length)
+    const tokenHash = createHash('sha256').update(token).digest('hex')
+    const db = new DatabaseSync(dbPath)
+    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(Date.now() - 1000, tokenHash)
+    db.close()
+    const expired = await app.inject({
+      method: 'GET',
+      url: '/lanlan-api/state',
+      headers: { cookie: chef.cookie },
+    })
+    expect(expired.statusCode).toBe(401)
+    expect(expired.headers['set-cookie']).toBeUndefined()
+    expect(expired.json()).toEqual({
+      error: 'SESSION_EXPIRED',
+      message: '登录已过期，请重新登录',
+      config: { setupRequired: true, registrationClosed: true },
+    })
+
+    const multi = await openApp({ setupCode: 'OPEN-MULTI-BOOT' })
+    await createChef(multi.app, 'multi_chef_boot', 'password123', { setupCode: 'OPEN-MULTI-BOOT' })
+    const multiState = await multi.app.inject({ method: 'GET', url: '/lanlan-api/state' })
+    expect(multiState.statusCode).toBe(401)
+    expect(multiState.json().config).toEqual({ setupRequired: true })
+  })
+
+  it('带 X-Lanlan-Member 的换号不匹配、会话失效与普通 API 401 均不附带公开配置', async () => {
+    const { app, dbPath } = await openApp({ setupCode: 'OPEN-HEADER' })
+    const chefA = await createChef(app, 'chef_boot_a', 'password123', { setupCode: 'OPEN-HEADER' })
+    const chefB = await createChef(app, 'chef_boot_b', 'password123', { setupCode: 'OPEN-HEADER' })
+
+    // 跨标签换号：共享 Cookie 已是 B，旧标签仍声明 A
+    const swapped = await app.inject({
+      method: 'GET',
+      url: '/lanlan-api/state',
+      headers: { cookie: chefB.cookie, 'x-lanlan-member': chefA.state.me.id },
+    })
+    expect(swapped.statusCode).toBe(401)
+    expect(swapped.json()).toEqual({ error: 'SESSION_CHANGED', message: '登录身份已变化，请重新登录' })
+    expect('config' in swapped.json()).toBe(false)
+    expect(swapped.headers['set-cookie']).toBeUndefined()
+
+    // 匿名或空成员头同样不走启动快捷路径
+    const anonymousWithHeader = await app.inject({
+      method: 'GET',
+      url: '/lanlan-api/state',
+      headers: { 'x-lanlan-member': chefA.state.me.id },
+    })
+    expect(anonymousWithHeader.statusCode).toBe(401)
+    expect(anonymousWithHeader.json()).toEqual({
+      error: 'SESSION_CHANGED',
+      message: '登录身份已变化，请重新登录',
+    })
+    expect('config' in anonymousWithHeader.json()).toBe(false)
+    const emptyHeader = await app.inject({
+      method: 'GET',
+      url: '/lanlan-api/state',
+      headers: { 'x-lanlan-member': '' },
+    })
+    expect(emptyHeader.statusCode).toBe(401)
+    expect('config' in emptyHeader.json()).toBe(false)
+
+    // 已登录页面会话失效但带成员头：仍是原错误，不附带配置
+    const token = chefA.cookie.slice('lanlan_session='.length)
+    const tokenHash = createHash('sha256').update(token).digest('hex')
+    const db = new DatabaseSync(dbPath)
+    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(Date.now() - 1000, tokenHash)
+    db.close()
+    const expiredWithHeader = await app.inject({
+      method: 'GET',
+      url: '/lanlan-api/state',
+      headers: { cookie: chefA.cookie, 'x-lanlan-member': chefA.state.me.id },
+    })
+    expect(expiredWithHeader.statusCode).toBe(401)
+    expect(expiredWithHeader.json()).toEqual({
+      error: 'SESSION_CHANGED',
+      message: '登录身份已变化，请重新登录',
+    })
+    expect('config' in expiredWithHeader.json()).toBe(false)
+
+    // 普通 API 401 不附带配置
+    const wrongLogin = await postJson(app, '/lanlan-api/auth', {
+      action: 'login',
+      username: 'chef_boot_a',
+      password: 'wrongpass1',
+    })
+    expect(wrongLogin.statusCode).toBe(401)
+    expect(wrongLogin.json()).toEqual({ error: 'INVALID_CREDENTIALS', message: '账号或口令不正确' })
+    expect('config' in wrongLogin.json()).toBe(false)
+
+    for (const url of ['/lanlan-api/revision', '/lanlan-api/export', '/lanlan-api/photo/ph_x']) {
+      const res = await app.inject({ method: 'GET', url })
+      expect(res.statusCode).toBe(401)
+      expect('config' in res.json()).toBe(false)
+    }
+    const command = await postJson(app, '/lanlan-api/command', {
+      requestId: 'boot-command',
+      revision: 0,
+      command: { type: 'profile', name: '新名字', avatar: null },
+    })
+    expect(command.statusCode).toBe(401)
+    expect(command.json()).toEqual({ error: 'UNAUTHENTICATED', message: '请先登录' })
+    expect('config' in command.json()).toBe(false)
+  })
+})
+
 describe('口令、会话与注销', () => {
   it('密码使用独立随机盐 scrypt；会话只存哈希；注销在服务端失效', async () => {
     const { app, dbPath } = await openApp()
