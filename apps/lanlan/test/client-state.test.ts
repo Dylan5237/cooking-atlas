@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { Command, State } from '../contract'
+import type { Command, Meal, State } from '../contract'
+import { detectStateChanges } from '../src/lib/domainView'
 import {
   AI_API_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
@@ -32,6 +33,32 @@ import {
   type DishFormState,
   type StoredDishDraft,
 } from '../src/components/DishEditorDrawer'
+
+describe('双人餐单提示', () => {
+  const meal: Meal = {
+    id: 'older', date: '2026-07-11', slot: 'dinner', by: 'm2', note: '', requestedIds: ['d'],
+    dishIds: ['d'], reply: '', status: 'accepted', version: 2, createdAt: '', updatedAt: '',
+    completedAt: null, snapshots: [], shopping: [], memories: [],
+  }
+  const current = stateFixture({ meals: [meal] })
+  const confirmed: Meal = { ...meal, status: 'confirmed', version: 3 }
+
+  test('新单与其他餐单的改动同时到达，查看指向新单', () => {
+    const requested: Meal = { ...meal, id: 'incoming', date: '2026-07-12', status: 'requested' }
+    const notice = detectStateChanges(current, stateFixture({ meals: [confirmed, requested] }))
+    expect(notice).toMatchObject({ route: '/tonight', mealId: requested.id })
+    expect(notice?.text).toContain('点好了晚餐')
+    expect(detectStateChanges(current, stateFixture({ meals: [confirmed] }))?.mealId).toBe(meal.id)
+  })
+
+  test('一次刷新间已撤回的点单不提醒接单，纯换菜不宣称有留言', () => {
+    const cancelled: Meal = { ...meal, id: 'withdrawn', status: 'cancelled' }
+    expect(detectStateChanges(current, stateFixture({ meals: [meal, cancelled] }))).toBeNull()
+    const adjusted = { ...meal, dishIds: ['d2'], version: 3 }
+    expect(detectStateChanges(current, stateFixture({ meals: [adjusted] })))
+      .toEqual({ text: '主厨调整了菜单', route: '/tonight', mealId: meal.id })
+  })
+})
 
 class MemoryStorage implements Storage {
   private readonly data = new Map<string, string>()

@@ -391,6 +391,7 @@ export function formatRatingText(rating: number | null): string {
 }
 
 export type StateChangeNotice = {
+  mealId?: string
   text: string
   route?: string
 }
@@ -400,24 +401,28 @@ export function detectStateChanges(prev: State, next: State): StateChangeNotice 
   if (next.members.length > prev.members.length) {
     const newcomer = next.members.find(m => !prev.members.some(pm => pm.id === m.id))
     if (newcomer) {
-      return { text: `${newcomer.name} 已入座兰兰餐厅`, route: '/menu' }
+      return { text: `${newcomer.name} 已入座${next.name}`, route: '/menu' }
     }
   }
 
+  const previous = new Map(prev.meals.map(meal => [meal.id, meal]))
+  // 先提示对方刚点的新餐，避免一次同步还带有别桌的采购变动时跳错餐单。
+  const arrived = next.meals.find(m =>
+    !previous.has(m.id) && m.by !== next.me.id && m.status === 'requested',
+  )
+  if (arrived) {
+    const slot = arrived.slot === 'lunch' ? '午餐' : '晚餐'
+    return { text: `${getMemberName(next, arrived.by)} 点好了${slot}菜单`, route: '/tonight', mealId: arrived.id }
+  }
   for (const meal of next.meals) {
-    const oldMeal = prev.meals.find(m => m.id === meal.id)
+    const oldMeal = previous.get(meal.id)
     const slotName = meal.slot === 'lunch' ? '午餐' : '晚餐'
-    if (!oldMeal) {
-      if (meal.by !== next.me.id) {
-        return { text: `${getMemberName(next, meal.by)} 点好了${slotName}菜单`, route: '/tonight' }
-      }
-      continue
-    }
+    if (!oldMeal) continue
     if (oldMeal.status !== meal.status) {
-      if (meal.status === 'accepted') return { text: '主厨已接单，正在安排菜单', route: '/tonight' }
-      if (meal.status === 'confirmed') return { text: '菜单已确认，采购清单已同步', route: '/tonight' }
-      if (meal.status === 'completed') return { text: '本餐已完成，可以写下双人餐后记忆了', route: '/tonight' }
-      if (meal.status === 'cancelled') return { text: `${slotName}安排已取消`, route: '/tonight' }
+      if (meal.status === 'accepted') return { text: '主厨已接单，正在安排菜单', route: '/tonight', mealId: meal.id }
+      if (meal.status === 'confirmed') return { text: '菜单已确认，采购清单已同步', route: '/tonight', mealId: meal.id }
+      if (meal.status === 'completed') return { text: '本餐已完成，可以写下双人餐后记忆了', route: '/tonight', mealId: meal.id }
+      if (meal.status === 'cancelled') return { text: `${slotName}安排已取消` }
     }
     if (oldMeal.version !== meal.version) {
       if (meal.memories.length > oldMeal.memories.length) {
@@ -428,10 +433,10 @@ export function detectStateChanges(prev: State, next: State): StateChangeNotice 
         return !prevItem || prevItem.status !== item.status
       })
       if (shopChanged || meal.shopping.length > oldMeal.shopping.length) {
-        return { text: '采购清单进度已同步更新', route: '/tonight' }
+        return { text: '采购清单进度已同步更新', route: '/tonight', mealId: meal.id }
       }
       if (JSON.stringify(oldMeal.dishIds) !== JSON.stringify(meal.dishIds) || oldMeal.reply !== meal.reply) {
-        return { text: '主厨调整了菜单并留下说明', route: '/tonight' }
+        return { text: meal.reply ? '主厨调整了菜单并留下说明' : '主厨调整了菜单', route: '/tonight', mealId: meal.id }
       }
     }
   }

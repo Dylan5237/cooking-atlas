@@ -26,7 +26,7 @@ import {
   type SessionToken,
 } from '../lib/api'
 import { chinaToday } from '../lib/date'
-import { computeAllDishStats, detectStateChanges, type DishStats } from '../lib/domainView'
+import { computeAllDishStats, detectStateChanges, isMealActive, type DishStats } from '../lib/domainView'
 import {
   clearIdentityStorage,
   readScopedJson,
@@ -58,50 +58,6 @@ export type DishEditorTarget =
   | { mode: 'create'; initialTab?: 'manual' | 'ai'; wishId?: string; prefillTitle?: string; prefillNote?: string }
   | { mode: 'edit'; dishId: string; initialTab?: 'manual' | 'ai' }
   | null
-
-type PublicConfig = Awaited<ReturnType<typeof getConfig>> & {
-  registrationClosed?: unknown
-}
-
-function isRegistrationClosed(cfg: PublicConfig): boolean {
-  return 'registrationClosed' in cfg && cfg.registrationClosed === true
-}
-
-function findChangedTonightMealId(prev: State, next: State): string | null {
-  let updatedMealId: string | null = null
-  for (const meal of next.meals) {
-    const oldMeal = prev.meals.find(m => m.id === meal.id)
-    if (!oldMeal) {
-      if (meal.by !== next.me.id && meal.status !== 'cancelled') {
-        return meal.id
-      }
-      continue
-    }
-    if (updatedMealId) continue
-    if (oldMeal.status !== meal.status) {
-      if (meal.status !== 'cancelled') {
-        updatedMealId = meal.id
-      }
-      continue
-    }
-    if (oldMeal.version !== meal.version) {
-      if (meal.memories.length > oldMeal.memories.length) continue
-      const shopChanged = meal.shopping.some(item => {
-        const prevItem = oldMeal.shopping.find(pi => pi.id === item.id)
-        return !prevItem || prevItem.status !== item.status
-      })
-      if (
-        shopChanged ||
-        meal.shopping.length > oldMeal.shopping.length ||
-        JSON.stringify(oldMeal.dishIds) !== JSON.stringify(meal.dishIds) ||
-        oldMeal.reply !== meal.reply
-      ) {
-        updatedMealId = meal.id
-      }
-    }
-  }
-  return updatedMealId
-}
 
 type AppContextValue = {
   bootStatus: 'loading' | 'ready' | 'unauthenticated' | 'error'
@@ -244,7 +200,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const cfg = await getConfig()
       if (sessionEpochRef.current === epoch) {
         setSetupRequired(cfg.setupRequired)
-        setRegistrationClosed(isRegistrationClosed(cfg))
+        setRegistrationClosed(cfg.registrationClosed === true)
       }
     } catch {
       // ignore config error on fallback
@@ -342,15 +298,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (emitChangeToast && prev && next.revision !== prev.revision) {
         const notice = detectStateChanges(prev, next)
         if (notice) {
-          const targetMealId =
-            notice.route === '/tonight' ? findChangedTonightMealId(prev, next) : null
           pushToast({
             kind: 'info',
             text: notice.text,
             actionLabel: notice.route ? '查看' : undefined,
             onAction: notice.route
               ? () => {
-                  if (targetMealId) setTonightTargetMealId(targetMealId)
+                  if (notice.mealId) setTonightTargetMealId(notice.mealId)
                   navRef.current(notice.route!)
                 }
               : undefined,
@@ -659,24 +613,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
             error: new ApiError(401, 'SESSION_CHANGED', '登录状态已变化，请重新登录'),
           }
         }
-        const prevBeforeApply = stateRef.current
         const applied = applySyncedState(next, false, session)
         if (applied && mutation.command.type === 'order') {
           const cmd = mutation.command
-          const createdMeal =
-            next.meals.find(
-              m =>
-                !prevBeforeApply?.meals.some(pm => pm.id === m.id) &&
-                m.date === cmd.date &&
-                m.slot === cmd.slot &&
-                (m.status === 'requested' || m.status === 'accepted' || m.status === 'confirmed'),
-            ) ??
-            next.meals.find(
-              m =>
-                m.date === cmd.date &&
-                m.slot === cmd.slot &&
-                (m.status === 'requested' || m.status === 'accepted' || m.status === 'confirmed'),
-            )
+          // 服务端保证同一天同餐期最多只有一张活跃餐单。
+          const createdMeal = next.meals.find(
+            m => m.by === next.me.id && m.date === cmd.date && m.slot === cmd.slot && isMealActive(m),
+          )
           if (createdMeal) {
             setTonightTargetMealId(createdMeal.id)
           }

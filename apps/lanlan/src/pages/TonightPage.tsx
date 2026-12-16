@@ -510,7 +510,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
       writeSessionAdjustDraft(meal.id, null)
       return
     }
-    const cleanDraft = { dishIds: filteredIds, reply: stored.reply }
+    const cleanDraft = { ...stored, dishIds: filteredIds }
     if (isAdjustDirty(cleanDraft, meal)) {
       setStashedDrafts(prev => ({ ...prev, [meal.id]: cleanDraft }))
     } else {
@@ -537,7 +537,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
         selfMutatingShopMealRef.current = null
         return
       }
-      if (meal.status === 'confirmed') {
+      if (prev.status === 'confirmed' && meal.status === 'confirmed') {
         const changedCount = meal.shopping.filter(item => {
           const oldItem = prev.shopping.find(pi => pi.id === item.id)
           return (
