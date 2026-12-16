@@ -2,7 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dish, DishInput, Ingredient } from '../../contract'
 import { ApiError, callAi } from '../lib/api'
 import { DEFAULT_CATEGORIES, dishToInput, toDishInput } from '../lib/domainView'
-import { readStorageJson, removeStorageKey, writeStorageJson } from '../lib/storage'
+import {
+  decideScopedDraftWrite,
+  emptyDraftWriteGuard,
+  readScopedJson,
+  removeScopedKey,
+  scopedStorageKey,
+  storageIdentityOf,
+  writeScopedJson,
+  type DraftWriteGuard,
+} from '../lib/storage'
 import { useApp, type DishEditorTarget } from '../state/AppContext'
 import { Drawer } from './Drawer'
 import { PhotoUploader } from './PhotoUploader'
@@ -22,7 +31,7 @@ type IngredientFormRow = {
   note: string
 }
 
-type DishFormState = {
+export type DishFormState = {
   title: string
   category: string
   photo: string | null
@@ -32,6 +41,93 @@ type DishFormState = {
   signature: boolean
   ingredients: IngredientFormRow[]
   steps: string[]
+}
+
+export type StoredDishDraft = {
+  form: DishFormState
+  aiText: string
+  aiPhoto: string | null
+  baseVersion: number | null
+}
+
+function isIngredientFormRow(value: unknown): value is IngredientFormRow {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Record<string, unknown>
+  return (
+    typeof row.key === 'string' &&
+    typeof row.name === 'string' &&
+    typeof row.quantityText === 'string' &&
+    typeof row.unit === 'string' &&
+    typeof row.note === 'string'
+  )
+}
+
+function isDishFormState(value: unknown): value is DishFormState {
+  if (!value || typeof value !== 'object') return false
+  const form = value as Record<string, unknown>
+  return (
+    typeof form.title === 'string' &&
+    typeof form.category === 'string' &&
+    (form.photo === null || typeof form.photo === 'string') &&
+    typeof form.description === 'string' &&
+    typeof form.minutesText === 'string' &&
+    typeof form.servingsText === 'string' &&
+    typeof form.signature === 'boolean' &&
+    Array.isArray(form.ingredients) &&
+    form.ingredients.every(isIngredientFormRow) &&
+    Array.isArray(form.steps) &&
+    form.steps.every((step): step is string => typeof step === 'string')
+  )
+}
+
+/** 校验本机草稿结构；不完整/损坏的草稿直接忽略，不覆盖服务端最新菜谱。 */
+export function parseStoredDishDraft(raw: unknown): StoredDishDraft | null {
+  if (!raw || typeof raw !== 'object') return null
+  const value = raw as Record<string, unknown>
+  if (!isDishFormState(value.form)) return null
+  if (typeof value.aiText !== 'string') return null
+  if (value.aiPhoto !== null && typeof value.aiPhoto !== 'string') return null
+  const baseVersion = value.baseVersion
+  if (
+    baseVersion !== null &&
+    (typeof baseVersion !== 'number' || !Number.isInteger(baseVersion) || baseVersion < 1)
+  ) {
+    return null
+  }
+  return {
+    form: value.form,
+    aiText: value.aiText,
+    aiPhoto: value.aiPhoto as string | null,
+    baseVersion: baseVersion as number | null,
+  }
+}
+
+/** 编辑草稿保留开始编辑时的版本号；草稿基线版本过旧时保存会走 409 冲突而不是静默覆盖。 */
+export function resolveEditDraftBaseVersion(
+  savedBaseVersion: number | null | undefined,
+  currentVersion: number,
+): number {
+  if (
+    typeof savedBaseVersion === 'number' &&
+    Number.isInteger(savedBaseVersion) &&
+    savedBaseVersion >= 1
+  ) {
+    return savedBaseVersion
+  }
+  return currentVersion
+}
+
+export function serializeStoredDishDraft(draft: StoredDishDraft): string {
+  return JSON.stringify(draft)
+}
+
+function formHasDetails(form: DishFormState): boolean {
+  return Boolean(
+    form.description ||
+      form.minutesText ||
+      form.ingredients.length > 0 ||
+      form.steps.length > 0,
+  )
 }
 
 function makeRowKey(): string {
@@ -72,10 +168,17 @@ function dishInputToForm(input: DishInput): DishFormState {
   }
 }
 
-function draftKey(target: NonNullable<DishEditorTarget>): string {
-  if (target.mode === 'edit') return `lanlan:draft:dish:edit:${target.dishId}`
-  if (target.wishId) return `lanlan:draft:dish:wish:${target.wishId}`
-  return 'lanlan:draft:dish:create'
+function draftSuffix(target: NonNullable<DishEditorTarget>): string {
+  if (target.mode === 'edit') return `draft:dish:edit:${encodeURIComponent(target.dishId)}`
+  if (target.wishId) return `draft:dish:wish:${encodeURIComponent(target.wishId)}`
+  return 'draft:dish:create'
+}
+
+function draftKeyForState(
+  state: { id: string; me: { id: string } },
+  target: NonNullable<DishEditorTarget>,
+): string {
+  return scopedStorageKey(storageIdentityOf(state), draftSuffix(target))
 }
 
 export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
@@ -108,88 +211,126 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     return state.dishes.find(d => d.id === target.dishId) ?? null
   }, [state, target])
 
+  const categories = useMemo(() => {
+    if (!state) return [...DEFAULT_CATEGORIES]
+    const existing = state.dishes
+      .map(d => d.category.trim())
+      .filter(Boolean)
+    return Array.from(new Set([...DEFAULT_CATEGORIES, ...existing]))
+  }, [state])
+
+  const draftGuardRef = useRef<DraftWriteGuard>(emptyDraftWriteGuard())
+  const contextRef = useRef<{
+    stateId: string | null
+    memberId: string | null
+    target: DishEditorTarget
+  }>({ stateId: null, memberId: null, target: null })
+  contextRef.current = {
+    stateId: state?.id ?? null,
+    memberId: state?.me?.id ?? null,
+    target,
+  }
+
   useEffect(() => {
-    if (!target) return
+    if (!target || !state) {
+      draftGuardRef.current = emptyDraftWriteGuard()
+      return
+    }
+    const identity = storageIdentityOf(state)
+    const suffix = draftSuffix(target)
+    const key = scopedStorageKey(identity, suffix)
+    const saved = parseStoredDishDraft(readScopedJson<unknown>(identity, suffix, null))
     setFormError(null)
     setConflictDish(null)
     setAiFeedback(null)
     setAiError(null)
     setAiConsent(false)
+    setAiLoading(false)
     setTab(target.initialTab ?? 'manual')
 
-    const key = draftKey(target)
-    const saved = readStorageJson<{
-      form?: DishFormState
-      aiText?: string
-      aiPhoto?: string | null
-    } | null>(key, null)
+    let initialForm: DishFormState
+    let initialAiText: string
+    let initialAiPhoto: string | null
+    let initialBaseVersion = 1
+    let initialShowMore = false
 
     if (target.mode === 'edit' && existingDish) {
-      setBaseVersion(existingDish.version)
-      if (saved?.form) {
-        setForm(saved.form)
-        setShowMore(
-          Boolean(
-            saved.form.description ||
-              saved.form.minutesText ||
-              saved.form.ingredients.length > 0 ||
-              saved.form.steps.length > 0,
-          ),
-        )
+      const savedEdit = saved && typeof saved.baseVersion === 'number' ? saved : null
+      if (savedEdit) {
+        initialForm = savedEdit.form
+        initialBaseVersion = resolveEditDraftBaseVersion(savedEdit.baseVersion, existingDish.version)
+        initialShowMore = formHasDetails(savedEdit.form)
       } else {
-        const initial = dishInputToForm(dishToInput(existingDish))
-        setForm(initial)
-        setShowMore(
-          Boolean(
-            initial.description ||
-              initial.minutesText ||
-              initial.ingredients.length > 0 ||
-              initial.steps.length > 0,
-          ),
-        )
+        initialForm = dishInputToForm(dishToInput(existingDish))
+        initialBaseVersion = existingDish.version
+        initialShowMore = formHasDetails(initialForm)
       }
-      setAiText(saved?.aiText ?? '')
-      setAiPhoto(saved?.aiPhoto ?? existingDish.photo)
+      initialAiText = saved?.aiText ?? ''
+      initialAiPhoto = saved?.aiPhoto ?? existingDish.photo
     } else if (target.mode === 'create') {
       if (saved?.form && (saved.form.title || saved.form.photo || saved.form.ingredients.length > 0)) {
-        setForm(saved.form)
-        setShowMore(
-          Boolean(
-            saved.form.description ||
-              saved.form.minutesText ||
-              saved.form.ingredients.length > 0 ||
-              saved.form.steps.length > 0,
-          ),
-        )
+        initialForm = saved.form
+        initialShowMore = formHasDetails(saved.form)
       } else {
-        setForm(emptyForm(target.prefillTitle ?? '', target.prefillNote ?? ''))
-        setShowMore(Boolean(target.prefillNote))
+        initialForm = emptyForm(target.prefillTitle ?? '', target.prefillNote ?? '')
+        initialShowMore = Boolean(target.prefillNote)
       }
       const presetAi = [target.prefillTitle, target.prefillNote].filter(Boolean).join('\n')
-      setAiText(saved?.aiText ?? presetAi)
-      setAiPhoto(saved?.aiPhoto ?? null)
+      initialAiText = saved?.aiText ?? presetAi
+      initialAiPhoto = saved?.aiPhoto ?? null
+      initialBaseVersion = 1
+    } else {
+      initialForm = emptyForm()
+      initialAiText = ''
+      initialAiPhoto = null
+      initialBaseVersion = 1
     }
-  }, [target, existingDish?.id])
+
+    setForm(initialForm)
+    setShowMore(initialShowMore)
+    setAiText(initialAiText)
+    setAiPhoto(initialAiPhoto)
+    setBaseVersion(initialBaseVersion)
+
+    const serialized = serializeStoredDishDraft({
+      form: initialForm,
+      aiText: initialAiText,
+      aiPhoto: initialAiPhoto,
+      baseVersion: target.mode === 'edit' ? initialBaseVersion : null,
+    })
+    draftGuardRef.current = {
+      loadedKey: key,
+      loadedSerialized: serialized,
+      pendingKey: key,
+      pendingSerialized: serialized,
+    }
+  }, [target, existingDish?.id, state?.id, state?.me?.id])
 
   useEffect(() => {
-    if (!target) return
-    writeStorageJson(draftKey(target), { form, aiText, aiPhoto })
-  }, [target, form, aiText, aiPhoto])
+    if (!target || !state) return
+    const identity = storageIdentityOf(state)
+    const suffix = draftSuffix(target)
+    const key = scopedStorageKey(identity, suffix)
+    const draft: StoredDishDraft = {
+      form,
+      aiText,
+      aiPhoto,
+      baseVersion: target.mode === 'edit' ? baseVersion : null,
+    }
+    const serialized = serializeStoredDishDraft(draft)
+    const decision = decideScopedDraftWrite(draftGuardRef.current, key, serialized)
+    draftGuardRef.current = decision.guard
+    if (decision.write) writeScopedJson(identity, suffix, draft)
+  }, [target, state, form, aiText, aiPhoto, baseVersion])
 
   useEffect(() => {
     return () => {
       aiAbortRef.current?.abort()
+      aiAbortRef.current = null
     }
-  }, [])
+  }, [target])
 
   if (!target || !state) return null
-
-  const categories = useMemo(() => {
-    const existing = state.dishes
-      .map(d => d.category.trim())
-      .filter(Boolean)
-    return Array.from(new Set([...DEFAULT_CATEGORIES, ...existing]))
-  }, [state.dishes])
 
   const isEdit = target.mode === 'edit'
   const lockKey = isEdit ? `editDish:${target.dishId}` : 'addDish'
@@ -279,6 +420,17 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
 
   async function handleSave(overrideVersion?: number) {
     setFormError(null)
+    if (!target || !state) return
+    const saveTarget = target
+    const saveIdentity = storageIdentityOf(state)
+    const saveSuffix = draftSuffix(saveTarget)
+    const saveDraftKey = scopedStorageKey(saveIdentity, saveSuffix)
+    const dropSavedDraft = () => {
+      removeScopedKey(saveIdentity, saveSuffix)
+      if (draftGuardRef.current.loadedKey === saveDraftKey) {
+        draftGuardRef.current = emptyDraftWriteGuard()
+      }
+    }
     if (uploadingPhoto) {
       setFormError('图片还在上传中，请稍等片刻')
       return
@@ -305,7 +457,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         },
       )
       if (res.ok) {
-        removeStorageKey(draftKey(target!))
+        dropSavedDraft()
         onSaved(existingDish.id, false)
         onClose()
         return
@@ -324,19 +476,19 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       {
         type: 'addDish',
         dish: validated.dish,
-        ...(target?.mode === 'create' && target.wishId ? { wishId: target.wishId } : {}),
+        ...(saveTarget.mode === 'create' && saveTarget.wishId ? { wishId: saveTarget.wishId } : {}),
       },
       {
         lockKey,
         silentError: true,
         successText:
-          target?.mode === 'create' && target.wishId
+          saveTarget.mode === 'create' && saveTarget.wishId
             ? `已学会并上架「${validated.dish.title}」`
             : `已将「${validated.dish.title}」写入菜单`,
       },
     )
     if (res.ok) {
-      removeStorageKey(draftKey(target!))
+      dropSavedDraft()
       const created = res.state.dishes[res.state.dishes.length - 1]
       onSaved(created?.id ?? '', true)
       onClose()
@@ -346,6 +498,19 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   }
 
   async function handleRunAi(consent: boolean) {
+    const requestContext = contextRef.current
+    const requestStateId = requestContext.stateId
+    const requestMemberId = requestContext.memberId
+    const requestTarget = requestContext.target
+    const isStale = () => {
+      const current = contextRef.current
+      return (
+        !current.stateId ||
+        current.stateId !== requestStateId ||
+        current.memberId !== requestMemberId ||
+        current.target !== requestTarget
+      )
+    }
     setAiError(null)
     setAiFeedback(null)
     if (aiUploading) {
@@ -377,6 +542,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         },
         controller.signal,
       )
+      if (isStale()) return
       setAiFeedback({
         source: result.source,
         message: result.message,
@@ -396,6 +562,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         })
       }
     } catch (err) {
+      if (isStale()) return
       if (err instanceof ApiError && err.code === 'ABORTED') {
         setAiError('已取消本次整理，原有文字和照片都还保留着')
       } else {
@@ -403,8 +570,33 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         setAiError(`${msg}。已为你保留文字和照片，可直接切回手动保存。`)
       }
     } finally {
-      setAiLoading(false)
-      aiAbortRef.current = null
+      if (!isStale()) setAiLoading(false)
+      if (aiAbortRef.current === controller) aiAbortRef.current = null
+    }
+  }
+
+  function handleAdoptLatest() {
+    if (!conflictDish || !target || !state) return
+    const identity = storageIdentityOf(state)
+    const suffix = draftSuffix(target)
+    const key = scopedStorageKey(identity, suffix)
+    removeScopedKey(identity, suffix)
+    const nextForm = dishInputToForm(dishToInput(conflictDish))
+    setBaseVersion(conflictDish.version)
+    setForm(nextForm)
+    setConflictDish(null)
+    setFormError(null)
+    const serialized = serializeStoredDishDraft({
+      form: nextForm,
+      aiText,
+      aiPhoto,
+      baseVersion: conflictDish.version,
+    })
+    draftGuardRef.current = {
+      loadedKey: key,
+      loadedSerialized: serialized,
+      pendingKey: key,
+      pendingSerialized: serialized,
     }
   }
 
@@ -537,12 +729,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             <button
               type="button"
               className="btn btn-compact btn-secondary"
-              onClick={() => {
-                setBaseVersion(conflictDish.version)
-                setForm(dishInputToForm(dishToInput(conflictDish)))
-                setConflictDish(null)
-                setFormError(null)
-              }}
+              onClick={handleAdoptLatest}
             >
               放弃草稿，采用最新版
             </button>
