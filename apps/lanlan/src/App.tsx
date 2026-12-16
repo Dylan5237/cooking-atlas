@@ -1,13 +1,17 @@
 import { useEffect } from 'react'
 import { AppShell, type ActiveTab } from './components/AppShell'
 import { DishEditorDrawer } from './components/DishEditorDrawer'
+import { MemoryEditorDrawer } from './components/MemoryEditorDrawer'
 import { OrderSheet } from './components/OrderSheet'
 import { DesktopOrderAside, MobileOrderTray } from './components/OrderTrayBar'
+import { PantryModal } from './components/PantryModal'
 import { PhotoLightbox } from './components/PhotoLightbox'
 import { ToastHost } from './components/ToastHost'
 import { useRouter } from './lib/router'
+import { CookModePage } from './pages/CookModePage'
 import { DishDetailPage } from './pages/DishDetailPage'
 import { MenuPage } from './pages/MenuPage'
+import { TonightPage } from './pages/TonightPage'
 import { WelcomePage } from './pages/WelcomePage'
 import { AppProvider, useApp } from './state/AppContext'
 
@@ -59,8 +63,12 @@ function AppContent() {
     orderSheetOpen,
     setOrderSheetOpen,
     setAiRecommendOpen,
+    pantryOpen,
+    setPantryOpen,
     dishEditor,
     setDishEditor,
+    memoryDrawer,
+    setMemoryDrawer,
     setNavigator,
   } = useApp()
   const { route, navigate } = useRouter()
@@ -116,21 +124,35 @@ function AppContent() {
           onOpenWishes={() => navigate('/wishes')}
         />
       )
+    } else if (route.name === 'cook') {
+      pageNode = (
+        <CookModePage
+          mealId={route.mealId}
+          onBack={() => navigate('/tonight')}
+          onCompleted={() => navigate('/tonight')}
+        />
+      )
+    } else if (route.name === 'tonight') {
+      pageNode = (
+        <TonightPage
+          onGoMenu={() => navigate('/menu')}
+          onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
+          onOpenCook={mealId => navigate(`/tonight/cook/${encodeURIComponent(mealId)}`)}
+        />
+      )
     } else {
       pageNode = (
         <section className="page-section">
           <div className="paper-block">
             <h1 className="serif" style={{ margin: '0 0 8px', fontSize: 20 }}>
-              {route.name === 'tonight' || route.name === 'cook'
-                ? '今晚共享餐桌'
-                : route.name === 'wishes'
-                  ? '许愿池'
-                  : route.name === 'journal'
-                    ? '餐厅日记'
-                    : '小馆设置'}
+              {route.name === 'wishes'
+                ? '许愿池'
+                : route.name === 'journal'
+                  ? '餐厅日记'
+                  : '小馆设置'}
             </h1>
             <p style={{ margin: '0 0 12px', color: 'var(--ink-secondary)' }}>
-              正在建设本模块，先回菜单选菜。
+              正在建设本模块，先回菜单或今晚查看。
             </p>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate('/menu')}>
               回到菜单
@@ -180,6 +202,8 @@ function AppContent() {
           if (isCreate && dishId) navigate(`/menu/${encodeURIComponent(dishId)}`)
         }}
       />
+      <PantryModal open={pantryOpen} onClose={() => setPantryOpen(false)} />
+      <MemoryEditorDrawer target={memoryDrawer} onClose={() => setMemoryDrawer(null)} />
       <PhotoLightbox
         src={lightbox?.src ?? null}
         alt={lightbox?.alt ?? ''}
