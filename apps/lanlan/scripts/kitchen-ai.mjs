@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import { createHash, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
@@ -32,7 +31,8 @@ const IMAGE_DATA_URL_PREFIX = 'data:image/jpeg;base64,'
 const MAX_IMAGE_BASE64_CHARS = Math.ceil(MAX_IMAGE_BYTES / 3) * 4
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 
-const REQUEST_KEYS = new Set(['model', 'messages', 'temperature', 'stream'])
+const OUTPUT_BUDGET = 2048
+const REQUEST_KEYS = new Set(['model', 'messages', 'temperature', 'stream', 'max_tokens'])
 const SYSTEM_KEYS = new Set(['role', 'content'])
 const USER_KEYS = new Set(['role', 'content'])
 const TEXT_PART_KEYS = new Set(['type', 'text'])
@@ -163,6 +163,7 @@ function validateMessages(messages) {
 function parseChatRequest(raw) {
   if (!isRecord(raw) || !hasOnlyKeys(raw, REQUEST_KEYS)) return null
   if ('model' in raw && raw.model !== MODEL) return null
+  if ('max_tokens' in raw && raw.max_tokens !== OUTPUT_BUDGET) return null
   if ('stream' in raw && raw.stream !== false) return null
   let temperature = 0.2
   if ('temperature' in raw) {
@@ -440,6 +441,7 @@ export function createKitchenAiServer(options = {}) {
       model: MODEL,
       messages: parsed.messages,
       temperature: parsed.temperature,
+      max_tokens: OUTPUT_BUDGET,
       stream: false,
     })
     const call = startUpstreamCall({ upstream, localKey, payload, timeoutMs, maxResponseBytes })

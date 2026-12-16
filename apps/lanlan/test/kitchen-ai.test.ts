@@ -397,6 +397,7 @@ describe('请求边界与白名单校验', () => {
       ['stream string', { ...draftPayload(), stream: 'false' }],
       ['other model', { ...draftPayload(), model: 'gpt-4o' }],
       ['bad temperature', { ...draftPayload(), temperature: 9 }],
+      ['oversized budget', { ...draftPayload(), max_tokens: 100000 }],
       ['extra top-level field', { ...draftPayload(), user: 'm-chef' }],
       ['assistant role', { ...draftPayload(), messages: [{ role: 'system', content: DRAFT_SYSTEM }, { role: 'assistant', content: 'x' }] }],
       ['tool role', { ...draftPayload(), messages: [{ role: 'system', content: DRAFT_SYSTEM }, { role: 'tool', content: 'x' }] }],
@@ -557,9 +558,10 @@ describe('白名单转发与成功响应保护', () => {
       model: 'auto/deepseek-flash',
       messages: payload.messages,
       temperature: 0.2,
+      max_tokens: 2048,
       stream: false,
     })
-    expect(Object.keys(upstream.body).sort()).toEqual(['messages', 'model', 'stream', 'temperature'])
+    expect(Object.keys(upstream.body).sort()).toEqual(['max_tokens', 'messages', 'model', 'stream', 'temperature'])
     expect(JSON.stringify(upstream.body)).not.toContain(LOCAL_KEY)
     expect(JSON.stringify(upstream.body)).not.toContain(LINK_KEY)
   })
@@ -789,10 +791,11 @@ describe('与现有 server/ai 模块联调', () => {
     expect(stub.calls[0].body).toEqual({
       model: MODEL,
       messages: [
-        { role: 'system', content: DRAFT_SYSTEM },
+        { role: 'system', content: expect.stringContaining(DRAFT_SYSTEM_PREFIX) },
         { role: 'user', content: '请整理以下菜谱资料：\n番茄炒蛋 番茄2个 鸡蛋3个' },
       ],
       temperature: 0.2,
+      max_tokens: 2048,
       stream: false,
     })
 
@@ -824,7 +827,7 @@ describe('与现有 server/ai 模块联调', () => {
     )
     expect(offline.source).toBe('local')
     expect(offline.message).toContain('连接失败')
-    expect(offline.message).toContain('已按本机规则整理文字草稿')
+    expect(offline.message).toContain('内置规则整理文字草稿')
     expect(offline.draft?.title).toBe('番茄炒蛋')
   })
 })
