@@ -83,43 +83,39 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
   const statusText = (() => {
     if (isUnknown) {
       return missing.length > 0
-        ? `当前缺少可算克重或匹配条目（${missing.length} 项未计入），暂不估算为 0。`
-        : '暂未录入食材克重或手填热量；拍张照也能先存菜，营养数据以后随手补。'
+        ? '现在还算不出热量。可以补上可食部分的克数，或在菜谱中填写总热量。'
+        : '拍张照也能先存菜，食材和热量以后再补。'
     }
     if (isPartial) {
-      return `已按有克重记录的食材换算，另有 ${missing.length} 项未计入，当前数值仅统计已知部分。`
+      return '这里只统计了有热量数据的部分。'
     }
     if (energy.source === 'manual') {
-      return '按整份菜谱手填千卡并依当前份数折算；更改配方或食材时记得核对。'
+      return '按菜谱手填的总热量折算。改配方时记得核对这个数。'
     }
     if (energy.kcal === 0) {
-      return '所列食材经核对均为已知 0 千卡用料（如清水、食盐）。'
+      return '已记录的食材都是零热量用料，如清水和食盐。'
     }
     if (energy.source === 'ingredients') {
-      return '已计入全部已填写食材（含清水、食盐等确认 0 千卡用料），先按份数折算后再四舍五入。'
+      return '按每种食材的可食重量换算，已计入全部记录的食材。'
     }
-    return '由手填热量与按食材估算合并计算，先按份数折算后再四舍五入。'
+    return '合计包括手填的热量和按食材估算的热量。'
   })()
 
   const detailsBlock = (
     <div id={detailsId} className="energy-details">
       <p className="energy-detail-row">
-        <strong>计算说明：</strong>
         {statusText}
       </p>
       {missing.length > 0 && (
         <p className="energy-detail-row">
-          <strong>未计入项（{missing.length}）：</strong>
-          {missing.join('、')}（未收录、缺少克重，或仅填了「个 / 瓣 / 勺 / ml / 适量」及无能量快照时，不按 0 计算）。
+          未计入{missing.join('、')}。没有重量或历史数据、食材未收录时会略过这些项。
         </p>
       )}
       <p className="energy-detail-row">
-        <strong>精度规则：</strong>
-        先按所选 {safeServings} 人份折算，展示时再四舍五入；大于 0 但不足 0.5 千卡记为「&lt; 1 千卡」。
+        按 {safeServings} 人份均分，最后四舍五入。实际吃到的量还取决于分菜、剩菜和留在锅里的油。
       </p>
       <p className="energy-detail-row">
-        <strong>数据来源与差异：</strong>
-        参考美国农业部 USDA FoodData Central（SR Legacy 2018-04）每 100 克可食部数据，应用内本地换算。仅反映菜谱用料，实际摄入会因各自夹菜量、剩菜及锅中留油/汤汁而有差异，仅供参考。
+        食材参考值来自 USDA FoodData Central（SR Legacy 2018）。热量在餐厅内计算，无需发送给 AI。
       </p>
     </div>
   )
@@ -181,7 +177,7 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
           aria-controls={detailsId}
           onClick={() => setExpanded(v => !v)}
         >
-          <span>{expanded ? '收起依据' : '依据与口径'}</span>
+          <span>{expanded ? '收起说明' : '怎么算的'}</span>
           <EnergyChevron />
         </button>
       </div>
@@ -191,8 +187,8 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
           <div className="energy-unknown-main">暂未算出</div>
           <div className="energy-unknown-sub">
             {missing.length > 0
-              ? `未计入：${missingPreview}。缺少克重或未收录时不按 0 估算。`
-              : '未录入食材克重或手填总量，不影响保存、点单与下厨。'}
+              ? `还缺${missingPreview}的重量或热量数据。`
+              : '可以先存菜，以后再补食材重量或总热量。'}
           </div>
         </div>
       ) : (
@@ -225,7 +221,7 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
 
           {isPartial && (
             <div className="energy-missing-strip">
-              未计入（{missing.length} 项）：{missingPreview}。当前数字仅统计已知部分，并非整份完整热量。
+              还没算上{missingPreview}。
             </div>
           )}
         </>

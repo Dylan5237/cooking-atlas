@@ -1,3 +1,5 @@
+import { mealEnergy } from '../../shared/energy'
+import { EnergySummary } from '../components/EnergySummary'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dish, Meal, ShoppingItem } from '../../contract'
 import { chinaToday, formatChinaDateLabel, formatChinaDateTime } from '../lib/date'
@@ -932,6 +934,8 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   )
                 })}
               </ul>
+
+              <EnergySummary key={meal.id} energy={mealEnergy(meal, state.dishes)} servings={2} compact />
 
               {mealDiff.removed.length > 0 && (
                 <div className="df-change-summary">

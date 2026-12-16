@@ -1,3 +1,5 @@
+import { dishEnergy, sumEnergy } from '../../shared/energy'
+import { EnergySummary } from './EnergySummary'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dish } from '../../contract'
 import { ApiError, callAi } from '../lib/api'
@@ -844,6 +846,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             )}
           </div>
 
+          {recommendedDishes.length > 0 && (
+            <EnergySummary energy={sumEnergy(recommendedDishes.map(dish => dishEnergy(dish, 2)))} servings={2} compact />
+          )}
           {loading && (
             <div className="df-rec-swap-bar">
               <span>

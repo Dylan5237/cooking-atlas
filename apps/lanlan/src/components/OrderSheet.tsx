@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Dish } from '../../contract'
+import { dishEnergy, sumEnergy } from '../../shared/energy'
+import { EnergySummary } from './EnergySummary'
 import { chinaDateOffset, chinaToday, formatChinaDateLabel } from '../lib/date'
 import { getChefMember, isChef, isMealActive } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
@@ -271,6 +273,10 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
             </button>
           )}
         </div>
+
+        {selectedDishes.length > 0 && (
+          <EnergySummary energy={sumEnergy(selectedDishes.map(dish => dishEnergy(dish, 2)))} servings={2} compact />
+        )}
 
         {clearedSnapshot && selectedDishes.length === 0 && (
           <div className="df-undo-strip" style={{ marginBottom: 10 }}>

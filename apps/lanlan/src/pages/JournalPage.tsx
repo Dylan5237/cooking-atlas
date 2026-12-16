@@ -1,3 +1,5 @@
+import { mealEnergy } from '../../shared/energy'
+import { EnergySummary } from '../components/EnergySummary'
 import { useEffect, useMemo, useState } from 'react'
 import { formatChinaDateLabel, formatMonthHeading } from '../lib/date'
 import { getMemberName } from '../lib/domainView'
@@ -275,6 +277,9 @@ export function JournalPage({
                       </button>
                     </div>
 
+                    {meal.snapshots.some(dish => dish.energy) && (
+                      <EnergySummary energy={mealEnergy(meal, state.dishes)} servings={2} compact />
+                    )}
                     {/* 照片拼图 */}
                     {mealPhotos.length > 0 && (
                       <div
