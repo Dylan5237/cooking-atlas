@@ -1,0 +1,493 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import type * as NodeSqlite from 'node:sqlite'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { FastifyInstance, LightMyRequestResponse } from 'fastify'
+import { buildApp } from '../server/app'
+
+const nodeRequire = createRequire(import.meta.url)
+const { DatabaseSync } = nodeRequire('node:sqlite') as typeof NodeSqlite
+
+const mockState = vi.hoisted(() => ({
+  calls: [] as Array<{ type: string; actorId: string }>,
+}))
+
+vi.mock('../server/modules', () => ({
+  applyCommand(store: any, actor: any, input: any, ownsPhoto: (id: string) => boolean) {
+    mockState.calls.push({ type: input?.type, actorId: actor.id })
+    if (input.type === 'profile') {
+      if (input.avatar !== null && input.avatar !== undefined && !ownsPhoto(input.avatar)) {
+        throw Object.assign(new Error('头像照片不存在'), { statusCode: 404, code: 'PHOTO_NOT_FOUND' })
+      }
+      const member = store.members.find((m: any) => m.id === actor.id)
+      if (!member) throw Object.assign(new Error('成员不存在'), { statusCode: 403, code: 'FORBIDDEN' })
+      if (typeof input.name === 'string' && input.name.trim()) member.name = input.name.trim()
+      if (input.avatar !== undefined) member.avatar = input.avatar
+      return
+    }
+    if (input.type === 'pantry') {
+      store.pantry = input.items
+      return
+    }
+    if (input.type === 'restaurant') {
+      if (actor.role !== 'chef') throw Object.assign(new Error('仅主厨可改餐厅资料'), { statusCode: 403, code: 'CHEF_ONLY' })
+      store.name = input.name
+      store.hours = input.hours
+      return
+    }
+    throw Object.assign(new Error('不支持的操作'), { statusCode: 400, code: 'UNKNOWN_COMMAND' })
+  },
+  aiCapabilities: () => ({ text: true, vision: true }),
+  assist: async () => ({ source: 'local', message: 'ok' }),
+}))
+
+const apps: FastifyInstance[] = []
+const tempDirs: string[] = []
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lanlan-auth-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+async function openApp(options: { setupCode?: string; secureCookie?: boolean } = {}) {
+  const dir = tempDir()
+  const dbPath = path.join(dir, 'lanlan.sqlite')
+  const app = await buildApp({ dbPath, ...options })
+  apps.push(app)
+  return { app, dbPath, dir }
+}
+
+function cookieOf(res: LightMyRequestResponse): string {
+  const raw = res.headers['set-cookie']
+  const line = Array.isArray(raw) ? raw[0] : raw
+  if (!line) throw new Error('missing set-cookie')
+  return line.split(';')[0]
+}
+
+function rawCookieHeader(res: LightMyRequestResponse): string {
+  const raw = res.headers['set-cookie']
+  return String(Array.isArray(raw) ? raw[0] : raw)
+}
+
+function postJson(
+  app: FastifyInstance,
+  url: string,
+  payload: unknown,
+  cookie?: string,
+  extra: Record<string, string> = {},
+) {
+  return app.inject({
+    method: 'POST',
+    url,
+    payload: payload as any,
+    headers: {
+      'content-type': 'application/json',
+      'x-lanlan': '1',
+      ...(cookie ? { cookie } : {}),
+      ...extra,
+    },
+  })
+}
+
+async function createChef(
+  app: FastifyInstance,
+  username: string,
+  password = 'password123',
+  extra: Record<string, unknown> = {},
+) {
+  const res = await postJson(app, '/api/auth', { action: 'create', username, password, ...extra })
+  expect(res.statusCode).toBe(200)
+  const state = res.json()
+  return { res, cookie: cookieOf(res), state }
+}
+
+async function joinTaster(
+  app: FastifyInstance,
+  username: string,
+  code: string,
+  password = 'password123',
+  extra: Record<string, unknown> = {},
+) {
+  const res = await postJson(app, '/api/auth', { action: 'join', username, password, code, ...extra })
+  const state = res.statusCode === 200 ? res.json() : undefined
+  return { res, cookie: res.statusCode === 200 ? cookieOf(res) : '', state }
+}
+
+beforeEach(() => {
+  mockState.calls.length = 0
+})
+
+afterEach(async () => {
+  while (apps.length > 0) {
+    const app = apps.pop()!
+    try {
+      await app.close()
+    } catch {
+      // ignore double close in failure paths
+    }
+  }
+})
+
+afterAll(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+describe('config 与开店码', () => {
+  it('GET /health 与 /api/config 无需登录，setupRequired 只取决于部署者开店码', async () => {
+    const { app } = await openApp()
+    const health = await app.inject({ method: 'GET', url: '/health' })
+    expect(health.statusCode).toBe(200)
+    expect(health.json()).toEqual({ ok: true })
+    const cfg = await app.inject({ method: 'GET', url: '/api/config' })
+    expect(cfg.statusCode).toBe(200)
+    expect(cfg.json()).toEqual({ setupRequired: false })
+
+    const secure = await openApp({ setupCode: 'OPEN-SESAME', secureCookie: true })
+    const cfg2 = await secure.app.inject({ method: 'GET', url: '/api/config' })
+    expect(cfg2.json()).toEqual({ setupRequired: true })
+    const bad = await postJson(secure.app, '/api/auth', {
+      action: 'create',
+      username: 'chef_setup',
+      password: 'password123',
+    })
+    expect(bad.statusCode).toBe(403)
+    expect(bad.json().error).toBe('SETUP_CODE_INVALID')
+    const wrong = await postJson(secure.app, '/api/auth', {
+      action: 'create',
+      username: 'chef_setup',
+      password: 'password123',
+      setupCode: 'wrong',
+    })
+    expect(wrong.statusCode).toBe(403)
+    const ok = await postJson(secure.app, '/api/auth', {
+      action: 'create',
+      username: 'chef_setup',
+      password: 'password123',
+      setupCode: 'OPEN-SESAME',
+    })
+    expect(ok.statusCode).toBe(200)
+    expect(rawCookieHeader(ok)).toContain('Secure')
+    expect(rawCookieHeader(ok)).toContain('HttpOnly')
+    expect(rawCookieHeader(ok)).toContain('SameSite=Lax')
+  })
+
+  it('创建主厨返回默认餐厅字段、限时邀请码与 HttpOnly 会话，不暴露凭据', async () => {
+    const { app } = await openApp()
+    const { res, state, cookie } = await createChef(app, 'Chef_One')
+    expect(cookie).toMatch(/^lanlan_session=/)
+    const rawCookie = rawCookieHeader(res)
+    expect(rawCookie).toContain('HttpOnly')
+    expect(rawCookie).toContain('SameSite=Lax')
+    expect(rawCookie).toContain('Path=/')
+    expect(rawCookie).not.toContain('Secure')
+    expect(state.id).toMatch(/^r_/)
+    expect(state.name).toBe('兰兰餐厅')
+    expect(state.hours).toBe('主厨下班后')
+    expect(state.pantry).toEqual([])
+    expect(state.dishes).toEqual([])
+    expect(state.meals).toEqual([])
+    expect(state.wishes).toEqual([])
+    expect(state.revision).toBe(0)
+    expect(state.members).toHaveLength(1)
+    expect(state.members[0]).toMatchObject({ id: state.me.id, role: 'chef', name: '森几', avatar: null })
+    expect(state.me).toEqual(state.members[0])
+    expect(state.invite.code).toMatch(/^[A-Z0-9]{8}$/)
+    expect(Date.parse(state.invite.expiresAt)).toBeGreaterThan(Date.now())
+    expect(state.ai).toEqual({ text: true, vision: true })
+    const text = res.body
+    expect(text).not.toContain('password')
+    expect(text).not.toContain('Chef_One')
+    expect(text).not.toContain('chef_one')
+
+    const stateRes = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie } })
+    expect(stateRes.statusCode).toBe(200)
+    const stateBody = stateRes.json()
+    expect(stateBody.id).toBe(state.id)
+    expect(stateBody.me.id).toBe(state.me.id)
+    expect(stateBody.revision).toBe(0)
+
+    // 自定义昵称与餐厅名；空格被裁剪
+    const custom = await createChef(app, 'chef_two', 'password123', { name: ' 小明 ', restaurant: ' 小馆 ' })
+    expect(custom.state.me.name).toBe('小明')
+    expect(custom.state.name).toBe('小馆')
+    expect(custom.state.hours).toBe('主厨下班后')
+  })
+
+  it('账号/口令格式校验与重名冲突', async () => {
+    const { app } = await openApp()
+    const shortUser = await postJson(app, '/api/auth', { action: 'create', username: 'ab', password: 'password123' })
+    expect(shortUser.statusCode).toBe(400)
+    expect(shortUser.json().error).toBe('INVALID_USERNAME')
+    const badChars = await postJson(app, '/api/auth', { action: 'create', username: 'abc def', password: 'password123' })
+    expect(badChars.statusCode).toBe(400)
+    const shortPass = await postJson(app, '/api/auth', { action: 'create', username: 'chef_ok', password: '1234567' })
+    expect(shortPass.statusCode).toBe(400)
+    expect(shortPass.json().error).toBe('INVALID_PASSWORD')
+    const longPass = await postJson(app, '/api/auth', {
+      action: 'create',
+      username: 'chef_ok',
+      password: 'x'.repeat(129),
+    })
+    expect(longPass.statusCode).toBe(400)
+
+    await createChef(app, 'Chef_Case')
+    const dup = await postJson(app, '/api/auth', { action: 'create', username: 'chef_case', password: 'password123' })
+    expect(dup.statusCode).toBe(409)
+    expect(dup.json().error).toBe('USERNAME_TAKEN')
+    const dupLogin = await postJson(app, '/api/auth', { action: 'login', username: 'CHEF_CASE', password: 'password123' })
+    expect(dupLogin.statusCode).toBe(200)
+  })
+})
+
+describe('口令、会话与注销', () => {
+  it('密码使用独立随机盐 scrypt；会话只存哈希；注销在服务端失效', async () => {
+    const { app, dbPath } = await openApp()
+    const chef = await createChef(app, 'chef_hash', 'password123')
+    const invite = chef.state.invite.code
+    const taster = await joinTaster(app, 'taster_hash', invite, 'password123')
+    expect(taster.res.statusCode).toBe(200)
+
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    const users = db.prepare('SELECT username, password_hash FROM users ORDER BY username').all() as Array<{
+      username: string
+      password_hash: string
+    }>
+    expect(users).toHaveLength(2)
+    expect(users[0].username).toBe('chef_hash')
+    expect(users[1].username).toBe('taster_hash')
+    for (const user of users) {
+      expect(user.password_hash).toMatch(/^scrypt\$16384\$8\$1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/)
+      expect(user.password_hash).not.toContain('password123')
+    }
+    const chefSalt = users[0].password_hash.split('$')[4]
+    const tasterSalt = users[1].password_hash.split('$')[4]
+    expect(chefSalt).not.toBe(tasterSalt)
+    expect(users[0].password_hash).not.toBe(users[1].password_hash)
+
+    const sessions = db.prepare('SELECT token_hash, user_id, expires_at FROM sessions').all() as Array<{
+      token_hash: string
+      user_id: string
+      expires_at: number
+    }>
+    db.close()
+    expect(sessions).toHaveLength(2)
+    const chefToken = chef.cookie.slice('lanlan_session='.length)
+    expect(chefToken.length).toBeGreaterThanOrEqual(40)
+    for (const session of sessions) {
+      expect(session.token_hash).toMatch(/^[0-9a-f]{64}$/)
+      expect(session.token_hash).not.toBe(chefToken)
+      expect(session.expires_at).toBeGreaterThan(Date.now())
+    }
+    const expectedHash = createHash('sha256').update(chefToken).digest('hex')
+    expect(sessions.some((s) => s.token_hash === expectedHash)).toBe(true)
+
+    const logout = await postJson(app, '/api/logout', {}, chef.cookie)
+    expect(logout.statusCode).toBe(200)
+    expect(logout.json()).toEqual({ ok: true })
+    expect(rawCookieHeader(logout)).toContain('Max-Age=0')
+
+    const afterLogout = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    expect(afterLogout.statusCode).toBe(401)
+    const checkDb = new DatabaseSync(dbPath, { readOnly: true })
+    const remaining = checkDb.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token_hash = ?').get(expectedHash) as {
+      n: number
+    }
+    checkDb.close()
+    expect(remaining.n).toBe(0)
+    // 另一成员的会话不受影响
+    const tasterState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: taster.cookie } })
+    expect(tasterState.statusCode).toBe(200)
+  })
+
+  it('错误口令 401、未登录 401、过期会话失效并被清理', async () => {
+    const { app, dbPath } = await openApp()
+    const chef = await createChef(app, 'chef_exp')
+    const wrong = await postJson(app, '/api/auth', { action: 'login', username: 'chef_exp', password: 'wrongpass1' })
+    expect(wrong.statusCode).toBe(401)
+    expect(wrong.json().error).toBe('INVALID_CREDENTIALS')
+    const missing = await postJson(app, '/api/auth', { action: 'login', username: 'nobody_here', password: 'password123' })
+    expect(missing.statusCode).toBe(401)
+    expect(missing.json().error).toBe('INVALID_CREDENTIALS')
+
+    const noCookie = await app.inject({ method: 'GET', url: '/api/state' })
+    expect(noCookie.statusCode).toBe(401)
+    expect(noCookie.json().error).toBe('UNAUTHENTICATED')
+
+    const token = chef.cookie.slice('lanlan_session='.length)
+    const tokenHash = createHash('sha256').update(token).digest('hex')
+    const db = new DatabaseSync(dbPath)
+    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(Date.now() - 1000, tokenHash)
+    db.close()
+    const expired = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    expect(expired.statusCode).toBe(401)
+    expect(expired.json().error).toBe('SESSION_EXPIRED')
+    const check = new DatabaseSync(dbPath, { readOnly: true })
+    const row = check.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token_hash = ?').get(tokenHash) as { n: number }
+    check.close()
+    expect(row.n).toBe(0)
+  })
+
+  it('登录不会自动开店或新增成员，重启后会话与数据仍在', async () => {
+    const dir = tempDir()
+    const dbPath = path.join(dir, 'persist.sqlite')
+    const app1 = await buildApp({ dbPath })
+    apps.push(app1)
+    const chef = await createChef(app1, 'chef_persist')
+    const taster = await joinTaster(app1, 'taster_persist', chef.state.invite.code)
+    expect(taster.res.statusCode).toBe(200)
+    const revRes = await app1.inject({ method: 'GET', url: '/api/revision', headers: { cookie: chef.cookie } })
+    expect(revRes.json()).toEqual({ revision: 1 })
+    await app1.close()
+    apps.pop()
+
+    const app2 = await buildApp({ dbPath })
+    apps.push(app2)
+    const relogin = await postJson(app2, '/api/auth', {
+      action: 'login',
+      username: 'taster_persist',
+      password: 'password123',
+    })
+    expect(relogin.statusCode).toBe(200)
+    const state = relogin.json()
+    expect(state.id).toBe(taster.state.id)
+    expect(state.members).toHaveLength(2)
+    expect(state.me.role).toBe('taster')
+    expect(state.invite).toBeNull()
+    expect(state.revision).toBe(1)
+    // 重启前签发的 cookie 仍有效（会话存库）
+    const persistedSession = await app2.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    expect(persistedSession.statusCode).toBe(200)
+    expect(persistedSession.json().id).toBe(chef.state.id)
+  })
+})
+
+describe('邀请码与双人加入', () => {
+  it('邀请码限时单次：第二人加入后失效，第三人不能加入，主厨/品鉴官可见性不同', async () => {
+    const { app } = await openApp()
+    const chef = await createChef(app, 'chef_join')
+    const code = chef.state.invite.code
+
+    const wrongCode = await joinTaster(app, 'taster_x', 'ZZZZZZZZ')
+    expect(wrongCode.res.statusCode).toBe(400)
+    expect(wrongCode.res.json().error).toBe('INVITE_INVALID')
+    const badUser = await joinTaster(app, 'x', code)
+    expect(badUser.res.statusCode).toBe(400)
+
+    const taster = await joinTaster(app, 'taster_join', code.toLowerCase())
+    expect(taster.res.statusCode).toBe(200)
+    expect(taster.state.id).toBe(chef.state.id)
+    expect(taster.state.members).toHaveLength(2)
+    expect(taster.state.members.map((m: any) => m.role).sort()).toEqual(['chef', 'taster'])
+    expect(taster.state.me.role).toBe('taster')
+    expect(taster.state.me.name).toBe('晓兰')
+    expect(taster.state.invite).toBeNull()
+    expect(taster.state.revision).toBe(1)
+    expect(taster.state.favorites[taster.state.me.id]).toEqual([])
+    expect(taster.state.favorites[chef.state.me.id]).toEqual([])
+
+    const chefState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    expect(chefState.statusCode).toBe(200)
+    const chefNow = chefState.json()
+    expect(chefNow.invite).toBeNull()
+    expect(chefNow.revision).toBe(1)
+    expect(chefNow.members).toHaveLength(2)
+    expect(chefNow.favorites[taster.state.me.id]).toEqual([])
+
+    const third = await joinTaster(app, 'taster_third', code)
+    expect(third.res.statusCode).toBe(400)
+    expect(third.res.json().error).toBe('INVITE_INVALID')
+
+    // 品鉴官尝试重置邀请码/完成邀请均被拒绝
+    const tasterInvite = await postJson(
+      app,
+      '/api/command',
+      { requestId: 'invite-taster', revision: 1, command: { type: 'invite' } },
+      taster.cookie,
+    )
+    expect(tasterInvite.statusCode).toBe(403)
+    expect(tasterInvite.json().error).toBe('FORBIDDEN')
+
+    // 主厨在已有两人后也不能再发码
+    const chefInvite = await postJson(
+      app,
+      '/api/command',
+      { requestId: 'invite-chef-full', revision: 1, command: { type: 'invite' } },
+      chef.cookie,
+    )
+    expect(chefInvite.statusCode).toBe(409)
+    expect(chefInvite.json().error).toBe('INVITE_CLOSED')
+    expect(mockState.calls.some((c) => c.type === 'invite')).toBe(false)
+  })
+
+  it('主厨重置邀请码后旧码立即失效，新码可加入；过期码不可用且不再显示', async () => {
+    const { app, dbPath } = await openApp()
+    const chef = await createChef(app, 'chef_reset')
+    const oldCode = chef.state.invite.code
+    const reset = await postJson(
+      app,
+      '/api/command',
+      { requestId: 'reset-1', revision: 0, command: { type: 'invite' } },
+      chef.cookie,
+    )
+    expect(reset.statusCode).toBe(200)
+    const afterReset = reset.json()
+    expect(afterReset.revision).toBe(1)
+    expect(afterReset.invite.code).not.toBe(oldCode)
+    expect(afterReset.invite.code).toMatch(/^[A-Z0-9]{8}$/)
+    expect(mockState.calls).toHaveLength(0)
+
+    const oldJoin = await joinTaster(app, 'taster_old', oldCode)
+    expect(oldJoin.res.statusCode).toBe(400)
+    const newJoin = await joinTaster(app, 'taster_new', afterReset.invite.code)
+    expect(newJoin.res.statusCode).toBe(200)
+    expect(newJoin.state.revision).toBe(2)
+
+    // 第二个餐厅：验证过期邀请码
+    const chef2 = await createChef(app, 'chef_expire')
+    const db = new DatabaseSync(dbPath)
+    db.prepare('UPDATE restaurants SET invite_expires_at = ? WHERE id = ?').run(
+      new Date(Date.now() - 2000).toISOString(),
+      chef2.state.id,
+    )
+    db.close()
+    const expiredState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef2.cookie } })
+    expect(expiredState.json().invite).toBeNull()
+    const expiredJoin = await joinTaster(app, 'taster_late', chef2.state.invite.code)
+    expect(expiredJoin.res.statusCode).toBe(400)
+    expect(expiredJoin.res.json().error).toBe('INVITE_INVALID')
+  })
+
+  it('不同餐厅互相隔离，账号全局唯一', async () => {
+    const { app } = await openApp()
+    const chefA = await createChef(app, 'chef_iso_a')
+    const tasterA = await joinTaster(app, 'taster_iso_a', chefA.state.invite.code)
+    const chefB = await createChef(app, 'chef_iso_b')
+
+    expect(tasterA.state.id).toBe(chefA.state.id)
+    expect(chefB.state.id).not.toBe(chefA.state.id)
+    expect(chefB.state.members).toHaveLength(1)
+    expect(chefB.state.members[0].id).toBe(chefB.state.me.id)
+    expect(chefB.state.members.some((m: any) => m.id === chefA.state.me.id)).toBe(false)
+    // A 店重置邀请码不影响 B 店可见状态
+    const reset = await postJson(
+      app,
+      '/api/command',
+      { requestId: 'iso-reset', revision: 0, command: { type: 'invite' } },
+      chefB.cookie,
+    )
+    expect(reset.statusCode).toBe(200)
+    const resetCode = reset.json().invite.code
+    expect(resetCode).not.toBe(chefB.state.invite.code)
+    const stateA = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chefA.cookie } })
+    expect(stateA.json().invite).toBeNull()
+    expect(stateA.json().revision).toBe(1)
+
+    const takenJoin = await joinTaster(app, 'taster_iso_a', resetCode)
+    expect(takenJoin.res.statusCode).toBe(409)
+    expect(takenJoin.res.json().error).toBe('USERNAME_TAKEN')
+  })
+})
