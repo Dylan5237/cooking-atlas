@@ -43,7 +43,7 @@ export function ingredientEnergy(ingredient: Ingredient): number | null {
   if (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0) return null
   const unit = String(ingredient.unit ?? '').replace(/\s+/g, '').toLowerCase()
   const factor = MASS_TO_GRAMS[unit]
-  if (factor === undefined) return null
+  if (typeof factor !== 'number') return null
   const grams = quantity * factor
   return (food.kcal * grams) / 100
 }
@@ -89,7 +89,7 @@ export function dishEnergy(dish: DishInput, servings?: number): Energy {
     }
   }
 
-  if (!hasKnown) return { kcal: null, missing, source: 'unknown' }
+  if (!hasKnown || (known === 0 && missing.length)) return { kcal: null, missing, source: 'unknown' }
   if (missing.length > 0) return { kcal: known * ratio, missing, source: 'mixed' }
   return { kcal: known * ratio, missing: [], source: 'ingredients' }
 }
@@ -119,7 +119,7 @@ export function sumEnergy(items: readonly Energy[]): Energy {
     if (item.source !== 'ingredients') allIngredients = false
   }
 
-  if (!hasKnown) return { kcal: null, missing, source: 'unknown' }
+  if (!hasKnown || (known === 0 && missing.length)) return { kcal: null, missing, source: 'unknown' }
   if (missing.length > 0) return { kcal: known, missing, source: 'mixed' }
   if (allManual) return { kcal: known, missing: [], source: 'manual' }
   if (allIngredients) return { kcal: known, missing: [], source: 'ingredients' }

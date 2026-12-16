@@ -129,6 +129,8 @@ describe('食材热量：质量单位、零热量与不可推断项', () => {
       { name: '大米', quantity: 0, unit: 'g' },
       { name: '未知食材', quantity: 100, unit: 'g' },
       { name: '鸡蛋', quantity: 100, unit: '克重' },
+      { name: '鸡蛋', quantity: 100, unit: 'constructor' },
+      { name: '__proto__', quantity: 100, unit: 'g' },
     ]
     for (const ingredient of rejected) {
       expect(ingredientEnergy(ingredient)).toBeNull()
@@ -157,6 +159,28 @@ describe('食材热量：质量单位、零热量与不可推断项', () => {
 })
 
 describe('单道菜热量 dishEnergy', () => {
+  it('只知道水和盐的热量时，不会将未称重的正餐显示为零热量', () => {
+    const missing = dishEnergy({ title: '瘦肉汤', ingredients: [
+      { name: '水', quantity: 500, unit: 'ml' },
+      { name: '瘦肉', quantity: null, unit: '适量' },
+    ] })
+    expect(missing).toEqual({ kcal: null, missing: ['瘦肉'], source: 'unknown' })
+    expect(sumEnergy([{ kcal: 0, missing: [], source: 'ingredients' }, missing]).kcal).toBeNull()
+  })
+
+  it('按原库校验生熟和 100 克口径，手动填入与清空后计算一致', () => {
+    expect(ingredientEnergy({ name: '大米', quantity: 100, unit: '克' })).toBe(365)
+    expect(ingredientEnergy({ name: '米饭', quantity: 100, unit: '克' })).toBe(130)
+    const recipe = { title: '洋葱炒鸡蛋', servings: 2, ingredients: [
+      { name: '洋葱', quantity: 100, unit: '克' },
+      { name: '鸡蛋', quantity: 100, unit: '克' },
+      { name: '食用油', quantity: 10, unit: '克' },
+    ] }
+    expect(dishEnergy(recipe, 1).kcal).toBeCloseTo(135.7)
+    expect(dishEnergy({ ...recipe, manualKcal: 300 }, 1).kcal).toBe(150)
+    expect(dishEnergy({ ...recipe, manualKcal: null }).kcal).toBeCloseTo(271.4)
+  })
+
   it('默认原菜谱份数，未填份数按 2 人份，并按份数折算', () => {
     const fourServing = dish('d1', {
       title: '洋葱炒空心菜',
@@ -314,7 +338,7 @@ describe('热量汇总 sumEnergy', () => {
     expect(sumEnergy([
       { kcal: 0, missing: [], source: 'ingredients' },
       { kcal: null, missing: ['鱼'], source: 'unknown' },
-    ])).toEqual({ kcal: 0, missing: ['鱼'], source: 'mixed' })
+    ])).toEqual({ kcal: null, missing: ['鱼'], source: 'unknown' })
   })
 })
 
