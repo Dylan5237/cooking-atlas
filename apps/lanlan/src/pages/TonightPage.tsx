@@ -15,6 +15,12 @@ import {
   storageIdentityOf,
   writeSessionJson,
 } from '../lib/storage'
+import {
+  runShopStatusChange,
+  snapshotShoppingItem,
+  type ShopUndoGuard,
+  type ShoppingItemSnapshot,
+} from '../lib/shoppingSync'
 import { useApp } from '../state/AppContext'
 import '../styles/dinner-flow.css'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -50,6 +56,13 @@ type ShopUndoState = {
   name: string
   prevStatus: ShoppingItem['status']
   nextStatus: ShoppingItem['status']
+  itemSnapshot: ShoppingItemSnapshot
+}
+
+type ShopUnsavedNotice = {
+  mealId: string
+  itemId: string
+  text: string
 }
 
 type ShopDiffReport = {
@@ -294,6 +307,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   const [pendingShopIds, setPendingShopIds] = useState<Record<string, boolean>>({})
   const [shopUndo, setShopUndo] = useState<ShopUndoState | null>(null)
   const [shopSyncNote, setShopSyncNote] = useState<string | null>(null)
+  const [shopUnsaved, setShopUnsaved] = useState<Record<string, ShopUnsavedNotice>>({})
   const [shopDiff, setShopDiff] = useState<ShopDiffReport | null>(null)
 
   const latestStateRef = useRef(state)
@@ -827,59 +841,134 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     }, 5200)
   }
 
+  function clearUndoForItem(targetMealId: string, itemId: string) {
+    setShopUndo(current =>
+      current && current.mealId === targetMealId && current.itemId === itemId ? null : current,
+    )
+  }
+
+  function setShopUnsavedNotice(targetMealId: string, itemId: string, text: string) {
+    setShopUnsaved(prev => ({
+      ...prev,
+      [`${targetMealId}:${itemId}`]: { mealId: targetMealId, itemId, text },
+    }))
+  }
+
+  function clearShopUnsavedNotice(targetMealId: string, itemId: string) {
+    const key = `${targetMealId}:${itemId}`
+    setShopUnsaved(prev => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  function dismissShopUnsavedNotice(key: string) {
+    setShopUnsaved(prev => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  function renderShopUnsavedNotices(targetMealId: string) {
+    return Object.entries(shopUnsaved)
+      .filter(([, notice]) => notice.mealId === targetMealId)
+      .map(([noticeKey, notice]) => (
+        <div
+          key={noticeKey}
+          className="df-inline-banner df-inline-banner-amber"
+          role="alert"
+          style={{ marginBottom: 10 }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              className="btn btn-compact btn-ghost"
+              onClick={() => dismissShopUnsavedNotice(noticeKey)}
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      ))
+  }
+
   function enqueueShopStatus(
     targetMealId: string,
     itemId: string,
     itemName: string,
     nextStatus: ShoppingItem['status'],
-    opts: { fromUndo?: boolean } = {},
+    opts: { undoGuard?: ShopUndoGuard } = {},
   ) {
     setShopSyncNote(null)
     setPendingShopIds(prev => ({ ...prev, [itemId]: true }))
+    const clickedItem = latestStateRef.current?.meals
+      .find(m => m.id === targetMealId)
+      ?.shopping.find(item => item.id === itemId)
+    const expectedItem = opts.undoGuard
+      ? undefined
+      : clickedItem
+        ? snapshotShoppingItem(clickedItem)
+        : undefined
 
     shopQueueRef.current = shopQueueRef.current
       .catch(() => {})
       .then(async () => {
         try {
-          const latestState = latestStateRef.current
-          const latestMeal = latestState?.meals.find(m => m.id === targetMealId)
-          if (!latestMeal || latestMeal.status !== 'confirmed') return
-          const latestItem = latestMeal.shopping.find(s => s.id === itemId)
-          if (!latestItem || latestItem.status === nextStatus) return
-
-          const prevStatus = latestItem.status
-          selfMutatingShopMealRef.current = latestMeal.id
-          const res = await executeCommand(
+          const outcome = await runShopStatusChange(
             {
-              type: 'shop',
-              id: latestMeal.id,
-              version: latestMeal.version,
+              mealId: targetMealId,
               itemId,
-              status: nextStatus,
+              itemName,
+              nextStatus,
+              expectedItem,
+              undoGuard: opts.undoGuard,
             },
-            { lockKey: `shop:${itemId}`, silentError: true },
+            () => latestStateRef.current,
+            async command => {
+              const latestMeal = latestStateRef.current?.meals.find(m => m.id === targetMealId)
+              if (latestMeal) selfMutatingShopMealRef.current = latestMeal.id
+              const res = await executeCommand(command, {
+                lockKey: `shop:${itemId}`,
+                silentError: true,
+              })
+              if (res.ok) latestStateRef.current = res.state
+              else if (res.latestState) latestStateRef.current = res.latestState
+              return res
+            },
           )
-
-          if (res.ok) {
-            latestStateRef.current = res.state
-            if (opts.fromUndo) {
-              setShopUndo(null)
+          if (outcome.state) latestStateRef.current = outcome.state
+          if (outcome.kind === 'applied') {
+            clearShopUnsavedNotice(targetMealId, itemId)
+            if (opts.undoGuard) {
+              clearUndoForItem(targetMealId, itemId)
             } else {
               showShopUndoBar({
-                mealId: latestMeal.id,
+                mealId: targetMealId,
                 itemId,
                 name: itemName,
-                prevStatus,
+                prevStatus: outcome.prevStatus,
                 nextStatus,
+                itemSnapshot: outcome.itemSnapshot,
               })
             }
-          } else if (res.conflict) {
-            if (res.latestState) latestStateRef.current = res.latestState
+          } else if (outcome.kind === 'already-synced') {
             selfMutatingShopMealRef.current = null
-            setShopSyncNote('采购清单刚才在另一端更新过，已自动同步最新进度，请再点一次。')
+            clearShopUnsavedNotice(targetMealId, itemId)
+            if (opts.undoGuard) clearUndoForItem(targetMealId, itemId)
+          } else if (outcome.kind === 'blocked') {
+            selfMutatingShopMealRef.current = null
+            setShopUnsavedNotice(targetMealId, itemId, outcome.message)
+            if (opts.undoGuard) clearUndoForItem(targetMealId, itemId)
           } else {
             selfMutatingShopMealRef.current = null
-            pushToast({ kind: 'error', text: res.error.message })
+            setShopUnsavedNotice(targetMealId, itemId, outcome.message)
+            if (!outcome.unknownResult && opts.undoGuard) clearUndoForItem(targetMealId, itemId)
+            pushToast({ kind: 'error', text: outcome.errorMessage })
           }
         } finally {
           setPendingShopIds(prev => {
@@ -1429,6 +1518,9 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   主厨已接单，等确认这顿菜单后，会自动生成共享采购清单。
                 </div>
               )}
+
+              {/* 采购项未保存/待核对提示：独立持久展示，不被通用同步提示覆盖 */}
+              {meal.status !== 'confirmed' && renderShopUnsavedNotices(meal.id)}
             </div>
 
             {/* 共享采购清单（confirmed 状态展开，双方可操作并可跨端回读） */}
@@ -1501,7 +1593,13 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                               shopUndo.itemId,
                               shopUndo.name,
                               shopUndo.prevStatus,
-                              { fromUndo: true },
+                              {
+                                undoGuard: {
+                                  expectedCurrentStatus: shopUndo.nextStatus,
+                                  targetStatus: shopUndo.prevStatus,
+                                  itemSnapshot: shopUndo.itemSnapshot,
+                                },
+                              },
                             )
                           }
                         >
@@ -1518,6 +1616,9 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                       </div>
                     </div>
                   )}
+
+                  {/* 采购项未保存/待核对提示（独立持久，不被通用同步提示冲掉） */}
+                  {renderShopUnsavedNotices(meal.id)}
 
                   {/* 跨端同步反馈 */}
                   {shopSyncNote && (
