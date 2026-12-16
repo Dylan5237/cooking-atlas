@@ -39,6 +39,7 @@ import {
   negotiateEncoding,
   type PrecompressedAsset,
 } from './static-assets'
+import { STATE_COMPRESS_MIN_BYTES, compressStateBody, isCompressibleState } from './state-transfer'
 
 type RestaurantRow = {
   id: string
@@ -509,6 +510,34 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return state
   }
 
+  /**
+   * 仅 /state 与 /command 的成功 State 走这里：两成员已绑定且无有效邀请码、
+   * 原文达到阈值时按 Accept-Encoding 异步压缩；未协商或压缩失败返回原文。
+   */
+  const sendStateResponse = async (req: FastifyRequest, reply: FastifyReply, state: State) => {
+    if (!isCompressibleState(state)) return state
+    const raw = Buffer.from(JSON.stringify(state))
+    reply.header('Content-Type', 'application/json; charset=utf-8')
+    if (raw.length < STATE_COMPRESS_MIN_BYTES) {
+      reply.header('Content-Length', String(raw.length))
+      return reply.send(raw)
+    }
+    reply.header('Vary', 'Accept-Encoding')
+    const encoding = negotiateEncoding(req.headers['accept-encoding'])
+    if (encoding) {
+      try {
+        const compressed = await compressStateBody(raw, encoding)
+        reply.header('Content-Encoding', encoding)
+        reply.header('Content-Length', String(compressed.length))
+        return reply.send(compressed)
+      } catch {
+        // 压缩失败回退到已构造并保存的状态原文，不让写操作结果误报失败。
+      }
+    }
+    reply.header('Content-Length', String(raw.length))
+    return reply.send(raw)
+  }
+
   const handleCreate = async (reply: FastifyReply, body: Record<string, unknown>): Promise<State> => {
     if (setupCode !== undefined) {
       const provided = body.setupCode
@@ -698,9 +727,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { ok: true }
   })
 
-  app.get('/lanlan-api/state', async (req) => {
+  app.get('/lanlan-api/state', async (req, reply) => {
     const auth = authenticate(req)
-    return buildState(auth.row, auth.userId)
+    return sendStateResponse(req, reply, buildState(auth.row, auth.userId))
   })
 
   app.get('/lanlan-api/revision', async (req) => {
@@ -711,7 +740,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.post(
     '/lanlan-api/command',
     { config: { rateLimit: { max: 300, timeWindow: '1 minute' } } },
-    async (req) => {
+    async (req, reply) => {
       const auth = authenticate(req)
       if (!isPlainObject(req.body)) throw new HttpError(400, 'INVALID_INPUT', '操作内容不正确')
       const body = req.body as Record<string, unknown>
@@ -740,7 +769,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const requestHash = sha256Hex(canonicalJson({ revision, command }))
 
       try {
-        return transaction(db, () => {
+        const state = transaction(db, () => {
           const row = db
             .prepare(
               'SELECT id, revision, doc, invite_code, invite_expires_at, created_at, updated_at FROM restaurants WHERE id = ?',
@@ -814,6 +843,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           }
           return buildState(updatedRow, auth.userId)
         })
+        return sendStateResponse(req, reply, state)
       } catch (err) {
         throw translateModuleError(err)
       }
