@@ -1,8 +1,13 @@
 import { useEffect } from 'react'
 import { AppShell, type ActiveTab } from './components/AppShell'
+import { DishEditorDrawer } from './components/DishEditorDrawer'
+import { OrderSheet } from './components/OrderSheet'
+import { DesktopOrderAside, MobileOrderTray } from './components/OrderTrayBar'
 import { PhotoLightbox } from './components/PhotoLightbox'
 import { ToastHost } from './components/ToastHost'
 import { useRouter } from './lib/router'
+import { DishDetailPage } from './pages/DishDetailPage'
+import { MenuPage } from './pages/MenuPage'
 import { WelcomePage } from './pages/WelcomePage'
 import { AppProvider, useApp } from './state/AppContext'
 
@@ -51,6 +56,11 @@ function AppContent() {
     dismissToast,
     lightbox,
     closeLightbox,
+    orderSheetOpen,
+    setOrderSheetOpen,
+    setAiRecommendOpen,
+    dishEditor,
+    setDishEditor,
     setNavigator,
   } = useApp()
   const { route, navigate } = useRouter()
@@ -84,18 +94,73 @@ function AppContent() {
               ? 'settings'
               : 'menu'
 
-    content = (
-      <AppShell activeTab={activeTab} onNavigate={to => navigate(to)} cookMode={route.name === 'cook'}>
+    const showTray = route.name === 'menu' || route.name === 'dish'
+
+    let pageNode = null
+    if (route.name === 'dish') {
+      pageNode = (
+        <DishDetailPage
+          dishId={route.id}
+          onBack={() => navigate('/menu')}
+          onOpenJournalForDish={dishId => navigate(`/journal?dish=${encodeURIComponent(dishId)}`)}
+          onOpenTonight={() => setOrderSheetOpen(true)}
+        />
+      )
+    } else if (route.name === 'menu') {
+      pageNode = (
+        <MenuPage
+          initialSegment={route.query.get('tab')}
+          initialQuery={route.query.get('q')}
+          onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
+          onOpenSettings={() => navigate('/settings')}
+          onOpenWishes={() => navigate('/wishes')}
+        />
+      )
+    } else {
+      pageNode = (
         <section className="page-section">
           <div className="paper-block">
-            <h1 className="serif" style={{ margin: '0 0 6px', fontSize: 22 }}>
-              {state.name}
+            <h1 className="serif" style={{ margin: '0 0 8px', fontSize: 20 }}>
+              {route.name === 'tonight' || route.name === 'cook'
+                ? '今晚共享餐桌'
+                : route.name === 'wishes'
+                  ? '许愿池'
+                  : route.name === 'journal'
+                    ? '餐厅日记'
+                    : '小馆设置'}
             </h1>
-            <p style={{ margin: 0, color: 'var(--ink-secondary)' }}>
-              已连接至 {state.name}（当前身份：{state.me.name} · {state.me.role === 'chef' ? '主厨' : '品鉴官'}）
+            <p style={{ margin: '0 0 12px', color: 'var(--ink-secondary)' }}>
+              正在建设本模块，先回菜单选菜。
             </p>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate('/menu')}>
+              回到菜单
+            </button>
           </div>
         </section>
+      )
+    }
+
+    content = (
+      <AppShell
+        activeTab={activeTab}
+        onNavigate={to => navigate(to)}
+        cookMode={route.name === 'cook'}
+        hideAside={route.name === 'cook'}
+        asideContent={
+          <DesktopOrderAside
+            onOpenOrderSheet={() => setOrderSheetOpen(true)}
+            onOpenAiRecommend={() => setAiRecommendOpen(true)}
+            onNavigateDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
+            onNavigateTonight={() => navigate('/tonight')}
+          />
+        }
+        floatingTray={
+          showTray ? (
+            <MobileOrderTray onOpenOrderSheet={() => setOrderSheetOpen(true)} />
+          ) : undefined
+        }
+      >
+        {pageNode}
       </AppShell>
     )
   }
@@ -103,6 +168,18 @@ function AppContent() {
   return (
     <>
       {content}
+      <OrderSheet
+        open={orderSheetOpen}
+        onClose={() => setOrderSheetOpen(false)}
+        onOrdered={() => navigate('/tonight')}
+      />
+      <DishEditorDrawer
+        target={dishEditor}
+        onClose={() => setDishEditor(null)}
+        onSaved={(dishId, isCreate) => {
+          if (isCreate && dishId) navigate(`/menu/${encodeURIComponent(dishId)}`)
+        }}
+      />
       <PhotoLightbox
         src={lightbox?.src ?? null}
         alt={lightbox?.alt ?? ''}
