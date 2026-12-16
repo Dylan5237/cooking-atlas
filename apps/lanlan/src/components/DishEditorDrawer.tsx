@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dish, DishInput, Ingredient } from '../../contract'
+import { dishEnergy } from '../../shared/energy'
 import { ApiError, callAi } from '../lib/api'
-import { DEFAULT_CATEGORIES, dishToInput, toDishInput } from '../lib/domainView'
+import {
+  DEFAULT_CATEGORIES,
+  dishToInput,
+  formatApproxKcal,
+  formatKcal,
+  inspectIngredientEnergy,
+  parseManualKcalText,
+  toDishInput,
+} from '../lib/domainView'
 import {
   decideScopedDraftWrite,
   emptyDraftWriteGuard,
@@ -14,8 +23,10 @@ import {
 } from '../lib/storage'
 import { useApp, type DishEditorTarget } from '../state/AppContext'
 import { Drawer } from './Drawer'
+import { EnergySummary } from './EnergySummary'
 import { PhotoUploader } from './PhotoUploader'
 import { PlusIcon, SparkleIcon, TrashIcon } from './Icons'
+import '../styles/energy.css'
 
 type Props = {
   target: DishEditorTarget
@@ -38,6 +49,7 @@ export type DishFormState = {
   description: string
   minutesText: string
   servingsText: string
+  manualKcalText?: string
   signature: boolean
   ingredients: IngredientFormRow[]
   steps: string[]
@@ -72,6 +84,7 @@ function isDishFormState(value: unknown): value is DishFormState {
     typeof form.description === 'string' &&
     typeof form.minutesText === 'string' &&
     typeof form.servingsText === 'string' &&
+    (form.manualKcalText === undefined || typeof form.manualKcalText === 'string') &&
     typeof form.signature === 'boolean' &&
     Array.isArray(form.ingredients) &&
     form.ingredients.every(isIngredientFormRow) &&
@@ -125,6 +138,7 @@ function formHasDetails(form: DishFormState): boolean {
   return Boolean(
     form.description ||
       form.minutesText ||
+      form.manualKcalText?.trim() ||
       form.ingredients.length > 0 ||
       form.steps.length > 0,
   )
@@ -142,6 +156,7 @@ function emptyForm(title = '', description = ''): DishFormState {
     description,
     minutesText: '',
     servingsText: '2',
+    manualKcalText: '',
     signature: false,
     ingredients: [],
     steps: [],
@@ -156,6 +171,10 @@ function dishInputToForm(input: DishInput): DishFormState {
     description: input.description ?? '',
     minutesText: typeof input.minutes === 'number' ? String(input.minutes) : '',
     servingsText: typeof input.servings === 'number' ? String(input.servings) : '2',
+    manualKcalText:
+      typeof input.manualKcal === 'number' && Number.isFinite(input.manualKcal)
+        ? String(input.manualKcal)
+        : '',
     signature: Boolean(input.signature),
     ingredients: (input.ingredients ?? []).map(item => ({
       key: makeRowKey(),
@@ -257,9 +276,12 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     if (target.mode === 'edit' && existingDish) {
       const savedEdit = saved && typeof saved.baseVersion === 'number' ? saved : null
       if (savedEdit) {
-        initialForm = savedEdit.form
+        initialForm = {
+          ...savedEdit.form,
+          manualKcalText: savedEdit.form.manualKcalText ?? '',
+        }
         initialBaseVersion = resolveEditDraftBaseVersion(savedEdit.baseVersion, existingDish.version)
-        initialShowMore = formHasDetails(savedEdit.form)
+        initialShowMore = formHasDetails(initialForm)
       } else {
         initialForm = dishInputToForm(dishToInput(existingDish))
         initialBaseVersion = existingDish.version
@@ -268,9 +290,18 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       initialAiText = saved?.aiText ?? ''
       initialAiPhoto = saved?.aiPhoto ?? existingDish.photo
     } else if (target.mode === 'create') {
-      if (saved?.form && (saved.form.title || saved.form.photo || saved.form.ingredients.length > 0)) {
-        initialForm = saved.form
-        initialShowMore = formHasDetails(saved.form)
+      if (
+        saved?.form &&
+        (saved.form.title ||
+          saved.form.photo ||
+          saved.form.ingredients.length > 0 ||
+          saved.form.manualKcalText?.trim())
+      ) {
+        initialForm = {
+          ...saved.form,
+          manualKcalText: saved.form.manualKcalText ?? '',
+        }
+        initialShowMore = formHasDetails(initialForm)
       } else {
         initialForm = emptyForm(target.prefillTitle ?? '', target.prefillNote ?? '')
         initialShowMore = Boolean(target.prefillNote)
@@ -361,6 +392,12 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       servings = s
     }
 
+    const parsedManualKcal = parseManualKcalText(form.manualKcalText ?? '')
+    if (parsedManualKcal.kind === 'invalid') {
+      return { ok: false, message: parsedManualKcal.message }
+    }
+    const manualKcal = parsedManualKcal.kind === 'valid' ? parsedManualKcal.value : null
+
     if (form.ingredients.length > 100) {
       return { ok: false, message: '食材最多添加 100 项' }
     }
@@ -410,6 +447,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       description: form.description.trim(),
       minutes,
       servings,
+      manualKcal,
       ingredients,
       steps,
       signature: form.signature,
@@ -550,9 +588,11 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       })
       if (result.draft) {
         const merged = dishInputToForm(result.draft)
+        // AI 不参与热量估算也不覆盖用户已填写的整份手填热量
         setForm(prev => ({
           ...merged,
           photo: merged.photo ?? aiPhoto ?? prev.photo,
+          manualKcalText: prev.manualKcalText ?? '',
         }))
         setShowMore(true)
         setTab('manual')
@@ -648,6 +688,56 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       ? '学会了 · 正式上架'
       : '添一道新菜'
 
+  const previewServingsRaw = Number(form.servingsText.trim())
+  const previewServings =
+    form.servingsText.trim() &&
+    Number.isInteger(previewServingsRaw) &&
+    previewServingsRaw >= 1 &&
+    previewServingsRaw <= 50
+      ? previewServingsRaw
+      : 2
+  const manualKcalState = parseManualKcalText(form.manualKcalText ?? '')
+  const previewIngredients: Ingredient[] = form.ingredients
+    .map(row => {
+      const name = row.name.trim()
+      if (!name) return null
+      const qRaw = row.quantityText.trim()
+      const qNum = qRaw ? Number(qRaw) : Number.NaN
+      const quantity = Number.isFinite(qNum) && qNum > 0 && qNum <= 100000 ? qNum : null
+      return {
+        name,
+        quantity,
+        unit: row.unit.trim() || '适量',
+      }
+    })
+    .filter((entry): entry is Ingredient => entry !== null)
+  const livePreviewEnergy =
+    manualKcalState.kind === 'valid'
+      ? dishEnergy(
+          {
+            title: form.title.trim() || '新菜品',
+            servings: previewServings,
+            manualKcal: manualKcalState.value,
+            ingredients: previewIngredients,
+          },
+          previewServings,
+        )
+      : previewIngredients.length === 0
+        ? { kcal: null, missing: [], source: 'unknown' as const }
+        : dishEnergy(
+            {
+              title: form.title.trim() || '新菜品',
+              servings: previewServings,
+              manualKcal: null,
+              ingredients: previewIngredients,
+            },
+            previewServings,
+          )
+  const previewCompactHint =
+    livePreviewEnergy.kcal !== null
+      ? formatApproxKcal(livePreviewEnergy.kcal, manualKcalState.kind === 'valid')
+      : null
+
   return (
     <Drawer
       open={Boolean(target)}
@@ -715,7 +805,11 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           <div style={{ fontWeight: 600 }}>另一端刚更新过「{conflictDish.title}」</div>
           <div style={{ fontSize: 12 }}>
             当前服务端最新版本：v{conflictDish.version}（分类：{conflictDish.category || '未填'}，
-            {conflictDish.ingredients.length} 项食材，{conflictDish.steps.length} 步做法）
+            {conflictDish.ingredients.length} 项食材，{conflictDish.steps.length} 步做法
+            {typeof conflictDish.manualKcal === 'number'
+              ? `，手填热量 ${formatKcal(conflictDish.manualKcal)}`
+              : ''}
+            ）
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
             <button
@@ -787,7 +881,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           <div className="notice" style={{ background: 'var(--bg-paper)' }}>
             <div style={{ fontWeight: 600, fontSize: 13 }}>外发数据范围说明</div>
             <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-              授权外部整理时，仅发送你上方填写的这段文字与去元数据后的图片；绝不外发你的口令、昵称、邀请码、餐厅 ID 或原始餐后评价。不授权或无外部模型时，仍可使用本地规则梳理草稿。
+              授权外部整理时，仅发送你上方填写的这段文字与去元数据后的图片；绝不外发你的口令、昵称、邀请码、餐厅 ID 或原始餐后评价。不授权或无外部模型时，仍可使用本地规则梳理草稿。整理结果不会自动填写或改动手填热量。
             </div>
             <label
               style={{
@@ -945,10 +1039,12 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             onClick={() => setShowMore(v => !v)}
           >
             <span>
-              {showMore ? '收起简介、食材与步骤' : '补充简介、食材与步骤（可选）'}
+              {showMore ? '收起简介、食材、热量与步骤' : '补充食材、热量与步骤（可选）'}
             </span>
             <span className="tabular" style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-              {form.ingredients.length} 料 · {form.steps.length} 步
+              {form.ingredients.length} 料
+              {previewCompactHint ? ` · ${previewCompactHint}` : ''}
+              {` · ${form.steps.length} 步`}
             </span>
           </button>
 
@@ -1020,6 +1116,21 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {form.ingredients.map(row => {
                       const needCheck = !row.quantityText.trim()
+                      const cleanName = row.name.trim()
+                      const qNum = needCheck ? Number.NaN : Number(row.quantityText.trim())
+                      const rowEnergy =
+                        cleanName && manualKcalState.kind !== 'valid'
+                          ? inspectIngredientEnergy(
+                              {
+                                name: cleanName,
+                                quantity:
+                                  Number.isFinite(qNum) && qNum > 0 && qNum <= 100000 ? qNum : null,
+                                unit: row.unit.trim() || '适量',
+                              },
+                              previewServings,
+                              previewServings,
+                            )
+                          : null
                       return (
                         <div
                           key={row.key}
@@ -1054,6 +1165,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                             <input
                               className="input input-inline"
                               type="text"
+                              list="dish-ingredient-units"
                               maxLength={20}
                               placeholder="单位/适量"
                               value={row.unit}
@@ -1069,27 +1181,108 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                               <TrashIcon size={15} />
                             </button>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                            <input
-                              className="input input-inline"
-                              type="text"
-                              maxLength={80}
-                              placeholder="处理说明（如 切块、拍蒜，可选）"
-                              value={row.note}
-                              onChange={e => updateIngredientRow(row.key, { note: e.target.value })}
-                              style={{ fontSize: 13, minHeight: 34, padding: '4px 8px' }}
-                            />
-                            {needCheck && (
-                              <span style={{ fontSize: 12, color: 'var(--amber-ink)', whiteSpace: 'nowrap' }}>
-                                未填量 · 按{row.unit.trim() || '适量'}
-                              </span>
-                            )}
-                          </div>
+                          <input
+                            className="input input-inline"
+                            type="text"
+                            maxLength={80}
+                            placeholder="处理说明（如 去壳净重、切块、拍蒜，可选）"
+                            value={row.note}
+                            onChange={e => updateIngredientRow(row.key, { note: e.target.value })}
+                            style={{ fontSize: 13, minHeight: 34, padding: '4px 8px' }}
+                          />
+                          {(needCheck || rowEnergy) && (
+                            <div className="energy-row-meta">
+                              {needCheck ? (
+                                <span style={{ color: 'var(--amber-ink)' }}>
+                                  未填量 · 按{row.unit.trim() || '适量'}
+                                </span>
+                              ) : (
+                                <span />
+                              )}
+                              {rowEnergy && (
+                                <span
+                                  className="tabular"
+                                  style={{
+                                    color:
+                                      rowEnergy.status === 'missing'
+                                        ? 'var(--amber-ink)'
+                                        : rowEnergy.status === 'counted'
+                                          ? 'var(--olive-ink)'
+                                          : 'var(--ink-tertiary)',
+                                  }}
+                                >
+                                  {rowEnergy.status === 'counted'
+                                    ? `已计入 · ${formatApproxKcal(rowEnergy.kcal)}`
+                                    : rowEnergy.status === 'zero'
+                                      ? '已计入 · 0 千卡'
+                                      : `未计热量 · ${rowEnergy.reason}`}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )
                     })}
+                    <datalist id="dish-ingredient-units">
+                      <option value="克" />
+                      <option value="g" />
+                      <option value="千克" />
+                      <option value="kg" />
+                      <option value="斤" />
+                      <option value="两" />
+                      <option value="个" />
+                      <option value="瓣" />
+                      <option value="根" />
+                      <option value="ml" />
+                      <option value="勺" />
+                      <option value="适量" />
+                    </datalist>
                   </div>
                 )}
+              </div>
+
+              {/* 热量预估与整份手填覆盖 */}
+              <div className="energy-editor-box">
+                <EnergySummary energy={livePreviewEnergy} servings={previewServings} />
+
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="field-label" htmlFor="dish-manual-kcal">
+                    <span>整份菜谱总热量（千卡，可选）</span>
+                    {Boolean((form.manualKcalText ?? '').trim()) && (
+                      <button
+                        type="button"
+                        className="btn btn-compact btn-ghost"
+                        style={{ minHeight: 28, padding: '0 6px', fontSize: 12 }}
+                        onClick={() => setForm(prev => ({ ...prev, manualKcalText: '' }))}
+                      >
+                        清空，恢复食材估算
+                      </button>
+                    )}
+                  </label>
+                  <div className="energy-manual-row">
+                    <input
+                      id="dish-manual-kcal"
+                      className="input input-inline tabular"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      placeholder={`按整份 ${previewServings} 人份填写（0–100000，留空按食材算）`}
+                      value={form.manualKcalText ?? ''}
+                      onChange={e =>
+                        setForm(prev => ({ ...prev, manualKcalText: e.target.value }))
+                      }
+                    />
+                    <span className="energy-manual-unit">千卡</span>
+                  </div>
+                  {manualKcalState.kind === 'invalid' && (
+                    <div className="energy-field-error">{manualKcalState.message}</div>
+                  )}
+                  <p className="energy-guidance">
+                    {manualKcalState.kind === 'valid'
+                      ? `当前以手填的整份（${previewServings} 人份）总热量为准，清空后即恢复按食材估算；改动配料或份数时请记得核对。`
+                      : '手头有可信整菜热量时可直接填入（填 0 也有效）；按食材算需填写可食部克重（如去壳去骨净重，大米生重、米饭熟重；支持 克/g/千克/kg/斤/两；个/勺/ml/适量不折算，清水与食盐计为 0 千卡）。'}
+                  </p>
+                </div>
               </div>
 
               {/* 做法步骤 */}

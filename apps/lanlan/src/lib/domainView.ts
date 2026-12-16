@@ -7,6 +7,8 @@ import type {
   Person,
   State,
 } from '../../contract'
+import { ingredientEnergy } from '../../shared/energy'
+import { foodEnergy } from '../../shared/foods'
 import { chinaToday } from './date'
 
 export const DEFAULT_CATEGORIES = ['荤菜', '素菜', '汤羹', '主食', '凉菜', '甜点', '快手菜']
@@ -71,6 +73,16 @@ export function toDishInput(raw: DishInput): DishInput {
     servings = Math.min(50, Math.round(raw.servings))
   }
 
+  let manualKcal: number | null = null
+  if (
+    typeof raw.manualKcal === 'number' &&
+    Number.isFinite(raw.manualKcal) &&
+    raw.manualKcal >= 0 &&
+    raw.manualKcal <= 100000
+  ) {
+    manualKcal = raw.manualKcal === 0 ? 0 : raw.manualKcal
+  }
+
   const ingredients: Ingredient[] = (raw.ingredients ?? [])
     .map(item => {
       const name = item.name.trim()
@@ -99,6 +111,7 @@ export function toDishInput(raw: DishInput): DishInput {
     description,
     minutes,
     servings,
+    manualKcal,
     ingredients,
     steps,
     signature: Boolean(raw.signature),
@@ -113,10 +126,89 @@ export function dishToInput(dish: Dish): DishInput {
     description: dish.description,
     minutes: dish.minutes,
     servings: dish.servings,
+    manualKcal: dish.manualKcal ?? null,
     ingredients: dish.ingredients,
     steps: dish.steps,
     signature: dish.signature,
   })
+}
+
+export type ManualKcalParseResult =
+  | { kind: 'empty' }
+  | { kind: 'valid'; value: number }
+  | { kind: 'invalid'; message: string }
+
+const MANUAL_KCAL_DECIMAL_RE = /^\d+(?:\.\d+)?$/
+const MANUAL_KCAL_INVALID_MSG = '整份菜谱总热量请填写 0–100000 之间的千卡数，或留空按食材估算'
+
+/** 校验整份菜谱手填热量（千卡），支持 0 与小数，拒绝科学计数法、负数或超限值。 */
+export function parseManualKcalText(raw: string): ManualKcalParseResult {
+  const text = raw.trim()
+  if (!text) return { kind: 'empty' }
+  if (!MANUAL_KCAL_DECIMAL_RE.test(text)) {
+    return { kind: 'invalid', message: MANUAL_KCAL_INVALID_MSG }
+  }
+  const value = Number(text)
+  if (!Number.isFinite(value) || value < 0 || value > 100000) {
+    return { kind: 'invalid', message: MANUAL_KCAL_INVALID_MSG }
+  }
+  return { kind: 'valid', value: value === 0 ? 0 : value }
+}
+
+/** 先按分量折算后四舍五入；极小正值不显示为 0。 */
+export function formatKcalNumber(kcal: number): string {
+  if (!Number.isFinite(kcal) || kcal <= 0) return '0'
+  if (kcal < 0.5) return '< 1'
+  return String(Math.round(kcal))
+}
+
+export function formatKcal(kcal: number): string {
+  return `${formatKcalNumber(kcal)} 千卡`
+}
+
+export function formatApproxKcal(kcal: number, exactManual = false): string {
+  if (!Number.isFinite(kcal) || kcal <= 0) return '0 千卡'
+  if (kcal < 0.5) return '< 1 千卡'
+  if (exactManual && Math.abs(kcal - Math.round(kcal)) < 1e-9) {
+    return `${Math.round(kcal)} 千卡`
+  }
+  return `约 ${Math.round(kcal)} 千卡`
+}
+
+export type IngredientEnergyInspection =
+  | { status: 'counted'; kcal: number }
+  | { status: 'zero' }
+  | { status: 'missing'; reason: '表中未收录' | '缺少克重' | '需改用克重' }
+
+/** 以 shared/energy.ts 为唯一口径，诊断单项食材在所选份数下是否计入及未计入原因。 */
+export function inspectIngredientEnergy(
+  ingredient: Ingredient,
+  baseServings = 2,
+  targetServings = baseServings,
+): IngredientEnergyInspection {
+  const baseKcal = ingredientEnergy(ingredient)
+  if (baseKcal !== null) {
+    if (baseKcal === 0) return { status: 'zero' }
+    const recipeServings =
+      typeof baseServings === 'number' && Number.isFinite(baseServings) && baseServings > 0
+        ? baseServings
+        : 2
+    const displayServings =
+      typeof targetServings === 'number' && Number.isFinite(targetServings) && targetServings > 0
+        ? targetServings
+        : recipeServings
+    return { status: 'counted', kcal: baseKcal * (displayServings / recipeServings) }
+  }
+
+  const name = String(ingredient.name ?? '').trim()
+  if (!Object.prototype.hasOwnProperty.call(foodEnergy, name)) {
+    return { status: 'missing', reason: '表中未收录' }
+  }
+  const quantity = ingredient.quantity
+  if (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0) {
+    return { status: 'missing', reason: '缺少克重' }
+  }
+  return { status: 'missing', reason: '需改用克重' }
 }
 
 export function scaleIngredientQuantity(

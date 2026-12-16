@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
+import { dishEnergy } from '../../shared/energy'
 import { formatShortChinaDate } from '../lib/date'
 import {
+  formatApproxKcal,
   formatIngredientAmount,
+  formatKcal,
   formatRatingText,
   getFavoritesSet,
   getMemberName,
+  inspectIngredientEnergy,
   isChef,
   isDishUsedInActiveMeal,
 } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DishFallbackCard } from '../components/DishFallbackCard'
+import { EnergySummary } from '../components/EnergySummary'
 import { PhotoFrame } from '../components/PhotoFrame'
+import '../styles/energy.css'
 import {
   ArchiveIcon,
   CheckIcon,
@@ -117,12 +123,20 @@ export function DishDetailPage({
     if (res.ok) setArchiveConfirmOpen(false)
   }
 
+  const hasManualKcal = typeof dish.manualKcal === 'number' && Number.isFinite(dish.manualKcal)
+  const maxServings = Math.max(20, dish.servings)
+  const rawEnergy = dishEnergy(dish, servings)
+  const displayEnergy =
+    dish.ingredients.length === 0 && !hasManualKcal
+      ? { kcal: null, missing: [] as string[], source: 'unknown' as const }
+      : rawEnergy
+
   const metaItems = [
     dish.category || null,
     dish.minutes ? `约 ${dish.minutes} 分钟` : null,
     stats && stats.cookedCount > 0 ? `做过 ${stats.cookedCount} 次` : '尚未开火记录',
     stats?.firstCookedMeal ? `首做 ${stats.firstCookedMeal.date}` : null,
-    stats?.avgRating !== null && stats?.avgRating !== undefined ? `均分 ${stats.avgRating}` : null,
+    stats?.avgRating !== null && stats?.avgRating !== undefined ? `评分 ${stats.avgRating}` : null,
   ].filter(Boolean)
 
   return (
@@ -201,11 +215,11 @@ export function DishDetailPage({
           )}
         </div>
 
-        {/* 主厨最新厨房经验便签 */}
+        {/* 主厨最新下厨手记 */}
         {stats?.latestChefNote && (
           <div className="notice notice-accent-bar" style={{ marginTop: 16 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-ink)' }}>
-              主厨经验便签（上次沉淀）
+              主厨手记（最近一次）
             </div>
             <div style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{stats.latestChefNote}</div>
           </div>
@@ -213,7 +227,7 @@ export function DishDetailPage({
 
         <hr className="rule-divider" />
 
-        {/* 食材表与份数换算 */}
+        {/* 食材表、热量估算与份数换算 */}
         <div>
           <div
             style={{
@@ -226,7 +240,7 @@ export function DishDetailPage({
             <h2 className="section-heading" style={{ margin: 0 }}>
               食材用料
             </h2>
-            {dish.ingredients.length > 0 && (
+            {(dish.ingredients.length > 0 || hasManualKcal) && (
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <button
                   type="button"
@@ -244,14 +258,24 @@ export function DishDetailPage({
                   type="button"
                   className="btn btn-compact btn-secondary"
                   aria-label="增加份数"
-                  disabled={servings >= 20}
-                  onClick={() => setServings(s => Math.min(20, s + 1))}
+                  disabled={servings >= maxServings}
+                  onClick={() => setServings(s => Math.min(maxServings, s + 1))}
                 >
                   +
                 </button>
               </div>
             )}
           </div>
+
+          <div style={{ marginBottom: 12 }}>
+            <EnergySummary energy={displayEnergy} servings={servings} />
+          </div>
+
+          {hasManualKcal && dish.ingredients.length > 0 && (
+            <div className="energy-manual-banner">
+              当前以手填整份总热量（原 {dish.servings} 人份 {formatKcal(dish.manualKcal!)}）为准并按份数折算，下列食材仅作备料参考，不重复计入热量。
+            </div>
+          )}
 
           {dish.ingredients.length === 0 ? (
             <div className="notice">
@@ -261,6 +285,9 @@ export function DishDetailPage({
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
               {dish.ingredients.map((item, idx) => {
                 const inPantry = pantryLowerSet.has(item.name.trim().toLowerCase())
+                const inspection = !hasManualKcal
+                  ? inspectIngredientEnergy(item, dish.servings, servings)
+                  : null
                 return (
                   <li
                     key={`${item.name}-${idx}`}
@@ -274,16 +301,35 @@ export function DishDetailPage({
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
-                      <span style={{ fontWeight: 500 }}>{item.name}</span>
-                      {item.note && (
-                        <span style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginLeft: 8 }}>
-                          {item.note}
-                        </span>
-                      )}
-                      {inPantry && (
-                        <span className="tag tag-olive" style={{ marginLeft: 8 }}>
-                          家里常备
-                        </span>
+                      <div>
+                        <span style={{ fontWeight: 500 }}>{item.name}</span>
+                        {item.note && (
+                          <span style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginLeft: 8 }}>
+                            {item.note}
+                          </span>
+                        )}
+                        {inPantry && (
+                          <span className="tag tag-olive" style={{ marginLeft: 8 }}>
+                            家里常备
+                          </span>
+                        )}
+                      </div>
+                      {inspection && (
+                        <div
+                          className={`energy-ing-note tabular ${
+                            inspection.status === 'counted'
+                              ? 'is-counted'
+                              : inspection.status === 'missing'
+                                ? 'is-missing'
+                                : ''
+                          }`}
+                        >
+                          {inspection.status === 'counted'
+                            ? `已计入 · ${formatApproxKcal(inspection.kcal)}`
+                            : inspection.status === 'zero'
+                              ? '已计入 · 0 千卡'
+                              : `未计入 · ${inspection.reason}`}
+                        </div>
                       )}
                     </div>
                     <span
@@ -310,7 +356,7 @@ export function DishDetailPage({
           <h2 className="section-heading">做法步骤</h2>
           {dish.steps.length === 0 ? (
             <div className="notice">
-              <span>暂未填写详细步骤，做完可以在餐后记录里沉淀做法心得。</span>
+              <span>暂未填写详细步骤，做完后可以在餐后日记里随手记下做法心得。</span>
             </div>
           ) : (
             <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -344,7 +390,7 @@ export function DishDetailPage({
           )}
         </div>
 
-        {/* 首次试做与历次改进历史 */}
+        {/* 下厨记录 */}
         {stats && stats.history.length > 0 && (
           <>
             <hr className="rule-divider" />
@@ -358,7 +404,7 @@ export function DishDetailPage({
                 }}
               >
                 <h2 className="section-heading" style={{ margin: 0 }}>
-                  首次做与历次改进（共 {stats.history.length} 次）
+                  下厨记录（共 {stats.history.length} 次）
                 </h2>
                 <button
                   type="button"
