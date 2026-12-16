@@ -48,6 +48,14 @@ test.each(['chef', 'taster'] as const)('%s 在同一页面打开、关闭、重�
     await render(null)
     await render({ mealId: meal.id, dishId: 'rice' })
     expect(host.querySelector('input[type=file]')).not.toBeNull()
+    const tab = (label: string) => [...host.querySelectorAll('button[aria-pressed]')]
+      .find(el => el.textContent?.includes(label)) as HTMLButtonElement
+    await act(async () => tab('排骨汤').click())
+    // 同步到另一端的更新时，不应把正在写的菜又切回刚进来的那道。
+    state.meals = [{ ...meal }]
+    await render({ mealId: meal.id, dishId: 'rice' })
+    expect(tab('排骨汤').getAttribute('aria-pressed')).toBe('true')
+    await act(async () => tab('米饭').click())
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="4 分"]')!.click())
     const save = [...host.querySelectorAll('button')].find(el => el.textContent?.includes('保存这道'))
     expect(save).toBeDefined()

@@ -150,7 +150,9 @@ function AppContent() {
     } else if (route.name === 'journal') {
       pageNode = (
         <JournalPage
+          key={route.query.get('dish') || 'all'}
           initialDishId={route.query.get('dish')}
+          onClearDishFilter={() => navigate('/journal', { replace: true })}
           onOpenDish={id => navigate(`/menu/${encodeURIComponent(id)}`)}
           onOpenSettings={() => navigate('/settings')}
           onGoMenu={() => navigate('/menu')}

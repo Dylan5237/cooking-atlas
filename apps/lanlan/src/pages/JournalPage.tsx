@@ -4,7 +4,7 @@ import { EnergySummary } from '../components/EnergySummary'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatChinaDateLabel, formatMonthHeading } from '../lib/date'
 import { getMemberName } from '../lib/domainView'
-import { readSessionJson, writeSessionJson } from '../lib/storage'
+import { readSessionJson, scopedStorageKey, storageIdentityOf, writeSessionJson } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/dinner-flow.css'
 import '../styles/ux-polish.css'
@@ -26,7 +26,7 @@ type JournalViewSnapshot = {
 }
 
 function journalPosKey(state: State, dishId: string | null): string {
-  return `lanlan:journal-pos:${encodeURIComponent(state.id)}:${encodeURIComponent(state.me.id)}:${dishId ?? '__all__'}`
+  return scopedStorageKey(storageIdentityOf(state), 'journal:' + (dishId ?? '__all__'))
 }
 
 function readSavedJournalView(key: string): JournalViewSnapshot | null {
@@ -78,12 +78,6 @@ function snapshotDishTitle(meal: Meal, state: State, dishId: string): string {
   return snap?.title?.trim() || live?.title?.trim() || '已记录菜品'
 }
 
-function snapshotDishPhoto(meal: Meal, state: State, dishId: string): string | null {
-  const snap = meal.snapshots.find(s => s.id === dishId)
-  const live = state.dishes.find(d => d.id === dishId)
-  return snap?.photo ?? live?.photo ?? null
-}
-
 function singleDishSnapshotEnergy(meal: Meal, dishId: string, fallbackTitle: string): Energy {
   const snap = meal.snapshots.find(s => s.id === dishId)
   const title = snap?.title?.trim() || fallbackTitle
@@ -107,6 +101,7 @@ function singleDishSnapshotEnergy(meal: Meal, dishId: string, fallbackTitle: str
 
 type Props = {
   initialDishId?: string | null
+  onClearDishFilter: () => void
   onOpenDish: (dishId: string) => void
   onOpenSettings: () => void
   onGoMenu: () => void
@@ -114,80 +109,45 @@ type Props = {
 
 export function JournalPage({
   initialDishId,
+  onClearDishFilter,
   onOpenDish,
   onOpenSettings,
   onGoMenu,
 }: Props) {
   const { state, dishStats, setMemoryDrawer, openLightbox } = useApp()
 
-  const [filterMode, setFilterMode] = useState<FilterMode>('all')
-  const [filterDishId, setFilterDishId] = useState<string | null>(initialDishId ?? null)
-  const [visibleCount, setVisibleCount] = useState<number>(JOURNAL_PAGE_SIZE)
+  // App 按单菜查询重新挂载。第一次绘制就按上次的筛选和展开数量渲染，避免滚动被较短的列表截断。
+  const filterDishId = initialDishId || null
+  const posKey = state ? journalPosKey(state, filterDishId) : null
+  const [saved] = useState(() => posKey ? readSavedJournalView(posKey) : null)
+  const [filterMode, setFilterMode] = useState<FilterMode>(saved?.filterMode ?? 'all')
+  const [visibleCount, setVisibleCount] = useState(saved?.visibleCount ?? JOURNAL_PAGE_SIZE)
+  const pendingRestoreRef = useRef(saved)
 
-  const pendingRestoreRef = useRef<{ scrollY: number; anchorMealId: string | null } | null>(null)
-  const latestPosRef = useRef<{
-    key: string | null
-    filterMode: FilterMode
-    visibleCount: number
-  }>({ key: null, filterMode: 'all', visibleCount: JOURNAL_PAGE_SIZE })
-
-  useEffect(() => {
-    setFilterDishId(initialDishId ?? null)
-  }, [initialDishId])
-
-  const posKey = useMemo(
-    () => (state ? journalPosKey(state, filterDishId) : null),
-    [state?.id, state?.me.id, filterDishId],
-  )
-
-  latestPosRef.current = {
-    key: posKey,
-    filterMode,
-    visibleCount,
-  }
+  const savePosition = useCallback((anchorMealId: string | null = null) => {
+    if (!posKey || window.location.pathname !== '/journal') return
+    if ((new URLSearchParams(window.location.search).get('dish') || null) !== filterDishId) return
+    writeSessionJson(posKey, {
+      filterMode, visibleCount, scrollY: window.scrollY, anchorMealId, savedAt: Date.now(),
+    } satisfies JournalViewSnapshot)
+  }, [posKey, filterDishId, filterMode, visibleCount])
 
   useEffect(() => {
     if (!posKey) return
-    const saved = readSavedJournalView(posKey)
-    if (saved) {
-      setFilterMode(saved.filterMode)
-      setVisibleCount(saved.visibleCount)
-      if (saved.scrollY > 0 || saved.anchorMealId) {
-        pendingRestoreRef.current = { scrollY: saved.scrollY, anchorMealId: saved.anchorMealId }
-      } else {
-        pendingRestoreRef.current = null
-      }
-    } else {
-      setFilterMode('all')
-      setVisibleCount(JOURNAL_PAGE_SIZE)
-      pendingRestoreRef.current = null
-    }
-  }, [posKey])
-
-  const savePosition = useCallback((anchorMealId: string | null = null) => {
-    const cur = latestPosRef.current
-    if (!cur.key || typeof window === 'undefined') return
-    writeSessionJson(cur.key, {
-      filterMode: cur.filterMode,
-      visibleCount: cur.visibleCount,
-      scrollY: window.scrollY,
-      anchorMealId,
-      savedAt: Date.now(),
-    } satisfies JournalViewSnapshot)
-  }, [])
-
-  useEffect(() => {
-    if (!posKey || typeof window === 'undefined') return
     let timer: number | undefined
     const onScroll = () => {
-      if (timer !== undefined) window.clearTimeout(timer)
-      timer = window.setTimeout(() => savePosition(null), 150)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => savePosition(), 150)
     }
+    const onPageHide = () => savePosition()
+    if (!pendingRestoreRef.current) savePosition()
     window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('pagehide', onPageHide)
     return () => {
-      if (timer !== undefined) window.clearTimeout(timer)
+      window.clearTimeout(timer)
       window.removeEventListener('scroll', onScroll)
-      savePosition(null)
+      window.removeEventListener('pagehide', onPageHide)
+      // 路由离开时已经滚到页首，此时不能再把 0 写回这页。
     }
   }, [posKey, savePosition])
 
@@ -270,11 +230,11 @@ export function JournalPage({
   useEffect(() => {
     const target = pendingRestoreRef.current
     if (!state || !target || visibleMeals.length === 0) return
-    pendingRestoreRef.current = null
     if (typeof window === 'undefined') return
     let raf2 = 0
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
+        pendingRestoreRef.current = null
         if (target.scrollY > 0) {
           window.scrollTo({ top: target.scrollY, behavior: 'auto' })
         }
@@ -314,14 +274,6 @@ export function JournalPage({
     setVisibleCount(JOURNAL_PAGE_SIZE)
   }
 
-  function handleClearDishFilter() {
-    setFilterDishId(null)
-    setFilterMode('all')
-    setVisibleCount(JOURNAL_PAGE_SIZE)
-    if (typeof window !== 'undefined' && window.location.pathname === '/journal' && window.location.search) {
-      window.history.replaceState(null, '', '/journal')
-    }
-  }
 
   function handleOpenDishFromMeal(dishId: string, mealId: string) {
     savePosition(mealId)
@@ -390,6 +342,7 @@ export function JournalPage({
                 key={item.key}
                 type="button"
                 className={`ux-journal-filter-chip ${filterMode === item.key ? 'active' : ''}`}
+                aria-pressed={filterMode === item.key}
                 onClick={() => handleSelectFilterMode(item.key)}
               >
                 <span>{item.label}</span>
@@ -401,7 +354,7 @@ export function JournalPage({
               <button
                 type="button"
                 className="ux-journal-dish-pill"
-                onClick={handleClearDishFilter}
+                onClick={onClearDishFilter}
               >
                 <span>仅看：{filteredDishTitle}</span>
                 <span aria-hidden="true">×</span>
@@ -414,13 +367,12 @@ export function JournalPage({
         {filteredDishTitle && (
           <div className="ux-journal-scope-bar">
             <span>
-              当前仅展示「<strong>{filteredDishTitle}</strong>」本菜的实拍照片、热量快照与评价（完整历史共{' '}
-              <strong className="tabular">{filterCounts.all}</strong> 次）。
+              「<strong>{filteredDishTitle}</strong>」共做过 <strong className="tabular">{filterCounts.all}</strong> 次。这里只看这道菜的照片、热量和评价。
             </span>
             <button
               type="button"
               className="btn btn-compact btn-secondary"
-              onClick={handleClearDishFilter}
+              onClick={onClearDishFilter}
             >
               返回全餐日记
             </button>
@@ -434,7 +386,7 @@ export function JournalPage({
               第一篇餐厅日记还在等你们开火
             </h3>
             <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink-secondary)' }}>
-              当一顿饭点单、确认并完成后，会在这里沉淀成两人共同的餐桌记录。
+              开饭后，就能在这里写下味道、做法和下次想试的变化。
             </p>
             <button type="button" className="btn btn-primary" onClick={onGoMenu}>
               去菜单看看
@@ -461,7 +413,7 @@ export function JournalPage({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={handleClearDishFilter}
+                  onClick={onClearDishFilter}
                 >
                   查看全餐日记
                 </button>
@@ -494,8 +446,7 @@ export function JournalPage({
                       id,
                       // 标题与菜品照片优先使用当时快照，避免历史日记随日后改名/换图漂移
                       title: snapshotDishTitle(meal, state, id),
-                      snapPhoto: snap?.photo ?? null,
-                      livePhoto: live?.photo ?? null,
+                      photo: snap ? snap.photo : live?.photo ?? null,
                       live: Boolean(live),
                       orderIndex: dishMealOrderMap.get(`${meal.id}:${id}`) ?? 1,
                       memories: meal.memories.filter(m => m.dishId === id),
@@ -547,6 +498,9 @@ export function JournalPage({
                           <div className="tabular" style={{ fontSize: 16, fontWeight: 600 }}>
                             {formatChinaDateLabel(meal.date)} · {meal.slot === 'lunch' ? '午餐' : '晚餐'}
                           </div>
+                          {meal.scheduledDate && (
+                            <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>原定 {meal.scheduledDate}</div>
+                          )}
                           <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
                             {filterDishId && dishEntries.length > 1
                               ? `${getMemberName(state, meal.by)}点单 · 同桌共 ${dishEntries.length} 道（本卡仅看此菜）`
@@ -581,7 +535,7 @@ export function JournalPage({
                           energy={displayEnergy}
                           servings={2}
                           compact
-                          scopeLabel={filterDishId ? '仅此菜当时快照' : '整餐'}
+                          scopeLabel={filterDishId ? '仅这道菜' : '整餐'}
                         />
                       )}
 
@@ -609,7 +563,7 @@ export function JournalPage({
                         {dishEntries.map(entry => {
                           if (filterDishId && entry.id !== filterDishId) return null
                           const fallbackSnapPhoto = !photoDishSet.has(entry.id)
-                            ? entry.snapPhoto ?? entry.livePhoto
+                            ? entry.photo
                             : null
                           return (
                             <div key={entry.id} className="df-journal-dish">
@@ -619,7 +573,7 @@ export function JournalPage({
                                     <div className="ux-journal-dish-thumb">
                                       <PhotoFrame
                                         photoId={fallbackSnapPhoto}
-                                        alt={`${entry.title} 快照`}
+                                        alt={`${entry.title} 当时的封面`}
                                         size="thumb"
                                         ratio="1x1"
                                         onZoom={(src, alt) => openLightbox(src, alt)}

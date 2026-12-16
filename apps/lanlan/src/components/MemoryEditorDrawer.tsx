@@ -135,7 +135,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
         id,
         // 餐后记忆抽屉的菜名与配图优先使用点餐当时的快照，防止菜谱修改后记录错位
         title: snap?.title?.trim() || live?.title?.trim() || '已记录菜品',
-        photo: snap?.photo ?? live?.photo ?? null,
+        photo: snap ? snap.photo : live?.photo ?? null,
         liveDish: live ?? null,
       }
     })
@@ -224,7 +224,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
     if (mealDishes.some(d => d.id === target.dishId)) {
       setActiveDishId(target.dishId)
     }
-  }, [target?.dishId, currentSessionKey, mealDishes])
+  }, [target?.dishId, currentSessionKey])
 
   // 仅当完成水合且用户产生真实改动时写回存储，首帧或未改状态绝不覆盖/误删已有草稿
   useEffect(() => {
@@ -637,6 +637,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
               key={item.id}
               type="button"
               className={`df-mem-tab ux-mem-tab ${active ? 'active' : ''}`}
+              aria-pressed={active}
               onClick={() => handleSwitchDish(item.id)}
             >
               <span>{item.title}</span>
