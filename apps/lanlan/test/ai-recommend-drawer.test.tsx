@@ -543,3 +543,159 @@ describe('AiRecommendDrawer 采纳与忌口闭环', () => {
     expect(setTrayDishes).not.toHaveBeenCalled()
   })
 })
+
+describe('AiRecommendDrawer 移动首屏层级与信息曝光', () => {
+  const follows = (before: Element, after: Element) =>
+    Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+  test('结果页首屏按页眉、菜品实拍图、热量到折叠明细排序，关键明细不漏也不压首屏', async () => {
+    const dishes: Dish[] = [
+      {
+        ...makeDish('d-onion-pork', '洋葱炒瘦肉', 12, ['洋葱', '瘦肉']),
+        photo: 'p-onion-pork',
+        manualKcal: 260,
+      },
+      {
+        ...makeDish('d-soup', '番茄蛋汤', 10, []),
+        ingredients: [
+          { name: '番茄', quantity: 100, unit: '克' },
+          { name: '鸡蛋', quantity: 1, unit: '个' },
+        ],
+      },
+    ]
+    vi.mocked(callAi).mockResolvedValueOnce({
+      source: 'local',
+      message: '已用内置规则配餐。已避开辣味菜品。',
+      dishIds: ['d-onion-pork', 'd-soup'],
+    })
+
+    const { host } = await setupDrawer({ state: makeState(true, dishes) })
+    await setTextarea(host, '家里有洋葱，不吃辣')
+    await clickButton(host, '30分钟内')
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+
+    const head = host.querySelector('.rec-result-head')!
+    const dishList = host.querySelector('.rec-dish-list')!
+    const energyBox = host.querySelector('.energy-compact')!
+    const details = host.querySelector('details.df-disclosure')!
+
+    expect(head.textContent).toContain('本店规则搭配')
+    expect(head.textContent).toContain('目标 30 分钟内')
+    expect(head.textContent).toContain('不吃辣')
+
+    const img = dishList.querySelector<HTMLImageElement>('img[alt="洋葱炒瘦肉"]')!
+    expect(img).not.toBeNull()
+    expect(img.getAttribute('loading')).toBe('eager')
+    expect(dishList.querySelectorAll('.rec-dish-swap-btn')).toHaveLength(2)
+
+    expect(energyBox.textContent).toContain('热量未算全')
+    expect(energyBox.textContent).toContain('仅已知部分')
+    expect(energyBox.textContent).toContain('未计入')
+    expect(energyBox.textContent).toContain('鸡蛋')
+
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(details.contains(dishList)).toBe(false)
+    expect(details.contains(energyBox)).toBe(false)
+    expect(details.querySelector('.ux-rec-audit')?.textContent).toContain('常备食材')
+    expect(details.textContent).toContain('已用内置规则配餐')
+
+    expect(follows(head, dishList)).toBe(true)
+    expect(follows(dishList, energyBox)).toBe(true)
+    expect(follows(energyBox, details)).toBe(true)
+
+    const footer = host.querySelector('.rec-footer-stack')!
+    expect(footer.textContent).toContain('改条件')
+    expect(footer.textContent).toContain('换一桌')
+    expect(footer.textContent).toContain('就按这桌点单')
+  })
+
+  test('外发回退与保留菜冲突置顶于菜品之前且不藏在折叠区内', async () => {
+    const dishes: Dish[] = [
+      { ...makeDish('d-tofu', '麻婆豆腐', 15, ['豆腐', '辣椒']), photo: 'p-tofu' },
+      { ...makeDish('d-greens', '清炒时蔬', 8, ['青菜']), photo: 'p-greens' },
+    ]
+    vi.mocked(callAi).mockResolvedValueOnce({
+      source: 'local',
+      message: '外部模型请求超时，已改用内置规则配餐。保留的「麻婆豆腐」不完全符合本次约束，仍保留。',
+      dishIds: ['d-tofu', 'd-greens'],
+    })
+
+    const { host } = await setupDrawer({
+      state: makeState(true, dishes),
+      trayIds: ['d-tofu'],
+    })
+    await setTextarea(host, '不吃辣')
+    await setCheckbox(findSwitchCheckbox(host, '本次同意发送上述配餐信息'), true)
+    await clickButton(host, '同意并请 AI 搭一桌')
+
+    const fallbackStrip = host.querySelector('.rec-fallback-strip[role="status"]')!
+    const head = host.querySelector('.rec-result-head')!
+    const conflictBox = host.querySelector('.df-rec-conflict-box[role="alert"]')!
+    const dishList = host.querySelector('.rec-dish-list')!
+    const details = host.querySelector('details.df-disclosure')!
+
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(fallbackStrip.textContent).toContain('已回退本店规则')
+    expect(conflictBox.textContent).toContain('保留的已选菜与本次条件有冲突')
+    expect(details.contains(fallbackStrip)).toBe(false)
+    expect(details.contains(conflictBox)).toBe(false)
+
+    expect(follows(fallbackStrip, head)).toBe(true)
+    expect(follows(head, conflictBox)).toBe(true)
+    expect(follows(conflictBox, dishList)).toBe(true)
+  })
+
+  test('待点单额外忌口冲突提示外显于菜品之后、折叠区之前', async () => {
+    const dishes: Dish[] = [
+      { ...makeDish('d-onion-egg', '洋葱炒鸡蛋', 12, ['洋葱', '鸡蛋']), photo: 'p-egg' },
+      { ...makeDish('d-onion-pork', '洋葱炒瘦肉', 12, ['洋葱', '瘦肉']), photo: 'p-pork' },
+      makeDish('d-greens', '清炒时蔬', 8, ['青菜']),
+    ]
+    vi.mocked(callAi).mockResolvedValueOnce({
+      source: 'local',
+      message: '已用内置规则配餐。',
+      dishIds: ['d-onion-pork', 'd-greens'],
+    })
+
+    const { host } = await setupDrawer({
+      state: makeState(true, dishes),
+      trayIds: ['d-onion-egg'],
+    })
+    await setTextarea(host, '今天不吃鸡蛋')
+    await setCheckbox(findSwitchCheckbox(host, '带上待点单'), false)
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+
+    const dishList = host.querySelector('.rec-dish-list')!
+    const trayConflict = host.querySelector('.rec-tray-banner[role="alert"]')!
+    const details = host.querySelector('details.df-disclosure')!
+
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(details.contains(trayConflict)).toBe(false)
+    expect(trayConflict.textContent).toContain('洋葱炒鸡蛋')
+    expect(trayConflict.textContent).toContain('不能和这桌合并')
+    expect(follows(dishList, trayConflict)).toBe(true)
+    expect(follows(trayConflict, details)).toBe(true)
+  })
+
+  test('表单开关无障碍名称、六档时长选项与外发隐私声明完整保留', async () => {
+    const { host } = await setupDrawer({ trayIds: ['d-greens'] })
+
+    expect(host.querySelector('input[type="checkbox"][aria-label="带上待点单里已选的 1 道菜"]')).not.toBeNull()
+    expect(host.querySelector('input[type="checkbox"][aria-label="参考我的收藏与偏好"]')).not.toBeNull()
+    expect(host.querySelector('input[type="checkbox"][aria-label="本次同意发送上述配餐信息"]')).not.toBeNull()
+
+    const timeButtons = [...host.querySelectorAll<HTMLButtonElement>('.rec-time-grid button[aria-pressed]')]
+    expect(timeButtons.map(btn => btn.textContent?.trim())).toEqual([
+      '不限时长',
+      '20分钟内',
+      '30分钟内',
+      '45分钟内',
+      '60分钟内',
+      '90分钟内',
+    ])
+
+    const consentPanel = host.querySelector('.df-consent-panel')!
+    expect(consentPanel.textContent).toContain('不含账号、照片')
+    expect(consentPanel.textContent).toContain('关闭失效')
+  })
+})
