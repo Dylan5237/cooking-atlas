@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Meal } from '../../contract'
 import { chinaDateOffset, chinaToday, formatChinaDateLabel } from '../lib/date'
 import {
@@ -8,10 +8,14 @@ import {
   pickDefaultTonightMealId,
 } from '../lib/domainView'
 import {
-  readSessionJson,
+  decideScopedDraftWrite,
+  emptyDraftWriteGuard,
+  readScopedJson,
+  removeScopedKey,
   scopedStorageKey,
   storageIdentityOf,
-  writeSessionJson,
+  writeScopedJson,
+  type DraftWriteGuard,
 } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/dinner-flow.css'
@@ -64,19 +68,28 @@ function formatMealFullLabel(meal: Pick<Meal, 'date' | 'slot'>): string {
   return `${formatChinaDateLabel(meal.date)} · ${meal.slot === 'lunch' ? '午餐' : '晚餐'}`
 }
 
+function normalizeIndexRecord(raw: unknown): Record<string, number[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, number[]> = {}
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(val)) continue
+    const indices = [
+      ...new Set(
+        val.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0),
+      ),
+    ]
+    if (indices.length > 0) out[key] = indices
+  }
+  return out
+}
+
 function normalizeCookProgress(raw: unknown): CookProgress {
   if (!raw || typeof raw !== 'object') return emptyCookProgress()
   const obj = raw as Record<string, unknown>
-  const doneSteps =
-    obj.doneSteps && typeof obj.doneSteps === 'object' && !Array.isArray(obj.doneSteps)
-      ? (obj.doneSteps as Record<string, number[]>)
-      : {}
-  const doneIngredients =
-    obj.doneIngredients && typeof obj.doneIngredients === 'object' && !Array.isArray(obj.doneIngredients)
-      ? (obj.doneIngredients as Record<string, number[]>)
-      : {}
+  const doneSteps = normalizeIndexRecord(obj.doneSteps)
+  const doneIngredients = normalizeIndexRecord(obj.doneIngredients)
   const doneDishes = Array.isArray(obj.doneDishes)
-    ? obj.doneDishes.filter((v): v is string => typeof v === 'string')
+    ? [...new Set(obj.doneDishes.filter((v): v is string => typeof v === 'string'))]
     : []
   return { doneSteps, doneIngredients, doneDishes }
 }
@@ -117,13 +130,12 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
     })
   }, [state, meal])
 
-  const progressKey = state
-    ? scopedStorageKey(storageIdentityOf(state), `cook:${meal?.id ?? 'none'}`)
-    : 'lanlan:cook:guest'
+  const identityRestaurantId = state?.id ?? null
+  const identityMemberId = state?.me.id ?? null
+  const activeMealId = meal?.id ?? null
 
-  const [progress, setProgress] = useState<CookProgress>(() =>
-    normalizeCookProgress(readSessionJson<unknown>(progressKey, emptyCookProgress())),
-  )
+  const progressGuardRef = useRef<DraftWriteGuard>(emptyDraftWriteGuard())
+  const [progress, setProgress] = useState<CookProgress>(emptyCookProgress)
   const [activeIndex, setActiveIndex] = useState(0)
   const [wakeStatus, setWakeStatus] = useState<'active' | 'unsupported' | 'idle'>('idle')
   const [timerLeftSec, setTimerLeftSec] = useState<number | null>(null)
@@ -131,13 +143,41 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   const [timerFinished, setTimerFinished] = useState(false)
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false)
 
+  // 按当前餐厅 + 成员 + 餐单读取进度，并在水合/切换期间阻止旧渲染帧脏写
   useEffect(() => {
-    setProgress(normalizeCookProgress(readSessionJson<unknown>(progressKey, emptyCookProgress())))
-  }, [progressKey])
+    if (!identityRestaurantId || !identityMemberId || !activeMealId) {
+      progressGuardRef.current = emptyDraftWriteGuard()
+      setProgress(emptyCookProgress())
+      setActiveIndex(0)
+      return
+    }
+    const identity = { restaurantId: identityRestaurantId, memberId: identityMemberId }
+    const suffix = `cook:${encodeURIComponent(activeMealId)}`
+    const key = scopedStorageKey(identity, suffix)
+    const loaded = normalizeCookProgress(readScopedJson<unknown>(identity, suffix, null))
+    const serialized = JSON.stringify(loaded)
+    progressGuardRef.current = {
+      loadedKey: key,
+      loadedSerialized: serialized,
+      pendingKey: key,
+      pendingSerialized: serialized,
+    }
+    setProgress(loaded)
+    setActiveIndex(0)
+  }, [identityRestaurantId, identityMemberId, activeMealId])
 
   useEffect(() => {
-    writeSessionJson(progressKey, progress)
-  }, [progressKey, progress])
+    if (!identityRestaurantId || !identityMemberId || !activeMealId) return
+    const identity = { restaurantId: identityRestaurantId, memberId: identityMemberId }
+    const suffix = `cook:${encodeURIComponent(activeMealId)}`
+    const key = scopedStorageKey(identity, suffix)
+    const serialized = JSON.stringify(progress)
+    const decision = decideScopedDraftWrite(progressGuardRef.current, key, serialized)
+    progressGuardRef.current = decision.guard
+    if (decision.write) {
+      writeScopedJson(identity, suffix, progress)
+    }
+  }, [identityRestaurantId, identityMemberId, activeMealId, progress])
 
   // 请求屏幕常亮（不支持时给出温和提示）
   useEffect(() => {
@@ -274,10 +314,12 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   }
 
   async function handleCompleteMeal() {
-    if (!meal) return
+    if (!meal || !state) return
     const actionToday = chinaToday()
     const label = formatMealDaySlot(meal, actionToday, chinaDateOffset(1), chinaDateOffset(-1))
     const early = meal.date > actionToday
+    const identity = storageIdentityOf(state)
+    const suffix = `cook:${encodeURIComponent(meal.id)}`
     const res = await executeCommand(
       { type: 'complete', id: meal.id, version: meal.version },
       {
@@ -288,6 +330,8 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       },
     )
     if (res.ok) {
+      progressGuardRef.current = emptyDraftWriteGuard()
+      removeScopedKey(identity, suffix)
       setCompleteConfirmOpen(false)
       onCompleted()
     }
