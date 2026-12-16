@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { formatChinaDateLabel, formatMonthHeading } from '../lib/date'
-import { formatRatingText, getMemberName } from '../lib/domainView'
+import { getMemberName } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
+import '../styles/dinner-flow.css'
 import { MemberAvatar } from '../components/MemberAvatar'
 import { PhotoFrame } from '../components/PhotoFrame'
 import { ChevronRightIcon, SettingsIcon } from '../components/Icons'
@@ -39,7 +40,7 @@ export function JournalPage({
       })
   }, [state])
 
-  // 计算每顿每道菜是第几次制作（基于 dishStats 按时间正序索引）
+  // 计算每顿每道菜是第几次制作（中性记录次数）
   const dishMealOrderMap = useMemo(() => {
     const map = new Map<string, number>()
     for (const [dishId, stats] of dishStats.entries()) {
@@ -105,23 +106,20 @@ export function JournalPage({
         </div>
       </header>
 
-      <section className="page-section" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {/* 页首餐厅铭牌卡 */}
+      <section className="page-section df-stack" style={{ gap: 16 }}>
+        {/* 页首餐厅铭牌 */}
         <div className="paper-block">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-            <div>
-              <h2 className="serif" style={{ margin: 0, fontSize: 22, letterSpacing: '0.06em' }}>
-                {state.name}
-              </h2>
-              <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
-                一家只为你营业的餐厅。 · {state.hours}
-              </div>
+          <div className="df-journal-plaque-head">
+            <div style={{ minWidth: 0 }}>
+              <h2 className="df-journal-name">{state.name}</h2>
+              <div className="df-journal-sub">一家只为你营业的餐厅。</div>
+              {state.hours && <div className="df-journal-hours">{state.hours}</div>}
             </div>
             <button
               type="button"
               onClick={onOpenSettings}
               aria-label="进入小馆档案设置"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 40, flexShrink: 0 }}
             >
               {state.members.map(member => (
                 <MemberAvatar key={member.id} person={member} size={30} />
@@ -130,19 +128,7 @@ export function JournalPage({
             </button>
           </div>
 
-          <div
-            className="tabular"
-            style={{
-              marginTop: 14,
-              paddingTop: 12,
-              borderTop: '1px solid var(--line-hairline)',
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '6px 16px',
-              fontSize: 13,
-              color: 'var(--ink-secondary)',
-            }}
-          >
+          <div className="df-journal-metrics tabular">
             <span>在架菜牌 {activeDishCount} 道</span>
             <span>共开火 {completedMealsDesc.length} 顿</span>
             <span>已解锁 {unlockedCount} 个愿望</span>
@@ -151,12 +137,12 @@ export function JournalPage({
 
         {/* 筛选条 */}
         {completedMealsDesc.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          <div className="df-chip-row" style={{ alignItems: 'center' }}>
             {(
               [
                 { key: 'all', label: '全部记录' },
                 { key: 'again', label: '下次还想吃' },
-                { key: 'photo', label: '含成品实拍' },
+                { key: 'photo', label: '有成品照片' },
               ] as const
             ).map(item => (
               <button
@@ -174,7 +160,7 @@ export function JournalPage({
               <button
                 type="button"
                 className="tag tag-accent"
-                style={{ minHeight: 32, padding: '0 10px' }}
+                style={{ minHeight: 34, padding: '0 10px' }}
                 onClick={() => setFilterDishId(null)}
               >
                 仅看：{filteredDishTitle} ×
@@ -190,7 +176,7 @@ export function JournalPage({
               第一篇餐厅日记还在等你们开火
             </h3>
             <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink-secondary)' }}>
-              当一顿饭点单、确认并完成后，会在这里沉淀成两人共同的味觉记忆。
+              当一顿饭点单、确认并完成后，会在这里沉淀成两人共同的餐桌记录。
             </p>
             <button type="button" className="btn btn-primary" onClick={onGoMenu}>
               去菜单看看
@@ -214,7 +200,7 @@ export function JournalPage({
           </div>
         ) : (
           groupedByMonth.map(group => (
-            <div key={group.monthKey} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div key={group.monthKey} className="df-stack">
               <h3
                 className="serif tabular"
                 style={{
@@ -250,6 +236,15 @@ export function JournalPage({
                     label: dishEntries.find(d => d.id === m.dishId)?.title ?? '餐桌实拍',
                   }))
 
+                const reqSet = new Set(meal.requestedIds)
+                const curSet = new Set(meal.dishIds)
+                const menuAdjusted =
+                  meal.requestedIds.length > 0 &&
+                  (meal.requestedIds.some(id => !curSet.has(id)) ||
+                    meal.dishIds.some(id => !reqSet.has(id)))
+
+                const myWrittenAny = meal.memories.some(m => m.by === state.me.id)
+
                 return (
                   <article key={meal.id} className="paper-block">
                     <div
@@ -258,15 +253,17 @@ export function JournalPage({
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         gap: 8,
-                        marginBottom: 10,
+                        marginBottom: 12,
                       }}
                     >
-                      <div>
-                        <div className="tabular" style={{ fontSize: 15, fontWeight: 600 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="tabular" style={{ fontSize: 16, fontWeight: 600 }}>
                           {formatChinaDateLabel(meal.date)} · {meal.slot === 'lunch' ? '午餐' : '晚餐'}
                         </div>
-                        <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                          {getMemberName(state, meal.by)}点单 · 共 {dishEntries.length} 道菜
+                        <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                          {menuAdjusted
+                            ? `${getMemberName(state, meal.by)}原点 ${meal.requestedIds.length} 道 · 上桌 ${dishEntries.length} 道`
+                            : `${getMemberName(state, meal.by)}点单 · 共 ${dishEntries.length} 道菜`}
                         </div>
                       </div>
                       <button
@@ -274,20 +271,14 @@ export function JournalPage({
                         className="btn btn-compact btn-secondary"
                         onClick={() => setMemoryDrawer({ mealId: meal.id })}
                       >
-                        写/改评价
+                        {myWrittenAny ? '写 / 改评价' : '写这顿记忆'}
                       </button>
                     </div>
 
                     {/* 照片拼图 */}
                     {mealPhotos.length > 0 && (
                       <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns:
-                            mealPhotos.length === 1 ? '1fr' : 'repeat(2, minmax(0, 1fr))',
-                          gap: 8,
-                          marginBottom: 12,
-                        }}
+                        className={`df-journal-gallery ${mealPhotos.length === 1 ? 'single' : 'multi'}`}
                       >
                         {mealPhotos.slice(0, 4).map((pic, idx) => (
                           <PhotoFrame
@@ -301,44 +292,23 @@ export function JournalPage({
                       </div>
                     )}
 
-                    {/* 当晚菜品与双人评价/经验 */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {/* 当晚菜品与双人餐后记事（细线竖排，去卡片套娃） */}
+                    <div className="df-stack-sm">
                       {dishEntries.map(entry => {
                         if (filterDishId && entry.id !== filterDishId) return null
                         return (
-                          <div
-                            key={entry.id}
-                            style={{
-                              paddingTop: 10,
-                              borderTop: '1px solid var(--line-hairline)',
-                            }}
-                          >
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: 8,
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <div key={entry.id} className="df-journal-dish">
+                            <div className="df-journal-dish-head">
+                              <div className="df-journal-dish-title-wrap">
                                 <button
                                   type="button"
-                                  className="serif"
-                                  style={{
-                                    fontSize: 16,
-                                    fontWeight: 600,
-                                    textAlign: 'left',
-                                    textDecoration: entry.live ? 'underline' : 'none',
-                                    textDecorationColor: 'var(--line-strong)',
-                                    textUnderlineOffset: 3,
-                                  }}
+                                  className={`df-journal-dish-title ${entry.live ? 'clickable' : ''}`}
                                   onClick={() => entry.live && onOpenDish(entry.id)}
                                 >
                                   {entry.title}
                                 </button>
-                                <span className={`tag ${entry.orderIndex === 1 ? 'tag-accent' : ''}`}>
-                                  {entry.orderIndex === 1 ? '第一次做' : `第 ${entry.orderIndex} 次`}
+                                <span className="df-journal-count tabular">
+                                  {entry.orderIndex === 1 ? '第一次做' : `第 ${entry.orderIndex} 次做`}
                                 </span>
                               </div>
 
@@ -352,26 +322,27 @@ export function JournalPage({
                             </div>
 
                             {entry.memories.length > 0 && (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                              <div className="df-journal-mem-list">
                                 {entry.memories.map(mem => (
                                   <div
                                     key={`${mem.by}-${mem.updatedAt}`}
-                                    style={{
-                                      padding: '6px 10px',
-                                      background: 'var(--bg-paper)',
-                                      borderRadius: 'var(--radius-media)',
-                                      fontSize: 13,
-                                    }}
+                                    className="df-journal-mem"
                                   >
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-                                      <strong>{getMemberName(state, mem.by)}</strong>
+                                    <div className="df-journal-mem-meta">
+                                      <strong style={{ color: 'var(--ink-primary)' }}>
+                                        {getMemberName(state, mem.by)}
+                                      </strong>
                                       {mem.rating !== null && (
-                                        <span className="tag">{formatRatingText(mem.rating)}</span>
+                                        <span className="tabular">· {mem.rating} 分</span>
                                       )}
-                                      {mem.again && <span className="tag tag-accent">下次还想吃</span>}
+                                      {mem.again && (
+                                        <span style={{ color: 'var(--accent-ink)', fontWeight: 500 }}>
+                                          · 下次还想吃
+                                        </span>
+                                      )}
                                     </div>
                                     {mem.note && (
-                                      <div style={{ marginTop: 4, color: 'var(--ink-primary)' }}>{mem.note}</div>
+                                      <div className="df-journal-mem-note">{mem.note}</div>
                                     )}
                                   </div>
                                 ))}

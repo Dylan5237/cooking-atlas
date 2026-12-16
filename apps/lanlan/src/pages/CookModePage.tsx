@@ -5,9 +5,17 @@ import {
   parseStepMinutes,
   pickDefaultTonightMealId,
 } from '../lib/domainView'
-import { readSessionJson, writeSessionJson } from '../lib/storage'
+import {
+  readSessionJson,
+  scopedStorageKey,
+  storageIdentityOf,
+  writeSessionJson,
+} from '../lib/storage'
 import { useApp } from '../state/AppContext'
+import '../styles/dinner-flow.css'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DishFallbackCard } from '../components/DishFallbackCard'
+import { PhotoFrame } from '../components/PhotoFrame'
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -24,7 +32,29 @@ type Props = {
 
 type CookProgress = {
   doneSteps: Record<string, number[]>
+  doneIngredients: Record<string, number[]>
   doneDishes: string[]
+}
+
+function emptyCookProgress(): CookProgress {
+  return { doneSteps: {}, doneIngredients: {}, doneDishes: [] }
+}
+
+function normalizeCookProgress(raw: unknown): CookProgress {
+  if (!raw || typeof raw !== 'object') return emptyCookProgress()
+  const obj = raw as Record<string, unknown>
+  const doneSteps =
+    obj.doneSteps && typeof obj.doneSteps === 'object' && !Array.isArray(obj.doneSteps)
+      ? (obj.doneSteps as Record<string, number[]>)
+      : {}
+  const doneIngredients =
+    obj.doneIngredients && typeof obj.doneIngredients === 'object' && !Array.isArray(obj.doneIngredients)
+      ? (obj.doneIngredients as Record<string, number[]>)
+      : {}
+  const doneDishes = Array.isArray(obj.doneDishes)
+    ? obj.doneDishes.filter((v): v is string => typeof v === 'string')
+    : []
+  return { doneSteps, doneIngredients, doneDishes }
 }
 
 export function CookModePage({ mealId, onBack, onCompleted }: Props) {
@@ -48,23 +78,28 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       return {
         id,
         title: live?.title ?? snap?.title ?? '菜品',
+        photo: live?.photo ?? snap?.photo ?? null,
         dish: live ?? null,
       }
     })
   }, [state, meal])
 
-  const progressKey = `lanlan:cook:${meal?.id ?? 'none'}`
+  const progressKey = state
+    ? scopedStorageKey(storageIdentityOf(state), `cook:${meal?.id ?? 'none'}`)
+    : 'lanlan:cook:guest'
+
   const [progress, setProgress] = useState<CookProgress>(() =>
-    readSessionJson<CookProgress>(progressKey, { doneSteps: {}, doneDishes: [] }),
+    normalizeCookProgress(readSessionJson<unknown>(progressKey, emptyCookProgress())),
   )
   const [activeIndex, setActiveIndex] = useState(0)
   const [wakeStatus, setWakeStatus] = useState<'active' | 'unsupported' | 'idle'>('idle')
   const [timerLeftSec, setTimerLeftSec] = useState<number | null>(null)
   const [timerRunning, setTimerRunning] = useState(false)
+  const [timerFinished, setTimerFinished] = useState(false)
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false)
 
   useEffect(() => {
-    setProgress(readSessionJson<CookProgress>(progressKey, { doneSteps: {}, doneDishes: [] }))
+    setProgress(normalizeCookProgress(readSessionJson<unknown>(progressKey, emptyCookProgress())))
   }, [progressKey])
 
   useEffect(() => {
@@ -111,6 +146,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       setTimerLeftSec(prev => {
         if (prev === null || prev <= 1) {
           setTimerRunning(false)
+          setTimerFinished(true)
           pushToast({ kind: 'success', text: '厨房倒计时到点啦，注意看火' }, 5000)
           return 0
         }
@@ -140,12 +176,15 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   }
 
   const chef = isChef(state)
-  const current = mealDishes[Math.min(activeIndex, mealDishes.length - 1)]
+  const clampedIndex = Math.min(activeIndex, mealDishes.length - 1)
+  const current = mealDishes[clampedIndex]
   const dish = current.dish
   const stats = dishStats.get(current.id)
   const doneSet = new Set(progress.doneSteps[current.id] ?? [])
+  const doneIngSet = new Set(progress.doneIngredients[current.id] ?? [])
   const isDishDone = progress.doneDishes.includes(current.id)
-  const isLastDish = activeIndex >= mealDishes.length - 1
+  const isLastDish = clampedIndex >= mealDishes.length - 1
+  const allDishesDone = mealDishes.every(d => progress.doneDishes.includes(d.id))
   const completeBusy = isCommandBusy(`complete:${meal.id}`)
 
   function toggleStep(idx: number) {
@@ -156,6 +195,20 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
         ...prev,
         doneSteps: {
           ...prev.doneSteps,
+          [current.id]: exists ? list.filter(i => i !== idx) : [...list, idx],
+        },
+      }
+    })
+  }
+
+  function toggleIngredient(idx: number) {
+    setProgress(prev => {
+      const list = prev.doneIngredients[current.id] ?? []
+      const exists = list.includes(idx)
+      return {
+        ...prev,
+        doneIngredients: {
+          ...prev.doneIngredients,
           [current.id]: exists ? list.filter(i => i !== idx) : [...list, idx],
         },
       }
@@ -176,6 +229,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   }
 
   function startTimerMinutes(mins: number) {
+    setTimerFinished(false)
     setTimerLeftSec(mins * 60)
     setTimerRunning(true)
   }
@@ -209,10 +263,10 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="tabular" style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
               {wakeStatus === 'active'
-                ? '屏幕保持常亮中'
+                ? '屏幕常亮中'
                 : wakeStatus === 'unsupported'
-                  ? '如息屏请点亮屏幕'
-                  : '厨房模式'}
+                  ? '如息屏请点亮'
+                  : '做饭模式'}
             </span>
             {chef && meal.status === 'confirmed' && (
               <button
@@ -231,7 +285,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
         {/* 多菜横切标签 */}
         <div className="cat-strip" style={{ paddingLeft: 0, paddingBottom: 2, marginTop: 6 }}>
           {mealDishes.map((item, idx) => {
-            const active = idx === activeIndex
+            const active = idx === clampedIndex
             const finished = progress.doneDishes.includes(item.id)
             return (
               <button
@@ -240,7 +294,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
                 className={`cat-chip ${active ? 'active' : ''}`}
                 style={{
                   border: '1px solid var(--line-hairline)',
-                  opacity: finished && !active ? 0.6 : 1,
+                  opacity: finished && !active ? 0.62 : 1,
                 }}
                 onClick={() => setActiveIndex(idx)}
               >
@@ -252,34 +306,39 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
         </div>
       </header>
 
-      <section className="page-section">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <h1 className="serif" style={{ margin: 0, fontSize: 24 }}>
-            {current.title}
-          </h1>
-          {dish?.minutes && (
-            <span className="tag tabular">约 {dish.minutes} 分钟</span>
-          )}
+      <section className="page-section" style={{ paddingBottom: 24 }}>
+        <div className="df-cook-head">
+          <div className="df-cook-head-dish">
+            <div className="df-dish-thumb-sm" style={{ width: 52, height: 52 }}>
+              {current.photo ? (
+                <PhotoFrame photoId={current.photo} alt={current.title} size="thumb" ratio="1x1" />
+              ) : (
+                <DishFallbackCard
+                  dish={{
+                    title: current.title,
+                    category: dish?.category ?? '菜品',
+                    ingredients: dish?.ingredients ?? [],
+                    signature: false,
+                  }}
+                  ratio="1x1"
+                />
+              )}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <h1 className="df-cook-title">{current.title}</h1>
+              <div className="df-cook-sub tabular">
+                {dish?.minutes ? `约 ${dish.minutes} 分钟` : '家常做法'}
+                {stats && stats.cookedCount > 0 ? ` · 此前做过 ${stats.cookedCount} 次` : ' · 第一次上灶'}
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* 轻计时器条 */}
-        <div
-          className="paper-block"
-          style={{
-            marginTop: 12,
-            padding: '10px 12px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <ClockIcon size={16} />
-            <span className="mono" style={{ fontSize: 16, fontWeight: 600 }}>
-              {timerDisplay ?? '00:00'}
-            </span>
+        <div className="paper-block df-cook-timer">
+          <div className="df-cook-timer-clock">
+            <ClockIcon size={18} />
+            <span>{timerDisplay ?? '00:00'}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {[3, 5, 10, 15].map(m => (
@@ -307,6 +366,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
                 className="btn btn-compact btn-ghost"
                 onClick={() => {
                   setTimerRunning(false)
+                  setTimerFinished(false)
                   setTimerLeftSec(null)
                 }}
               >
@@ -314,53 +374,69 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
               </button>
             )}
           </div>
+
+          {timerFinished && (
+            <div className="df-cook-timer-done" role="status">
+              <span>倒计时到了，注意看火！</span>
+              <button
+                type="button"
+                className="btn btn-compact btn-secondary"
+                onClick={() => {
+                  setTimerFinished(false)
+                  setTimerLeftSec(null)
+                }}
+              >
+                知道了
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* 置顶历史主厨经验与品鉴官反馈 */}
-        {stats?.latestChefNote && (
-          <div className="notice notice-accent-bar" style={{ marginTop: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-ink)' }}>
-              上次做这道菜记下的经验
-            </div>
-            <div style={{ fontSize: 14 }}>{stats.latestChefNote}</div>
+        {/* 点餐备注与上次随记（细竖线纸面引用，不套娃） */}
+        {(meal.note || stats?.latestChefNote) && (
+          <div className="df-stack-sm" style={{ marginTop: 14 }}>
+            {meal.note && (
+              <div className="df-quote df-quote-olive">
+                <div className="df-quote-label">这顿点餐备注</div>
+                <div className="df-quote-text">{meal.note}</div>
+              </div>
+            )}
+            {stats?.latestChefNote && (
+              <div className="df-quote df-quote-accent">
+                <div className="df-quote-label">上次做完随手记</div>
+                <div className="df-quote-text">{stats.latestChefNote}</div>
+              </div>
+            )}
           </div>
         )}
 
-        {/* 2人份食材清单 */}
+        {/* 2人份备料清单（轻点划掉已备好食材） */}
         <div className="paper-block" style={{ marginTop: 14, padding: 14 }}>
           <div className="section-heading" style={{ marginBottom: 8 }}>
-            本餐备料（按 2 人份）
+            本餐备料（按 2 人份 · 点一下划掉备好的）
           </div>
           {!dish || dish.ingredients.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--ink-tertiary)' }}>
               这道菜暂未录入具体用料
             </div>
           ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
-                gap: '6px 14px',
-              }}
-            >
-              {dish.ingredients.map((item, idx) => (
-                <div
-                  key={`${item.name}-${idx}`}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    fontSize: 14,
-                    padding: '4px 0',
-                    borderBottom: '1px solid var(--line-hairline)',
-                  }}
-                >
-                  <span>{item.name}</span>
-                  <span className="tabular" style={{ color: 'var(--ink-secondary)' }}>
-                    {formatIngredientAmount(item, dish.servings, 2)}
-                  </span>
-                </div>
-              ))}
+            <div className="df-cook-prep-grid">
+              {dish.ingredients.map((item, idx) => {
+                const prepped = doneIngSet.has(idx)
+                return (
+                  <button
+                    key={`${item.name}-${idx}`}
+                    type="button"
+                    className={`df-cook-prep-item ${prepped ? 'done' : ''}`}
+                    onClick={() => toggleIngredient(idx)}
+                  >
+                    <span>{item.name}</span>
+                    <span className="tabular" style={{ color: 'var(--ink-secondary)' }}>
+                      {formatIngredientAmount(item, dish.servings, 2)}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           )}
         </div>
@@ -369,8 +445,8 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
         <div style={{ marginTop: 16 }}>
           <div className="section-heading">制作步骤（点击每一步划掉）</div>
           {!dish || dish.steps.length === 0 ? (
-            <div className="notice">
-              <span>暂未录入分步做法，按经验稳稳下锅吧。</span>
+            <div className="df-inline-banner">
+              <span>暂未录入分步做法，按平时手感稳稳下锅就好。</span>
             </div>
           ) : (
             <div className="paper-block" style={{ padding: 0 }}>
@@ -410,33 +486,20 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       </section>
 
       {/* 吸底单手切菜与出锅栏 */}
-      <div
-        style={{
-          position: 'fixed',
-          left: 0,
-          right: 0,
-          bottom: 0,
-          zIndex: 'var(--z-nav)',
-          background: 'rgba(252, 251, 248, 0.96)',
-          backdropFilter: 'blur(8px)',
-          borderTop: '1px solid var(--line-hairline)',
-          padding: '10px 16px calc(10px + var(--safe-bottom))',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-        }}
-      >
-        <div style={{ display: 'flex', gap: 8 }}>
+      <div className="df-cook-bar">
+        <div className="df-cook-bar-nav">
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            disabled={activeIndex <= 0}
+            disabled={clampedIndex <= 0}
             onClick={() => setActiveIndex(i => Math.max(0, i - 1))}
           >
             <ChevronLeftIcon size={16} />
             <span>上一道</span>
           </button>
+          <span className="df-cook-progress tabular">
+            {clampedIndex + 1}/{mealDishes.length}
+          </span>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -448,20 +511,32 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
           </button>
         </div>
 
-        <button
-          type="button"
-          className={`btn btn-sm ${isDishDone ? 'btn-secondary' : 'btn-primary'}`}
-          onClick={toggleDishDone}
-        >
-          <CheckIcon size={16} />
-          <span>{isDishDone ? '取消出锅' : '这道出锅'}</span>
-        </button>
+        {allDishesDone && isDishDone && chef && meal.status === 'confirmed' ? (
+          <button
+            type="button"
+            className="btn btn-sm btn-olive"
+            disabled={completeBusy}
+            onClick={() => setCompleteConfirmOpen(true)}
+          >
+            <FlameIcon size={16} />
+            <span>全部出锅 · 开饭</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`btn btn-sm ${isDishDone ? 'btn-secondary' : 'btn-primary'}`}
+            onClick={toggleDishDone}
+          >
+            <CheckIcon size={16} />
+            <span>{isDishDone ? '取消出锅' : '这道出锅'}</span>
+          </button>
+        )}
       </div>
 
       <ConfirmDialog
         open={completeConfirmOpen}
         title="全部上菜开饭？"
-        message="标记完成后，这顿饭将正式记入餐厅日记，两人都可以开始按菜打分、写心得和传成品照片。"
+        message="标记完成后，这顿饭将正式记入餐厅日记，两人都可以分别按菜评分、写随记和传成品照片。"
         confirmLabel="开饭啦"
         busy={completeBusy}
         onCancel={() => setCompleteConfirmOpen(false)}
