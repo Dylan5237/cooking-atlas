@@ -42,7 +42,7 @@ function sourceBadge(
   isTrueZero: boolean,
 ): { label: string; className: string } | null {
   if (isUnknown) return { label: '热量未知', className: 'tag' }
-  if (isPartial) return { label: '仅已知部分 · 非整份总量', className: 'tag tag-amber' }
+  if (isPartial) return { label: '仅已知部分', className: 'tag tag-amber' }
   if (isTrueZero) {
     return energy.source === 'manual'
       ? { label: '手填 0 千卡', className: 'tag tag-olive' }
@@ -99,16 +99,16 @@ export function EnergySummary({
   const statusText = (() => {
     if (isUnknown) {
       return missing.length > 0
-        ? '当前无法算出热量（不等于 0 千卡）。可以补上可食部分的克重，或在菜谱中手填总热量。'
-        : '当前还没有食材克重或手填热量（不等于 0 千卡），拍张照也能先存菜，以后再补。'
+        ? '缺少重量或热量参考值。可在菜谱中补上净重或手填总热量。'
+        : '还没有食材重量或整份热量，可以先存菜，以后再补。'
     }
     if (isPartial) {
-      return '当前只统计了有克重且已收录的部分食材，不能当作整道菜或整餐的总摄入。'
+      return '只加总了能算出的部分。缺项会让热量看起来偏低。'
     }
     if (isTrueZero) {
       return energy.source === 'manual'
-        ? '已按菜谱手填 0 千卡确认（非缺数据）。改动配料或份数时请记得核对。'
-        : '已记录的全部食材均为零热量用料（如清水、食盐），已全部计入。'
+        ? '这道菜手填了 0 千卡。改配方时请记得核对。'
+        : '所有已记录的用料或手填热量都已计入。'
     }
     if (energy.source === 'manual') {
       return '按菜谱手填的总热量折算，已计入全部份量。改配方时记得核对这个数。'
@@ -155,7 +155,7 @@ export function EnergySummary({
                 <span className="energy-compact-main">
                   {scopeLabel && <span className="tag">{scopeLabel}</span>}
                   <span className="tag">热量未知</span>
-                  <span className="energy-compact-figures">暂未算出（非 0 千卡）</span>
+                  <span className="energy-compact-figures">待补充</span>
                 </span>
                 {missingPreview && (
                   <span className="energy-compact-missing">
@@ -169,12 +169,12 @@ export function EnergySummary({
                   {scopeLabel && <span className="tag">{scopeLabel}</span>}
                   <span className="tag tag-amber">仅已知部分</span>
                   <span className="energy-compact-figures tabular">
-                    已计部分 {safeServings} 人份 {formatApproxKcal(energy.kcal!, exactManual)} · 人均{' '}
+                    {safeServings} 人份已计 {formatApproxKcal(energy.kcal!, exactManual)} · 人均{' '}
                     {formatApproxKcal(perServingKcal!, exactManual)}
                   </span>
                 </span>
                 <span className="energy-compact-missing">
-                  未计入（{missing.length} 项）：{missingPreview} · 非完整热量
+                  未计入（{missing.length} 项）：{missingPreview}
                 </span>
               </>
             ) : isTrueZero ? (
@@ -231,11 +231,11 @@ export function EnergySummary({
 
       {isUnknown ? (
         <div className="energy-unknown-body">
-          <div className="energy-unknown-main">暂未算出（不等于 0 千卡）</div>
+          <div className="energy-unknown-main">暂时算不出热量</div>
           {missing.length > 0 ? (
             <div className="energy-missing-strip">
               <strong>未计入（{missing.length} 项）：</strong>
-              {missingPreview}。缺少可食部克重或热量数据，补全重量或手填总热量后即可估算。
+              {missingPreview}。可以先存下这道菜，以后再补。
             </div>
           ) : (
             <div className="energy-unknown-sub">
@@ -261,7 +261,7 @@ export function EnergySummary({
 
             <div className="energy-metric">
               <span className="energy-metric-caption">
-                {isPartial ? '已计入人均' : '每人平均'}
+                {isPartial ? '每人已计' : '每人平均'}
               </span>
               <div className={`energy-metric-value ${isPartial ? 'is-partial-val' : ''}`}>
                 {perParts?.prefix && (
@@ -280,7 +280,7 @@ export function EnergySummary({
                 {missingPreview}。
               </div>
               <div className="energy-missing-warn">
-                以上仅统计了已称重且表中收录的部分食材，不能当作整道菜或整餐实际摄入。
+                缺项会让数字偏低，请勿当作整份热量。
               </div>
             </div>
           )}
@@ -288,8 +288,8 @@ export function EnergySummary({
           {isTrueZero && (
             <div className="energy-zero-strip" role="note">
               {energy.source === 'manual'
-                ? '已按手填 0 千卡确认（非缺数据）。'
-                : '已记录的全部食材均为零热量用料（如清水、食盐），已全部计入。'}
+                ? '已按手填的 0 千卡计入。'
+                : '所有已记录的用料或手填热量都已计入。'}
             </div>
           )}
         </>
