@@ -56,6 +56,15 @@ type Props = {
   onOpenTonight?: (to: string) => void
 }
 
+const SEGMENT_LABELS: Record<MenuFilterSegment, string> = {
+  all: '全部',
+  signature: '招牌',
+  favorite: '收藏',
+  recent: '最近上新',
+  frequent: '常点',
+  archived: '已归档',
+}
+
 function compareIncomingRequestedMeals(a: Meal, b: Meal, today: string): number {
   const bucket = (d: string) => (d === today ? 0 : d > today ? 1 : 2)
   const ba = bucket(a.date)
@@ -281,7 +290,19 @@ export function MenuPage({
     return map
   }, [state, dishStats])
 
-  const filteredDishes = useMemo(() => {
+  const hasFrequentActivity = useCallback(
+    (dish: Dish) => {
+      const st = dishStats.get(dish.id)
+      return (st?.cookedCount ?? 0) > 0 || (st?.orderedCount ?? 0) > 0
+    },
+    [dishStats],
+  )
+
+  const trimmedQuery = query.trim()
+  const normalizedQuery = trimmedQuery.toLowerCase()
+  const isSearching = Boolean(normalizedQuery)
+
+  const scopedDishes = useMemo(() => {
     if (!state) return []
     const base = segment === 'archived' ? [...archivedDishes] : [...activeDishes]
 
@@ -294,10 +315,7 @@ export function MenuPage({
       list.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     } else if (segment === 'frequent') {
       list = list
-        .filter(d => {
-          const st = dishStats.get(d.id)
-          return (st?.cookedCount ?? 0) > 0 || (st?.orderedCount ?? 0) > 0
-        })
+        .filter(hasFrequentActivity)
         .sort((a, b) => {
           const sa = dishStats.get(a.id)
           const sb = dishStats.get(b.id)
@@ -314,13 +332,23 @@ export function MenuPage({
     if (segment !== 'archived' && category !== '全部') {
       list = list.filter(d => d.category.trim() === category)
     }
-
-    const q = query.trim().toLowerCase()
-    if (q) {
-      list = list.filter(d => (dishNotesText.get(d.id) ?? '').includes(q))
-    }
     return list
-  }, [state, segment, activeDishes, archivedDishes, favSet, dishStats, category, query, dishNotesText])
+  }, [state, segment, activeDishes, archivedDishes, favSet, dishStats, category, hasFrequentActivity])
+
+  const filteredDishes = useMemo(() => {
+    if (!isSearching) return scopedDishes
+    return scopedDishes.filter(d => (dishNotesText.get(d.id) ?? '').includes(normalizedQuery))
+  }, [scopedDishes, isSearching, dishNotesText, normalizedQuery])
+
+  const queryMatchedActiveDishes = useMemo(() => {
+    if (!isSearching) return activeDishes
+    return activeDishes.filter(d => (dishNotesText.get(d.id) ?? '').includes(normalizedQuery))
+  }, [activeDishes, isSearching, dishNotesText, normalizedQuery])
+
+  const queryMatchedArchivedDishes = useMemo(() => {
+    if (!isSearching) return archivedDishes
+    return archivedDishes.filter(d => (dishNotesText.get(d.id) ?? '').includes(normalizedQuery))
+  }, [archivedDishes, isSearching, dishNotesText, normalizedQuery])
 
   const isPureEmpty = Boolean(state) && activeDishes.length === 0 && segment !== 'archived'
   const isEarlyMenu = activeDishes.length > 0 && activeDishes.length <= 3
@@ -521,6 +549,73 @@ export function MenuPage({
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
+  function handleClearSearchKeepScope(resetCategory = false) {
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        category: resetCategory ? '全部' : prev.category,
+        query: '',
+        searchOpen: isEarlyMenu ? false : prev.searchOpen,
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function handleSearchInAll() {
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        segment: 'all',
+        category: '全部',
+        searchOpen: true,
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function handleSearchInArchived() {
+    if (!chef) return
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        segment: 'archived',
+        category: '全部',
+        searchOpen: true,
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function handleClearCategoryKeepSegment() {
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        category: '全部',
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  function handleClearSegmentKeepCategory() {
+    applyUserViewChange(
+      prev => ({
+        ...prev,
+        segment: 'all',
+        visibleLimit: MENU_PAGE_BATCH,
+      }),
+      { resetScroll: true },
+    )
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
   function handleSetViewMode(nextMode: MenuViewMode) {
     if (nextMode === viewMode) return
     applyUserViewChange(prev => ({ ...prev, viewMode: nextMode }))
@@ -602,23 +697,270 @@ export function MenuPage({
 
   const signatureCount = activeDishes.filter(d => d.signature).length
   const favoriteCount = activeDishes.filter(d => favSet.has(d.id)).length
+  const matchedSignatureCount = isSearching
+    ? queryMatchedActiveDishes.filter(d => d.signature).length
+    : signatureCount
+  const matchedFavoriteCount = isSearching
+    ? queryMatchedActiveDishes.filter(d => favSet.has(d.id)).length
+    : favoriteCount
+  const matchedFrequentCount = isSearching
+    ? queryMatchedActiveDishes.filter(hasFrequentActivity).length
+    : 0
+
+  const hasSegmentFilter = segment !== 'all'
+  const hasCategoryFilter = segment !== 'archived' && category !== '全部'
+  const isScoped = hasSegmentFilter || hasCategoryFilter
+  const scopeLabel =
+    hasSegmentFilter && hasCategoryFilter
+      ? `${SEGMENT_LABELS[segment]} · ${category}`
+      : hasSegmentFilter
+        ? SEGMENT_LABELS[segment]
+        : hasCategoryFilter
+          ? category
+          : '全部菜单'
 
   const segmentTabs: { key: MenuFilterSegment; label: string; count?: number }[] = [
-    { key: 'all', label: '全部', count: activeDishes.length },
-    { key: 'signature', label: '招牌', count: signatureCount },
-    { key: 'favorite', label: '收藏', count: favoriteCount },
+    { key: 'all', label: '全部', count: isSearching ? queryMatchedActiveDishes.length : activeDishes.length },
+    { key: 'signature', label: '招牌', count: matchedSignatureCount },
+    { key: 'favorite', label: '收藏', count: matchedFavoriteCount },
     { key: 'recent', label: '最近上新' },
-    { key: 'frequent', label: '常点' },
+    { key: 'frequent', label: '常点', count: isSearching ? matchedFrequentCount : undefined },
     ...(chef && archivedDishes.length > 0
-      ? [{ key: 'archived' as const, label: '已归档', count: archivedDishes.length }]
+      ? [{
+          key: 'archived' as const,
+          label: '已归档',
+          count: isSearching ? queryMatchedArchivedDishes.length : archivedDishes.length,
+        }]
       : []),
   ]
 
   const compactTabs: { key: MenuFilterSegment; label: string; count?: number }[] = [
-    { key: 'all', label: '全部', count: activeDishes.length },
-    ...(signatureCount > 0 ? [{ key: 'signature' as const, label: '招牌', count: signatureCount }] : []),
-    { key: 'favorite', label: '收藏', count: favoriteCount },
+    { key: 'all', label: '全部', count: isSearching ? queryMatchedActiveDishes.length : activeDishes.length },
+    ...(signatureCount > 0 ? [{ key: 'signature' as const, label: '招牌', count: matchedSignatureCount }] : []),
+    { key: 'favorite', label: '收藏', count: matchedFavoriteCount },
   ]
+
+  function renderTabCount(count?: number) {
+    if (count === undefined) return null
+    const extraClass = isSearching
+      ? count > 0
+        ? ' mh-tab-count-search'
+        : ' mh-tab-count-zero'
+      : ''
+    return <span className={`tab-count${extraClass}`}>{count}</span>
+  }
+
+  function renderSearchStatusBanner() {
+    if (isPureEmpty || !isSearching) return null
+    return (
+      <div className="mh-search-status tabular" role="status" aria-live="polite">
+        {isScoped ? (
+          <>
+            <span className="mh-search-status-main">
+              「{scopeLabel}」内搜「{trimmedQuery}」命中 {filteredDishes.length} 道
+            </span>
+            <span className="mh-search-status-note">
+              全部菜单有 {queryMatchedActiveDishes.length} 道匹配 · 分组数字为当前命中数
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="mh-search-status-main">
+              搜「{trimmedQuery}」命中 {filteredDishes.length} 道（全店 {activeDishes.length} 道）
+            </span>
+            <span className="mh-search-status-note">分组数字为当前命中数</span>
+          </>
+        )}
+      </div>
+    )
+  }
+
+  function renderFilteredEmptyState() {
+    if (!state) return null
+    const shortQuery = trimmedQuery.length > 8 ? `${trimmedQuery.slice(0, 8)}…` : trimmedQuery
+    const allMatches = queryMatchedActiveDishes.length
+    const archivedMatches = chef ? queryMatchedArchivedDishes.length : 0
+    const scopeCount = scopedDishes.length
+
+    if (isSearching && isScoped) {
+      let segmentOnlyCount = 0
+      if (hasSegmentFilter && hasCategoryFilter && scopeCount === 0) {
+        if (segment === 'signature') segmentOnlyCount = signatureCount
+        else if (segment === 'favorite') segmentOnlyCount = favoriteCount
+        else if (segment === 'frequent') segmentOnlyCount = activeDishes.filter(hasFrequentActivity).length
+        else if (segment === 'recent') segmentOnlyCount = activeDishes.length
+      }
+
+      const desc =
+        allMatches > 0
+          ? scopeCount > 0
+            ? `全部菜单里有 ${allMatches} 道匹配「${trimmedQuery}」；「${scopeLabel}」里目前有 ${scopeCount} 道菜。`
+            : `全部菜单里有 ${allMatches} 道匹配「${trimmedQuery}」，「${scopeLabel}」目前还是空的。`
+          : chef && segment !== 'archived' && archivedMatches > 0
+            ? `在架的 ${activeDishes.length} 道菜里还没有「${trimmedQuery}」，已归档里有 ${archivedMatches} 道。`
+            : scopeCount > 0
+              ? `全店 ${activeDishes.length} 道在架菜里也没有搜到「${trimmedQuery}」；「${scopeLabel}」里共有 ${scopeCount} 道菜。`
+              : `全店 ${activeDishes.length} 道在架菜里也没有搜到「${trimmedQuery}」。`
+
+      const clearScopeLabel =
+        scopeCount > 0
+          ? `清空搜索看${scopeLabel}（${scopeCount} 道）`
+          : hasSegmentFilter && hasCategoryFilter && segmentOnlyCount > 0
+            ? `清空搜索看${SEGMENT_LABELS[segment]}（${segmentOnlyCount} 道）`
+            : `清空搜索看${scopeLabel}`
+      const clearShouldResetCat = scopeCount === 0 && hasSegmentFilter && hasCategoryFilter && segmentOnlyCount > 0
+
+      return (
+        <div className="paper-block mh-empty-state">
+          <p className="mh-empty-title">「{scopeLabel}」里没有包含「{trimmedQuery}」的菜</p>
+          <p className="mh-empty-desc tabular">{desc}</p>
+          <div className="mh-empty-actions">
+            {allMatches > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm mh-empty-action-btn"
+                onClick={handleSearchInAll}
+              >
+                保留「{shortQuery}」搜全部（{allMatches} 道）
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm mh-empty-action-btn"
+              onClick={() => handleClearSearchKeepScope(clearShouldResetCat)}
+            >
+              {clearScopeLabel}
+            </button>
+            {chef && segment !== 'archived' && archivedMatches > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mh-empty-action-btn"
+                onClick={handleSearchInArchived}
+              >
+                去已归档看（{archivedMatches} 道）
+              </button>
+            )}
+            {allMatches === 0 && scopeCount === 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mh-empty-action-btn"
+                onClick={handleResetFilters}
+              >
+                看全部菜单
+              </button>
+            )}
+            {allMatches === 0 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm mh-empty-action-btn"
+                disabled={isCommandBusy(`wish:${trimmedQuery}`)}
+                onClick={() => void handleQuickWishFromSearch(query)}
+              >
+                把「{trimmedQuery.slice(0, 12)}」记进许愿池
+              </button>
+            )}
+          </div>
+        </div>
+      )
+    }
+
+    if (isSearching) {
+      const desc =
+        chef && archivedMatches > 0
+          ? `已归档里有 ${archivedMatches} 道匹配，可以切换查看或重新上架。`
+          : '换个菜名、食材词试试，或者先记进许愿池。'
+      return (
+        <div className="paper-block mh-empty-state">
+          <p className="mh-empty-title">全店 {activeDishes.length} 道在架菜里没有搜到「{trimmedQuery}」</p>
+          <p className="mh-empty-desc tabular">{desc}</p>
+          <div className="mh-empty-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm mh-empty-action-btn"
+              onClick={handleClearSearch}
+            >
+              清空搜索看全部
+            </button>
+            {chef && archivedMatches > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mh-empty-action-btn"
+                onClick={handleSearchInArchived}
+              >
+                看已归档命中（{archivedMatches} 道）
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm mh-empty-action-btn"
+              disabled={isCommandBusy(`wish:${trimmedQuery}`)}
+              onClick={() => void handleQuickWishFromSearch(query)}
+            >
+              把「{trimmedQuery.slice(0, 12)}」记进许愿池
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    if (hasSegmentFilter && hasCategoryFilter) {
+      let segmentHasAny = activeDishes.length > 0
+      if (segment === 'signature') segmentHasAny = signatureCount > 0
+      else if (segment === 'favorite') segmentHasAny = favoriteCount > 0
+      else if (segment === 'frequent') segmentHasAny = activeDishes.some(hasFrequentActivity)
+      const categoryHasAny = activeDishes.some(d => d.category.trim() === category)
+
+      return (
+        <div className="paper-block mh-empty-state">
+          <p className="mh-empty-title">「{SEGMENT_LABELS[segment]}」下的「{category}」还没有菜品</p>
+          <div className="mh-empty-actions">
+            {segmentHasAny && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mh-empty-action-btn"
+                onClick={handleClearCategoryKeepSegment}
+              >
+                看全部{SEGMENT_LABELS[segment]}
+              </button>
+            )}
+            {categoryHasAny && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mh-empty-action-btn"
+                onClick={handleClearSegmentKeepCategory}
+              >
+                在全部菜单看{category}
+              </button>
+            )}
+            {!segmentHasAny && !categoryHasAny && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mh-empty-action-btn"
+                onClick={handleResetFilters}
+              >
+                看全部菜单
+              </button>
+            )}
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <div className="paper-block mh-empty-state">
+        <p className="mh-empty-title">「{scopeLabel}」里还没有菜品</p>
+        <div className="mh-empty-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm mh-empty-action-btn"
+            onClick={handleResetFilters}
+          >
+            看全部菜单
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   function renderIncomingRequestedBanner() {
     if (!state || incomingRequestedMeals.length === 0) return null
@@ -1037,7 +1379,7 @@ export function MenuPage({
                   onClick={() => handleSelectSegment(tab.key)}
                 >
                   <span>{tab.label}</span>
-                  {tab.count !== undefined && <span className="tab-count">{tab.count}</span>}
+                  {renderTabCount(tab.count)}
                 </button>
               ))}
             </div>
@@ -1089,7 +1431,7 @@ export function MenuPage({
                   onClick={() => handleSelectSegment(tab.key)}
                 >
                   <span>{tab.label}</span>
-                  {tab.count !== undefined && <span className="tab-count">{tab.count}</span>}
+                  {renderTabCount(tab.count)}
                 </button>
               ))}
             </div>
@@ -1112,6 +1454,8 @@ export function MenuPage({
           </>
         )
       )}
+
+      {renderSearchStatusBanner()}
 
       {/* 邀请条：有菜时放在菜单顶部，空态时放在开张餐牌页下方 */}
       {!isPureEmpty && chef && state.members.length < 2 && state.invite && (
@@ -1209,37 +1553,7 @@ export function MenuPage({
             {renderInviteStrip()}
           </div>
         ) : filteredDishes.length === 0 ? (
-          /* 筛选或搜索空态 */
-          <div className="paper-block" style={{ padding: '26px 18px', textAlign: 'center' }}>
-            <p style={{ margin: '0 0 14px', color: 'var(--ink-secondary)' }}>
-              {query.trim()
-                ? `菜单里还没有搜到「${query.trim()}」`
-                : '这个分组里还没有菜品'}
-            </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
-              {(category !== '全部' || segment !== 'all' || query.trim()) && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    handleResetFilters()
-                  }}
-                >
-                  看全部菜单
-                </button>
-              )}
-              {query.trim() && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={isCommandBusy(`wish:${query.trim()}`)}
-                  onClick={() => void handleQuickWishFromSearch(query)}
-                >
-                  把「{query.trim().slice(0, 12)}」记进许愿池
-                </button>
-              )}
-            </div>
-          </div>
+          renderFilteredEmptyState()
         ) : viewMode === 'grid' ? (
           displayedDishes.length === 1 && !query.trim() && segment !== 'archived' ? (
             renderSingleFeatureCard(displayedDishes[0])
