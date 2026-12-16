@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { Dish } from '../../contract'
 import { chinaDateOffset, chinaToday, formatChinaDateLabel } from '../lib/date'
 import { getChefMember, isChef, isMealActive } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
+import '../styles/dinner-flow.css'
 import { Drawer } from './Drawer'
 import { DishFallbackCard } from './DishFallbackCard'
 import { PhotoFrame } from './PhotoFrame'
@@ -13,11 +15,28 @@ type Props = {
   onOrdered: () => void
 }
 
+function formatTotalDuration(dishes: Dish[]): string {
+  if (dishes.length === 0) return ''
+  let total = 0
+  let missing = 0
+  for (const dish of dishes) {
+    if (typeof dish.minutes === 'number' && Number.isFinite(dish.minutes) && dish.minutes > 0) {
+      total += dish.minutes
+    } else {
+      missing += 1
+    }
+  }
+  if (total === 0) return ''
+  if (missing > 0) return `预计已知约 ${total} 分钟（另有 ${missing} 道未填耗时）`
+  return `整桌预计约 ${total} 分钟`
+}
+
 export function OrderSheet({ open, onClose, onOrdered }: Props) {
   const {
     state,
     tray,
     toggleTrayDish,
+    setTrayDishes,
     updateTrayMeta,
     clearTray,
     executeCommand,
@@ -26,9 +45,18 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
 
   const [conflictNotice, setConflictNotice] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [clearedSnapshot, setClearedSnapshot] = useState<{ dishIds: string[]; note: string } | null>(null)
 
   const today = chinaToday()
   const tomorrow = chinaDateOffset(1)
+
+  useEffect(() => {
+    if (!open) {
+      setConflictNotice(null)
+      setFormError(null)
+      setClearedSnapshot(null)
+    }
+  }, [open])
 
   const selectedDishes = useMemo(() => {
     if (!state) return []
@@ -46,12 +74,29 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
   const chefMember = getChefMember(state)
   const chef = isChef(state)
   const busy = isCommandBusy('order')
+  const durationLabel = formatTotalDuration(selectedDishes)
+
+  function handleClearWithUndo() {
+    if (selectedDishes.length === 0 && !tray.note.trim()) return
+    setClearedSnapshot({
+      dishIds: selectedDishes.map(d => d.id),
+      note: tray.note,
+    })
+    clearTray()
+  }
+
+  function handleUndoClear() {
+    if (!clearedSnapshot) return
+    setTrayDishes(clearedSnapshot.dishIds)
+    updateTrayMeta({ note: clearedSnapshot.note })
+    setClearedSnapshot(null)
+  }
 
   async function handleSubmit() {
     setFormError(null)
     setConflictNotice(null)
     if (selectedDishes.length === 0) {
-      setFormError('至少需要选择一道未归档的菜')
+      setFormError('至少需要选择一道在架菜品')
       return
     }
     const res = await executeCommand(
@@ -65,10 +110,11 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
       {
         lockKey: 'order',
         silentError: true,
-        successText: chef ? '今晚菜单已排好，去看看' : `已递给主厨${chefMember?.name ?? ''}`,
+        successText: chef ? '这顿菜单已排好' : `已递给主厨${chefMember?.name ? ` ${chefMember.name}` : ''}`,
       },
     )
     if (res.ok) {
+      setClearedSnapshot(null)
       clearTray()
       onClose()
       onOrdered()
@@ -85,7 +131,7 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
     <Drawer
       open={open}
       onClose={onClose}
-      title="核对餐单并递交"
+      title="核对这桌点单"
       subtitle="同一天同餐期同时只安排一桌"
       footer={
         <>
@@ -101,7 +147,7 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
             {busy
               ? '正在递单…'
               : chef
-                ? '提交并进入排菜'
+                ? '提交并开始排菜'
                 : `递给主厨${chefMember?.name ? ` ${chefMember.name}` : ''}`}
           </button>
         </>
@@ -109,32 +155,40 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
     >
       <div className="field">
         <span className="field-label">
-          <span>用餐日期（北京时间）</span>
+          <span>用餐日期</span>
           <span className="field-hint">{formatChinaDateLabel(tray.date)}</span>
         </span>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="df-date-row">
           <button
             type="button"
-            className={`btn btn-compact ${tray.date === today ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => updateTrayMeta({ date: today })}
+            className={`df-pill-btn ${tray.date === today ? 'active' : ''}`}
+            onClick={() => {
+              setConflictNotice(null)
+              updateTrayMeta({ date: today })
+            }}
           >
             今天
           </button>
           <button
             type="button"
-            className={`btn btn-compact ${tray.date === tomorrow ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => updateTrayMeta({ date: tomorrow })}
+            className={`df-pill-btn ${tray.date === tomorrow ? 'active' : ''}`}
+            onClick={() => {
+              setConflictNotice(null)
+              updateTrayMeta({ date: tomorrow })
+            }}
           >
             明天
           </button>
           <input
             type="date"
             aria-label="选择用餐日期"
-            className="input input-inline tabular"
-            style={{ width: 'auto', flex: 1, minWidth: 150 }}
+            className="input input-inline tabular df-date-input"
             value={tray.date}
             onChange={e => {
-              if (e.target.value) updateTrayMeta({ date: e.target.value })
+              if (e.target.value) {
+                setConflictNotice(null)
+                updateTrayMeta({ date: e.target.value })
+              }
             }}
           />
         </div>
@@ -147,8 +201,11 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
             <button
               key={slot}
               type="button"
-              className={`btn btn-sm ${tray.slot === slot ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => updateTrayMeta({ slot })}
+              className={`df-pill-btn ${tray.slot === slot ? 'active' : ''}`}
+              onClick={() => {
+                setConflictNotice(null)
+                updateTrayMeta({ slot })
+              }}
             >
               {slot === 'dinner' ? '晚餐' : '午餐'}
             </button>
@@ -157,12 +214,12 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
       </div>
 
       {existingActiveMeal && (
-        <div className="notice notice-amber" style={{ marginBottom: 14 }}>
+        <div className="df-inline-banner df-inline-banner-amber" style={{ marginBottom: 14 }}>
           <span>
             {formatChinaDateLabel(tray.date)}
             {tray.slot === 'lunch' ? '午餐' : '晚餐'}已有进行中的安排，请换个餐期或先去「今晚」查看。
           </span>
-          <div>
+          <div className="df-banner-actions">
             <button
               type="button"
               className="btn btn-compact btn-secondary"
@@ -193,55 +250,73 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
       </div>
 
       <div style={{ marginTop: 14 }}>
-        <div className="section-heading" style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span>已选菜品（{selectedDishes.length}/30）</span>
+        <div className="df-order-head">
+          <div>
+            <div className="section-heading" style={{ margin: 0 }}>
+              已选菜品（{selectedDishes.length}/30）
+            </div>
+            {durationLabel && (
+              <div className="df-order-summary tabular" style={{ marginTop: 2 }}>
+                {durationLabel}
+              </div>
+            )}
+          </div>
           {selectedDishes.length > 0 && (
             <button
               type="button"
               className="btn btn-compact btn-ghost"
-              onClick={clearTray}
+              onClick={handleClearWithUndo}
             >
               全部清空
             </button>
           )}
         </div>
 
+        {clearedSnapshot && selectedDishes.length === 0 && (
+          <div className="df-undo-strip" style={{ marginBottom: 10 }}>
+            <span>已清空刚才选的 {clearedSnapshot.dishIds.length} 道菜</span>
+            <button
+              type="button"
+              className="btn btn-compact btn-secondary"
+              onClick={handleUndoClear}
+            >
+              撤销清空
+            </button>
+          </div>
+        )}
+
         {selectedDishes.length === 0 ? (
-          <div className="notice">
-            <span>餐单里还没有菜，先回菜单挑几道吧。</span>
+          <div className="df-inline-banner">
+            <span>餐单里还没有菜，先回菜单挑几道，或者让「配一桌」帮你搭好。</span>
           </div>
         ) : (
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
+          <ul className="df-hairline-list">
             {selectedDishes.map(dish => (
-              <li
-                key={dish.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 0',
-                  borderBottom: '1px solid var(--line-hairline)',
-                }}
-              >
-                <div style={{ width: 44, height: 44, flexShrink: 0 }}>
-                  {dish.photo ? (
-                    <PhotoFrame photoId={dish.photo} alt={dish.title} size="thumb" ratio="1x1" />
-                  ) : (
-                    <DishFallbackCard dish={dish} ratio="1x1" />
-                  )}
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 15, fontWeight: 500 }}>{dish.title}</div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                    {dish.category || '家常菜'}
-                    {dish.minutes ? ` · 约 ${dish.minutes} 分钟` : ''}
+              <li key={dish.id} className="df-dish-row" style={{ padding: '9px 0' }}>
+                <div className="df-dish-link" style={{ minHeight: 48 }}>
+                  <div className="df-dish-thumb-sm">
+                    {dish.photo ? (
+                      <PhotoFrame photoId={dish.photo} alt={dish.title} size="thumb" ratio="1x1" />
+                    ) : (
+                      <DishFallbackCard dish={dish} ratio="1x1" />
+                    )}
+                  </div>
+                  <div className="df-dish-meta">
+                    <div className="df-dish-title" style={{ fontSize: 15 }}>{dish.title}</div>
+                    <div className="df-dish-sub tabular">
+                      {dish.category || '家常菜'}
+                      {dish.minutes ? ` · 约 ${dish.minutes} 分钟` : ''}
+                    </div>
                   </div>
                 </div>
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label={`从待点单移出 ${dish.title}`}
-                  onClick={() => toggleTrayDish(dish.id)}
+                  aria-label={`移出 ${dish.title}`}
+                  onClick={() => {
+                    setClearedSnapshot(null)
+                    toggleTrayDish(dish.id)
+                  }}
                 >
                   <TrashIcon size={17} />
                 </button>
@@ -252,13 +327,13 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
       </div>
 
       {conflictNotice && (
-        <div className="notice notice-amber" style={{ marginTop: 14 }}>
-          <span>{conflictNotice}（已保留你刚才选的菜和备注，未清空）</span>
+        <div className="df-inline-banner df-inline-banner-amber" style={{ marginTop: 14 }}>
+          <span>{conflictNotice}（已保留你刚才选的菜和备注）</span>
         </div>
       )}
 
       {formError && (
-        <div className="notice notice-danger" style={{ marginTop: 14 }}>
+        <div className="df-inline-banner df-inline-banner-danger" style={{ marginTop: 14 }}>
           <span>{formError}</span>
         </div>
       )}
