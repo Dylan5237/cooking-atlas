@@ -397,6 +397,8 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   const [aiFeedback, setAiFeedback] = useState<{
     source: 'ai' | 'local'
     requestedExternal: boolean
+    original: DishFormState
+    applied: DishFormState | null
     message: string
     suggestion?: string
     ingredientCount: number
@@ -433,6 +435,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   useEffect(() => {
     if (!target || !state) {
       draftGuardRef.current = emptyDraftWriteGuard()
+      setAiFeedback(null)
       return
     }
     const identity = storageIdentityOf(state)
@@ -468,16 +471,10 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         initialBaseVersion = existingDish.version
         initialShowMore = formHasDetails(initialForm)
       }
-      initialAiText = saved?.aiText ?? ''
-      initialAiPhoto = saved?.aiPhoto ?? existingDish.photo
+      initialAiText = savedEdit?.aiText ?? ''
+      initialAiPhoto = savedEdit?.aiPhoto ?? null
     } else if (target.mode === 'create') {
-      if (
-        saved?.form &&
-        (saved.form.title ||
-          saved.form.photo ||
-          saved.form.ingredients.length > 0 ||
-          saved.form.manualKcalText?.trim())
-      ) {
+      if (saved?.form) {
         initialForm = {
           ...saved.form,
           manualKcalText: saved.form.manualKcalText ?? '',
@@ -544,6 +541,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
 
   if (!target || !state) return null
 
+  const canUseAi = aiPhoto ? state.ai.vision : state.ai.text
   const isEdit = target.mode === 'edit'
   const lockKey = isEdit ? `editDish:${target.dishId}` : 'addDish'
   const saving = isCommandBusy(lockKey)
@@ -664,7 +662,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         draftGuardRef.current = emptyDraftWriteGuard()
       }
     }
-    if (uploadingPhoto) {
+    if (uploadingPhoto || aiUploading) {
       setFormError('图片还在上传中，请稍等片刻')
       return
     }
@@ -756,6 +754,10 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       setAiError('请先粘贴菜谱文字，或上传一张菜谱截图 / 成品照')
       return
     }
+    if (consent && !canUseAi) {
+      setAiError('暂时无法用外部 AI 整理这份资料。可以用餐厅内置规则整理文字。')
+      return
+    }
     if (consent && !aiConsent) {
       setAiError('请先勾选下方的外发授权说明，或直接使用「不发外部，用本地规则整理」')
       return
@@ -776,29 +778,39 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         },
         controller.signal,
       )
-      if (isStale()) return
-      const draftIngredientsCount = result.draft?.ingredients?.length ?? 0
-      const draftStepsCount = result.draft?.steps?.length ?? 0
+      if (isStale() || controller.signal.aborted || controller !== aiAbortRef.current) return
+      const draft = result.draft
+      const merged = draft && dishInputToForm(draft)
+      // 只覆盖确实整理出的内容。部分文字草稿不能抹掉已有做法、份数和封面。
+      const applied: DishFormState | null = merged && draft ? {
+        ...form,
+        title: merged.title || form.title,
+        photo: form.photo ?? merged.photo ?? aiPhoto,
+        category: merged.category || form.category,
+        description: merged.description || form.description,
+        minutesText: merged.minutesText || form.minutesText,
+        servingsText: draft.servings === undefined ? form.servingsText : merged.servingsText,
+        ingredients: merged.ingredients.length ? merged.ingredients : form.ingredients,
+        steps: merged.steps.length ? merged.steps : form.steps,
+      } : null
+      const draftIngredientsCount = draft?.ingredients?.length ?? 0
+      const draftStepsCount = draft?.steps?.length ?? 0
       setAiFeedback({
         source: result.source,
         requestedExternal: consent,
+        original: form,
+        applied,
         message: result.message,
         suggestion: result.suggestion,
         ingredientCount: draftIngredientsCount,
         stepCount: draftStepsCount,
       })
-      if (result.draft) {
-        const merged = dishInputToForm(result.draft)
-        // AI 不参与热量估算也不覆盖用户已填写的整份手填热量与招牌标记
-        setForm(prev => ({
-          ...merged,
-          photo: merged.photo ?? aiPhoto ?? prev.photo,
-          manualKcalText: prev.manualKcalText ?? '',
-          signature: prev.signature,
-        }))
+      if (applied) {
+        setForm(applied)
         setValidationAttempted(false)
         setShowMore(true)
         setTab('manual')
+        setFormError(null)
         pushToast({
           kind: result.source === 'ai' ? 'success' : 'info',
           text:
@@ -806,11 +818,11 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               ? '已回填在线 AI 整理的菜谱草稿，可随时编辑修改'
               : draftIngredientsCount > 0 || draftStepsCount > 0
                 ? '已回填本地整理草稿，核对修改后即可保存'
-                : '未能自动拆出食材与步骤，已把原文暂存到菜名栏方便手动编辑',
+                : '已填好菜名，食材和步骤可以稍后补充',
         })
       }
     } catch (err) {
-      if (isStale()) return
+      if (isStale() || controller !== aiAbortRef.current) return
       if (err instanceof ApiError && err.code === 'ABORTED') {
         setAiError('已取消本次整理，原有文字和照片都还保留着')
       } else {
@@ -818,7 +830,10 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         setAiError(`${msg}。已为你保留文字和照片，可直接切回手动保存。`)
       }
     } finally {
-      if (!isStale()) setAiLoading(false)
+      if (!isStale() && controller === aiAbortRef.current) {
+        setAiLoading(false)
+        setAiConsent(false)
+      }
       if (aiAbortRef.current === controller) aiAbortRef.current = null
     }
   }
@@ -952,7 +967,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
   return (
     <Drawer
       open={Boolean(target)}
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose() }}
       title={drawerTitle}
       subtitle={
         isEdit
@@ -962,13 +977,13 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       footer={
         tab === 'manual' ? (
           <>
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button type="button" className="btn btn-secondary" disabled={saving} onClick={onClose}>
               收起
             </button>
             <button
               type="button"
               className="btn btn-primary"
-              disabled={saving || uploadingPhoto}
+              disabled={saving || uploadingPhoto || aiLoading}
               onClick={() => void handleSave()}
             >
               {saving
@@ -984,6 +999,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           <button
             type="button"
             className="btn btn-secondary"
+            disabled={aiUploading || aiLoading}
             onClick={() => setTab('manual')}
           >
             切回手动保存
@@ -996,6 +1012,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         <button
           type="button"
           className={`tab-underline-item ${tab === 'manual' ? 'active' : ''}`}
+          disabled={aiUploading || aiLoading}
           onClick={() => setTab('manual')}
         >
           {isEdit ? '编辑菜谱' : '拍照轻录（推荐）'}
@@ -1003,6 +1020,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
         <button
           type="button"
           className={`tab-underline-item ${tab === 'ai' ? 'active' : ''}`}
+          disabled={saving || uploadingPhoto}
           onClick={() => setTab('ai')}
         >
           <SparkleIcon size={15} />
@@ -1043,6 +1061,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       )}
 
       {aiFeedback && (() => {
+        const canUndo = aiFeedback.applied === form && !saving && !uploadingPhoto
         const isAiSource = aiFeedback.source === 'ai'
         const isFallback = !isAiSource && aiFeedback.requestedExternal
         const noStructure = aiFeedback.ingredientCount === 0 && aiFeedback.stepCount === 0
@@ -1051,11 +1070,11 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           : isFallback || noStructure
             ? 'notice-amber'
             : ''
-        const badgeLabel = isAiSource
+        const badgeLabel = !aiFeedback.applied ? '还需补充' : isAiSource
           ? '在线 AI 草稿'
           : isFallback
-            ? '本地草稿（已回退）'
-            : '本地草稿 · 未外发'
+            ? '本店规则整理'
+            : '餐厅整理 · 未调用外部 AI'
         const badgeClass = isAiSource
           ? 'tag tag-olive ux-tag-nowrap'
           : isFallback || noStructure
@@ -1069,6 +1088,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                 <button
                   type="button"
                   className="btn btn-compact btn-ghost"
+                  disabled={saving || uploadingPhoto}
                   onClick={() => setTab('ai')}
                 >
                   查看原文
@@ -1083,9 +1103,22 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               </div>
             </div>
             <div>{aiFeedback.message}</div>
+            {canUndo && tab === 'manual' && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                onClick={() => {
+                  setForm(aiFeedback.original)
+                  setAiFeedback(null)
+                  setFormError(null)
+                }}
+              >
+                撤销这次整理
+              </button>
+            )}
             {!isAiSource && noStructure && (
               <div style={{ fontSize: 13, fontWeight: 500 }}>
-                本次未能自动拆出食材和步骤（0 料 · 0 步），原文已暂存到下方「菜名」栏，请核对拆出食材与做法后保存；原有文字和照片仍保留在「AI / 文字整理」页。
+                还没拆出食材和步骤，原文和照片仍留在整理页。可以只填菜名，做法以后再补。
               </div>
             )}
             {aiFeedback.suggestion && (
@@ -1103,7 +1136,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             <div className="notice notice-amber">
               <strong>当前设备处于离线状态</strong>
               <span>
-                在线 AI 与本地整理接口暂时不可用；你输入在下方或已填写的菜谱文字、照片草稿都会自动暂存本机，也可直接切回「{isEdit ? '编辑菜谱' : '拍照轻录'}」手动录入保存。
+                暂时连不上餐厅。可以先切回「{isEdit ? '编辑菜谱' : '拍照轻录'}」填写，联网后再保存。
               </span>
             </div>
           )}
@@ -1120,7 +1153,8 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               maxLength={4000}
               placeholder="把朋友圈、菜谱截图文字或自己的零散笔记贴进来…"
               value={aiText}
-              onChange={e => setAiText(e.target.value)}
+              disabled={aiLoading}
+              onChange={e => { setAiText(e.target.value); setAiConsent(false) }}
             />
           </div>
 
@@ -1129,13 +1163,25 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               <span>或上传一张菜谱截图 / 成品照片</span>
               <span className="field-hint">可选</span>
             </span>
-            <PhotoUploader
-              value={aiPhoto}
-              onChange={setAiPhoto}
-              emptyText="选择菜谱截图或成品照"
-              compact
-              onUploadingChange={setAiUploading}
-            />
+            {!aiPhoto && form.photo && !aiUploading && !aiLoading && (
+              <button
+                className="btn btn-secondary btn-compact"
+                type="button"
+                onClick={() => { setAiPhoto(form.photo); setAiConsent(false) }}
+              >
+                用这道菜的封面照
+              </button>
+            )}
+            <fieldset disabled={aiLoading} style={{ padding: 0, border: 0, margin: 0, minWidth: 0 }}>
+              <PhotoUploader
+                key={draftSuffix(target) + ':ai'}
+                value={aiPhoto}
+                onChange={value => { setAiPhoto(value); setAiConsent(false) }}
+                emptyText="选择菜谱截图或成品照"
+                compact
+                onUploadingChange={setAiUploading}
+              />
+            </fieldset>
           </div>
 
           {aiError && (
@@ -1172,15 +1218,15 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               <div className="ux-ai-mode-card">
                 <div className="ux-ai-mode-card-head">
                   <span className="ux-ai-mode-card-title">本地规则整理为草稿</span>
-                  <span className="tag">不外发任何数据</span>
+                  <span className="tag">不发给外部 AI</span>
                 </div>
                 <div className="ux-ai-mode-card-desc">
-                  直接用餐厅内置规则把上方文字拆成「菜名、食材、步骤」草稿，不会自动填写或改动你的手填热量，生成后可任意编辑。
+                  只整理文字。照片可以留作封面，手填热量照旧。
                 </div>
                 <button
                   type="button"
-                  className={`btn btn-block ${state.ai.text || state.ai.vision ? 'btn-secondary' : 'btn-primary'}`}
-                  disabled={aiUploading || !isOnline}
+                  className={`btn btn-block ${canUseAi ? 'btn-secondary' : 'btn-primary'}`}
+                  disabled={aiUploading || !isOnline || !aiText.trim()}
                   onClick={() => void handleRunAi(false)}
                 >
                   不发外部，用本地规则整理草稿
@@ -1200,49 +1246,48 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               </div>
 
               {/* 方式二：在线 AI 整理（独立授权、失败自动转本地草稿并保留原文） */}
-              <div className="ux-ai-mode-card">
-                <div className="ux-ai-mode-card-head">
-                  <span className="ux-ai-mode-card-title">在线 AI 整理（需授权）</span>
-                  <span className={`tag ${state.ai.text || state.ai.vision ? 'tag-olive' : 'tag-amber'}`}>
-                    {state.ai.text || state.ai.vision ? '已配置外部模型' : '当前未配外部模型'}
-                  </span>
+              {canUseAi ? (
+                <div className="ux-ai-mode-card">
+                  <div className="ux-ai-mode-card-head">
+                    <span className="ux-ai-mode-card-title">在线 AI 整理（需授权）</span>
+                  </div>
+                  <div className="ux-ai-mode-card-desc">
+                    只发送上方的文字和所选照片，照片会先去除定位等元数据。请先核对画面里有无隐私。连接失败时，餐厅会尝试整理文字。
+                  </div>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      minHeight: 44,
+                      cursor: 'pointer',
+                      fontSize: 13,
+                      fontWeight: 500,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={aiConsent}
+                      onChange={e => setAiConsent(e.target.checked)}
+                      style={{ width: 18, height: 18, flexShrink: 0, accentColor: 'var(--accent)' }}
+                    />
+                    <span>我了解外发范围，授权发送给外部模型整理草稿</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-block btn-primary"
+                    disabled={aiUploading || !aiConsent || !isOnline || (!aiPhoto && !aiText.trim())}
+                    onClick={() => void handleRunAi(true)}
+                  >
+                    <SparkleIcon size={16} />
+                    <span>授权在线 AI 整理草稿</span>
+                  </button>
                 </div>
-                <div className="ux-ai-mode-card-desc">
-                  仅发送你上方填写的这段文字与去元数据后的图片；绝不外发口令、昵称、邀请码、餐厅 ID 或原始餐后评价。若模型不可达将自动转本地草稿，且保留全部原文。
+              ) : (
+                <div className="ux-mode-guide">
+                  {aiPhoto ? '当前暂不支持识别照片。可保留照片，手动填写菜名。' : '外部文字整理暂未启用，可用餐厅内置规则。'}
                 </div>
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    minHeight: 44,
-                    cursor: 'pointer',
-                    fontSize: 13,
-                    fontWeight: 500,
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={aiConsent}
-                    onChange={e => setAiConsent(e.target.checked)}
-                    style={{ width: 18, height: 18, flexShrink: 0, accentColor: 'var(--accent)' }}
-                  />
-                  <span>我了解外发范围，授权发送给外部模型整理草稿</span>
-                </label>
-                <button
-                  type="button"
-                  className={`btn btn-block ${state.ai.text || state.ai.vision ? 'btn-primary' : 'btn-secondary'}`}
-                  disabled={aiUploading || !aiConsent || !isOnline}
-                  onClick={() => void handleRunAi(true)}
-                >
-                  <SparkleIcon size={16} />
-                  <span>
-                    {state.ai.text || state.ai.vision
-                      ? '授权在线 AI 整理草稿'
-                      : '尝试在线 AI 整理（未配置时转本地草稿）'}
-                  </span>
-                </button>
-              </div>
+              )}
             </div>
           )}
         </div>
@@ -1254,6 +1299,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               <span className="field-hint">可先空着，做完再补</span>
             </span>
             <PhotoUploader
+              key={draftSuffix(target) + ':cover'}
               value={form.photo}
               onChange={photo => setForm(prev => ({ ...prev, photo }))}
               emptyText="拍一道刚出锅的菜，或从相册挑"
@@ -1633,7 +1679,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                       <button
                         type="button"
                         className="btn btn-compact btn-ghost"
-                        style={{ minHeight: 28, padding: '0 6px', fontSize: 12 }}
+                        style={{ minHeight: 44, padding: '0 6px', fontSize: 12 }}
                         onClick={() => setForm(prev => ({ ...prev, manualKcalText: '' }))}
                       >
                         清空，恢复食材估算

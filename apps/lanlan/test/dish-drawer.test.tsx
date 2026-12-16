@@ -493,6 +493,40 @@ test('AI 整理回填草稿后不丢已填写的整份手填热量', async () =>
   })
 })
 
+test('只整理文字不会附带原封面，撤销回填能找回原始做法与份量', async () => {
+  const dish = makeDish({
+    id: 'fish', title: '清蒸鱼', photo: 'ph_original', servings: 3, minutes: 12,
+    steps: ['先放姜片'], ingredients: [{ name: '鲈鱼', quantity: 500, unit: '克' }],
+  })
+  const state = makeState({ dishes: [dish] })
+  const { executeCommand } = setApp({ state })
+  executeCommand.mockResolvedValue({ ok: true, state })
+  vi.mocked(callAi)
+    .mockResolvedValueOnce({ source: 'ai', message: '文字草稿', draft: { title: '清蒸鲈鱼' } })
+    .mockResolvedValueOnce({ source: 'local', message: '内置规则', draft: { title: '清蒸鲈鱼' } })
+  const { host, render } = setupRender()
+  await render({ mode: 'edit', dishId: dish.id, initialTab: 'ai' })
+  await typeInto(host.querySelector<HTMLTextAreaElement>('#dish-ai-text')!, '清蒸鲈鱼')
+  const authorize = host.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  await act(async () => authorize.click())
+  await clickEl(buttonWithText(host, '授权在线 AI 整理草稿'))
+  expect(vi.mocked(callAi).mock.calls[0][0]).toEqual({ task: 'draft', text: '清蒸鲈鱼', consent: true })
+  expect(host.querySelector<HTMLInputElement>('#dish-title-input')!.value).toBe('清蒸鲈鱼')
+  expect([...host.querySelectorAll('input')].some(input => input.value === '鲈鱼')).toBe(true)
+  await clickEl(buttonWithText(host, '撤销这次整理'))
+  expect(host.querySelector<HTMLInputElement>('#dish-title-input')!.value).toBe('清蒸鱼')
+  await clickEl(buttonWithText(host, 'AI 拍照 / 文字整理'))
+  expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false)
+  await clickEl(buttonWithText(host, '不发外部，用本地规则整理草稿'))
+  await clickEl(buttonWithText(host, '保存修改'))
+  expect(executeCommand.mock.calls[0][0]).toMatchObject({
+    type: 'editDish', dish: {
+      title: '清蒸鲈鱼', photo: dish.photo, servings: 3, minutes: 12,
+      ingredients: dish.ingredients, steps: dish.steps,
+    },
+  })
+})
+
 test('编辑保存遇 409 冲突时保留输入与草稿，可按最新版本覆盖并清除草稿', async () => {
   const dishV2 = makeDish({
     id: 'dish-edit',
