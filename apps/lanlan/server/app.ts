@@ -17,6 +17,7 @@ import type {
   State,
 } from '../contract'
 import { applyCommand, aiCapabilities, assist } from './modules'
+import { readMealDate } from './meal-date'
 import { openDatabase, transaction, type Db } from './db'
 import { HttpError, translateModuleError } from './errors'
 import {
@@ -191,7 +192,7 @@ function toClientRestaurant(doc: Restaurant): Restaurant {
     pantry: Array.isArray(raw.pantry) ? (raw.pantry as string[]) : [],
     members,
     dishes: Array.isArray(raw.dishes) ? doc.dishes : [],
-    meals: Array.isArray(raw.meals) ? doc.meals : [],
+    meals: Array.isArray(raw.meals) ? doc.meals.map(readMealDate) : [],
     wishes: Array.isArray(raw.wishes) ? doc.wishes : [],
     favorites: isPlainObject(raw.favorites) ? (doc.favorites as Record<string, string[]>) : {},
   }
