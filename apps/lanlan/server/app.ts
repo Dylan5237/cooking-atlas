@@ -50,6 +50,13 @@ type AuthContext = {
   row: RestaurantRow
 }
 
+type MemberAuth = {
+  userId: string
+  restaurantId: string
+  tokenHash: string
+  revision: number
+}
+
 type UserRow = {
   id: string
   restaurant_id: string
@@ -71,8 +78,22 @@ const DEFAULT_CHEF_NAME = '森几'
 const DEFAULT_TASTER_NAME = '晓兰'
 const INVITE_TTL_MS = 24 * 60 * 60 * 1000
 const USERNAME_RE = /^[A-Za-z0-9_-]{3,32}$/
+const MAX_NICKNAME_LENGTH = 30
+const MAX_RESTAURANT_NAME_LENGTH = 40
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const REQUEST_ID_MAX = 200
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ')
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -291,9 +312,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.addHook('onSend', async (req, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff')
     reply.header('Referrer-Policy', 'same-origin')
+    reply.header('Content-Security-Policy', CONTENT_SECURITY_POLICY)
+    reply.header('X-Frame-Options', 'DENY')
+    reply.header('Cross-Origin-Resource-Policy', 'same-origin')
     const pathname = pathnameOf(req.url)
     if (pathname.startsWith('/api/photo/')) {
-      reply.header('Cache-Control', 'private, max-age=300')
+      reply.header('Cache-Control', 'private, no-store')
     } else if (isApiPath(pathname)) {
       reply.header('Cache-Control', 'no-store')
     }
@@ -369,39 +393,60 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   })
 
-  const authenticate = (req: FastifyRequest): AuthContext => {
+  const findSession = db.prepare(
+    'SELECT s.user_id, s.expires_at, u.restaurant_id FROM sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
+  )
+  const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?')
+  const findMemberRevision = db.prepare(
+    "SELECT r.revision FROM restaurants r WHERE r.id = ? AND json_type(r.doc, '$.members') = 'array' AND EXISTS (SELECT 1 FROM json_each(r.doc, '$.members') m WHERE json_extract(m.value, '$.id') = ?)",
+  )
+  const findPhotoBytes = db.prepare('SELECT restaurant_id, mime, bytes AS data FROM photos WHERE id = ?')
+  const findPhotoThumb = db.prepare('SELECT restaurant_id, mime, thumb AS data FROM photos WHERE id = ?')
+
+  /** 只校验会话、用户、餐厅与成员关系，不读取整本餐厅文档。 */
+  const authenticateMember = (req: FastifyRequest): MemberAuth => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE]
     if (!token || token.length < 20 || token.length > 200) {
       throw new HttpError(401, 'UNAUTHENTICATED', '请先登录')
     }
     const tokenHash = hashSessionToken(token)
-    const now = Date.now()
-    const session = db
-      .prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?')
-      .get(tokenHash) as { user_id: string; expires_at: number } | undefined
+    const session = findSession.get(tokenHash) as
+      | { user_id: string; expires_at: number; restaurant_id: string | null }
+      | undefined
     if (!session) throw new HttpError(401, 'UNAUTHENTICATED', '请先登录')
-    if (Number(session.expires_at) <= now) {
-      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash)
+    if (Number(session.expires_at) <= Date.now()) {
+      deleteSession.run(tokenHash)
       throw new HttpError(401, 'SESSION_EXPIRED', '登录已过期，请重新登录')
     }
-    const user = db
-      .prepare('SELECT id, restaurant_id, username, password_hash, created_at FROM users WHERE id = ?')
-      .get(session.user_id) as UserRow | undefined
-    if (!user) throw new HttpError(401, 'UNAUTHENTICATED', '请先登录')
+    if (!session.restaurant_id) throw new HttpError(401, 'UNAUTHENTICATED', '请先登录')
+    const member = findMemberRevision.get(session.restaurant_id, session.user_id) as
+      | { revision: number }
+      | undefined
+    if (!member) throw new HttpError(401, 'UNAUTHENTICATED', '请先登录')
+    return {
+      userId: session.user_id,
+      restaurantId: session.restaurant_id,
+      tokenHash,
+      revision: Number(member.revision),
+    }
+  }
+
+  const authenticate = (req: FastifyRequest): AuthContext => {
+    const session = authenticateMember(req)
     const row = db
       .prepare(
         'SELECT id, revision, doc, invite_code, invite_expires_at, created_at, updated_at FROM restaurants WHERE id = ?',
       )
-      .get(user.restaurant_id) as RestaurantRow | undefined
+      .get(session.restaurantId) as RestaurantRow | undefined
     if (!row) throw new HttpError(401, 'UNAUTHENTICATED', '请先登录')
     const doc = parseDoc(row)
-    const member = doc.members.find((item) => item.id === user.id)
+    const member = doc.members.find((item) => item.id === session.userId)
     if (!member) throw new HttpError(401, 'UNAUTHENTICATED', '请先登录')
     return {
-      userId: user.id,
-      restaurantId: user.restaurant_id,
+      userId: session.userId,
+      restaurantId: session.restaurantId,
       actor: pickPerson(member),
-      tokenHash,
+      tokenHash: session.tokenHash,
       row,
     }
   }
@@ -429,8 +474,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
     const username = validateUsername(body.username)
     const password = validatePassword(body.password)
-    const chefName = optionalName(body.name, DEFAULT_CHEF_NAME, '昵称', 40)
-    const restaurantName = optionalName(body.restaurant, DEFAULT_RESTAURANT_NAME, '餐厅名称', 60)
+    const chefName = optionalName(body.name, DEFAULT_CHEF_NAME, '昵称', MAX_NICKNAME_LENGTH)
+    const restaurantName = optionalName(body.restaurant, DEFAULT_RESTAURANT_NAME, '餐厅名称', MAX_RESTAURANT_NAME_LENGTH)
 
     const passwordHash = await hashPassword(password)
     const nowMs = Date.now()
@@ -485,7 +530,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const handleJoin = async (reply: FastifyReply, body: Record<string, unknown>): Promise<State> => {
     const username = validateUsername(body.username)
     const password = validatePassword(body.password)
-    const tasterName = optionalName(body.name, DEFAULT_TASTER_NAME, '昵称', 40)
+    const tasterName = optionalName(body.name, DEFAULT_TASTER_NAME, '昵称', MAX_NICKNAME_LENGTH)
     if (typeof body.code !== 'string' || !body.code.trim()) {
       throw new HttpError(400, 'INVALID_INPUT', '请填写邀请码')
     }
@@ -602,8 +647,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   })
 
   app.get('/api/revision', async (req) => {
-    const auth = authenticate(req)
-    return { revision: Number(auth.row.revision) }
+    const auth = authenticateMember(req)
+    return { revision: auth.revision }
   })
 
   app.post(
@@ -781,24 +826,22 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   )
 
   app.get('/api/photo/:id', async (req, reply) => {
-    const auth = authenticate(req)
+    const auth = authenticateMember(req)
     const params = req.params as { id: string }
     const id = params.id
     if (typeof id !== 'string' || id.length > 100) {
       throw new HttpError(404, 'PHOTO_NOT_FOUND', '图片不存在')
     }
-    const row = db
-      .prepare('SELECT restaurant_id, mime, bytes, thumb FROM photos WHERE id = ?')
-      .get(id) as
-      | { restaurant_id: string; mime: string; bytes: Uint8Array; thumb: Uint8Array }
+    const query = req.query as { size?: string } | undefined
+    const statement = query?.size === 'thumb' ? findPhotoThumb : findPhotoBytes
+    const row = statement.get(id) as
+      | { restaurant_id: string; mime: string; data: Uint8Array }
       | undefined
     if (!row) throw new HttpError(404, 'PHOTO_NOT_FOUND', '图片不存在')
     if (row.restaurant_id !== auth.restaurantId) {
       throw new HttpError(403, 'FORBIDDEN', '无权查看该图片')
     }
-    const query = req.query as { size?: string } | undefined
-    const data = query?.size === 'thumb' ? row.thumb : row.bytes
-    const body = Buffer.from(data)
+    const body = Buffer.from(row.data)
     reply.header('Content-Type', row.mime || 'image/jpeg')
     reply.header('Content-Length', String(body.length))
     return reply.send(body)

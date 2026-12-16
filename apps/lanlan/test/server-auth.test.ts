@@ -182,7 +182,8 @@ describe('config 与开店码', () => {
     const rawCookie = rawCookieHeader(res)
     expect(rawCookie).toContain('HttpOnly')
     expect(rawCookie).toContain('SameSite=Lax')
-    expect(rawCookie).toContain('Path=/')
+    expect(rawCookie).toContain('Path=/api/')
+    expect(rawCookie).not.toContain('Path=/;')
     expect(rawCookie).not.toContain('Secure')
     expect(state.id).toMatch(/^r_/)
     expect(state.name).toBe('兰兰餐厅')
@@ -241,6 +242,44 @@ describe('config 与开店码', () => {
     const dupLogin = await postJson(app, '/api/auth', { action: 'login', username: 'CHEF_CASE', password: 'password123' })
     expect(dupLogin.statusCode).toBe(200)
   })
+
+  it('注册昵称上限 30、餐厅名上限 40，超出返回 400', async () => {
+    const { app } = await openApp()
+    const nameTooLong = await postJson(app, '/api/auth', {
+      action: 'create',
+      username: 'chef_namemax',
+      password: 'password123',
+      name: '名'.repeat(31),
+    })
+    expect(nameTooLong.statusCode).toBe(400)
+    expect(nameTooLong.json().error).toBe('INVALID_INPUT')
+    const restaurantTooLong = await postJson(app, '/api/auth', {
+      action: 'create',
+      username: 'chef_namemax',
+      password: 'password123',
+      restaurant: '店'.repeat(41),
+    })
+    expect(restaurantTooLong.statusCode).toBe(400)
+    expect(restaurantTooLong.json().error).toBe('INVALID_INPUT')
+
+    const chef = await createChef(app, 'chef_namemax', 'password123', {
+      name: '名'.repeat(30),
+      restaurant: '店'.repeat(40),
+    })
+    expect(chef.state.me.name).toBe('名'.repeat(30))
+    expect(chef.state.name).toBe('店'.repeat(40))
+
+    const tasterNameTooLong = await joinTaster(app, 'taster_namemax', chef.state.invite.code, 'password123', {
+      name: '兰'.repeat(31),
+    })
+    expect(tasterNameTooLong.res.statusCode).toBe(400)
+    expect(tasterNameTooLong.res.json().error).toBe('INVALID_INPUT')
+    const taster = await joinTaster(app, 'taster_namemax', chef.state.invite.code, 'password123', {
+      name: '兰'.repeat(30),
+    })
+    expect(taster.res.statusCode).toBe(200)
+    expect(taster.state.me.name).toBe('兰'.repeat(30))
+  })
 })
 
 describe('口令、会话与注销', () => {
@@ -289,6 +328,7 @@ describe('口令、会话与注销', () => {
     expect(logout.statusCode).toBe(200)
     expect(logout.json()).toEqual({ ok: true })
     expect(rawCookieHeader(logout)).toContain('Max-Age=0')
+    expect(rawCookieHeader(logout)).toContain('Path=/api/')
 
     const afterLogout = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
     expect(afterLogout.statusCode).toBe(401)
@@ -362,6 +402,47 @@ describe('口令、会话与注销', () => {
     const persistedSession = await app2.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
     expect(persistedSession.statusCode).toBe(200)
     expect(persistedSession.json().id).toBe(chef.state.id)
+  })
+
+  it('/api/revision 轻量鉴权不解析整本餐厅文档，但仍校验有效成员与所属门店', async () => {
+    const { app, dbPath } = await openApp()
+    const chef = await createChef(app, 'chef_rev')
+    const taster = await joinTaster(app, 'taster_rev', chef.state.invite.code)
+    const other = await createChef(app, 'chef_rev_other')
+
+    const parseSpy = vi.spyOn(JSON, 'parse')
+    try {
+      const rev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: taster.cookie } })
+      expect(rev.statusCode).toBe(200)
+      expect(rev.json()).toEqual({ revision: 1 })
+      expect(
+        parseSpy.mock.calls.some(([text]) => typeof text === 'string' && text.includes('"favorites"')),
+      ).toBe(false)
+    } finally {
+      parseSpy.mockRestore()
+    }
+
+    // 从餐厅文档移除成员但保留 users/sessions 行：仍按无效成员返回 401
+    const db = new DatabaseSync(dbPath)
+    const row = db.prepare('SELECT doc FROM restaurants WHERE id = ?').get(chef.state.id) as { doc: string }
+    const doc = JSON.parse(row.doc)
+    doc.members = doc.members.filter((m: { id: string }) => m.id !== taster.state.me.id)
+    db.prepare('UPDATE restaurants SET doc = ? WHERE id = ?').run(JSON.stringify(doc), chef.state.id)
+    const removedRev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: taster.cookie } })
+    expect(removedRev.statusCode).toBe(401)
+    expect(removedRev.json().error).toBe('UNAUTHENTICATED')
+    const removedState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: taster.cookie } })
+    expect(removedState.statusCode).toBe(401)
+
+    // 账号指向另一家店但并非该店成员：不能只凭客户端 id 或门店归属通过
+    db.prepare('UPDATE users SET restaurant_id = ? WHERE username = ?').run(other.state.id, 'taster_rev')
+    db.close()
+    const movedRev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: taster.cookie } })
+    expect(movedRev.statusCode).toBe(401)
+    expect(movedRev.json().error).toBe('UNAUTHENTICATED')
+    const chefRev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: chef.cookie } })
+    expect(chefRev.statusCode).toBe(200)
+    expect(chefRev.json()).toEqual({ revision: 1 })
   })
 })
 

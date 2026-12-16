@@ -140,7 +140,11 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     expect(fullRes.statusCode).toBe(200)
     expect(fullRes.headers['content-type']).toBe('image/jpeg')
     expect(fullRes.headers['x-content-type-options']).toBe('nosniff')
-    expect(String(fullRes.headers['cache-control'])).toContain('private')
+    expect(String(fullRes.headers['cache-control'])).toBe('private, no-store')
+    expect(fullRes.headers['vary']).toBeUndefined()
+    expect(fullRes.headers['x-frame-options']).toBe('DENY')
+    expect(fullRes.headers['cross-origin-resource-policy']).toBe('same-origin')
+    expect(String(fullRes.headers['content-security-policy'])).toContain("frame-ancestors 'none'")
     const fullMeta = await sharp(fullRes.rawPayload).metadata()
     expect(fullMeta.format).toBe('jpeg')
     expect(fullMeta.width).toBe(800)
@@ -249,6 +253,62 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     expect(unauth.statusCode).toBe(401)
   })
 
+  it('图片读取轻量鉴权不解析整本文档且按需取原片/缩略图；成员失效或跨店不可读', async () => {
+    const { app, dbPath } = await openApp()
+    const chef = await createChef(app, 'chef_light')
+    const taster = await joinTaster(app, 'taster_light', chef.state.invite.code)
+    const other = await createChef(app, 'chef_light_other')
+    const image = await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 80, g: 120, b: 60 } } })
+      .jpeg()
+      .toBuffer()
+    const up = await uploadImage(app, chef.cookie, image)
+    expect(up.statusCode).toBe(200)
+    const id = up.json().id
+
+    const parseSpy = vi.spyOn(JSON, 'parse')
+    try {
+      const full = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: taster.cookie } })
+      const thumb = await app.inject({
+        method: 'GET',
+        url: `/api/photo/${id}?size=thumb`,
+        headers: { cookie: taster.cookie },
+      })
+      expect(full.statusCode).toBe(200)
+      expect(thumb.statusCode).toBe(200)
+      expect(full.headers['content-length']).toBe(String(full.rawPayload.length))
+      expect(thumb.headers['content-length']).toBe(String(thumb.rawPayload.length))
+      expect(thumb.rawPayload.length).toBeLessThan(full.rawPayload.length)
+      expect(thumb.headers['cache-control']).toBe('private, no-store')
+      expect(
+        parseSpy.mock.calls.some(([text]) => typeof text === 'string' && text.includes('"favorites"')),
+      ).toBe(false)
+    } finally {
+      parseSpy.mockRestore()
+    }
+
+    const db = new DatabaseSync(dbPath)
+    const stored = db.prepare('SELECT doc FROM restaurants WHERE id = ?').get(chef.state.id) as { doc: string }
+    const doc = JSON.parse(stored.doc)
+    doc.members = doc.members.filter((m: { id: string }) => m.id !== taster.state.me.id)
+    db.prepare('UPDATE restaurants SET doc = ? WHERE id = ?').run(JSON.stringify(doc), chef.state.id)
+    const removed = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: taster.cookie } })
+    expect(removed.statusCode).toBe(401)
+    expect(removed.json().error).toBe('UNAUTHENTICATED')
+    const removedThumb = await app.inject({
+      method: 'GET',
+      url: `/api/photo/${id}?size=thumb`,
+      headers: { cookie: taster.cookie },
+    })
+    expect(removedThumb.statusCode).toBe(401)
+
+    db.prepare('UPDATE users SET restaurant_id = ? WHERE username = ?').run(other.state.id, 'taster_light')
+    db.close()
+    const moved = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: taster.cookie } })
+    expect(moved.statusCode).toBe(401)
+    const chefRead = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: chef.cookie } })
+    expect(chefRead.statusCode).toBe(200)
+  })
+
   it('图片仅本店可读：跨店 403、未知 404、未登录 401、注销后不可读', async () => {
     const { app } = await openApp()
     const chefA = await createChef(app, 'chef_priv_a')
@@ -289,12 +349,30 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     fs.mkdirSync(path.join(distDir, 'assets'), { recursive: true })
     fs.writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><div id="lanlan-app">LANLAN_INDEX</div>')
     fs.writeFileSync(path.join(distDir, 'assets', 'app.js'), 'console.log("lanlan-asset")')
+    fs.writeFileSync(
+      path.join(distDir, 'manifest.webmanifest'),
+      JSON.stringify({ name: '兰兰餐厅', display: 'standalone' }),
+    )
     const { app } = await openApp({ distDir })
 
     const index = await app.inject({ method: 'GET', url: '/' })
     expect(index.statusCode).toBe(200)
     expect(index.headers['content-type']).toContain('text/html')
     expect(index.body).toContain('LANLAN_INDEX')
+    const csp = String(index.headers['content-security-policy'])
+    expect(csp).toContain("default-src 'self'")
+    expect(csp).toContain("script-src 'self'")
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'")
+    expect(csp).toContain("img-src 'self' data: blob:")
+    expect(csp).toContain("manifest-src 'self'")
+    expect(csp).toContain("object-src 'none'")
+    expect(csp).toContain("frame-ancestors 'none'")
+    expect(index.headers['x-frame-options']).toBe('DENY')
+    expect(index.headers['cross-origin-resource-policy']).toBe('same-origin')
+
+    const manifest = await app.inject({ method: 'GET', url: '/manifest.webmanifest' })
+    expect(manifest.statusCode).toBe(200)
+    expect(manifest.body).toContain('兰兰餐厅')
 
     const asset = await app.inject({ method: 'GET', url: '/assets/app.js' })
     expect(asset.statusCode).toBe(200)
@@ -365,6 +443,9 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     expect(state.headers['x-content-type-options']).toBe('nosniff')
     expect(state.headers['cache-control']).toBe('no-store')
     expect(state.headers['referrer-policy']).toBe('same-origin')
+    expect(String(state.headers['content-security-policy'])).toContain("frame-ancestors 'none'")
+    expect(state.headers['x-frame-options']).toBe('DENY')
+    expect(state.headers['cross-origin-resource-policy']).toBe('same-origin')
     const stateBody = JSON.stringify(state.json())
     expect(stateBody).not.toContain('password')
     expect(stateBody).not.toContain('scrypt')

@@ -9,6 +9,7 @@ const scryptAsync = promisify(scryptCallback) as (
 ) => Promise<Buffer>
 
 export const SESSION_COOKIE = 'lanlan_session'
+export const SESSION_COOKIE_PATH = '/api/'
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 const SCRYPT_N = 16384
@@ -111,7 +112,7 @@ export function parseCookies(header: string | undefined): Record<string, string>
 export function serializeSessionCookie(token: string, secure: boolean): string {
   const parts = [
     `${SESSION_COOKIE}=${token}`,
-    'Path=/',
+    `Path=${SESSION_COOKIE_PATH}`,
     'HttpOnly',
     'SameSite=Lax',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
@@ -121,7 +122,7 @@ export function serializeSessionCookie(token: string, secure: boolean): string {
 }
 
 export function serializeClearSessionCookie(secure: boolean): string {
-  const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0']
+  const parts = [`${SESSION_COOKIE}=`, `Path=${SESSION_COOKIE_PATH}`, 'HttpOnly', 'SameSite=Lax', 'Max-Age=0']
   if (secure) parts.push('Secure')
   return parts.join('; ')
 }
