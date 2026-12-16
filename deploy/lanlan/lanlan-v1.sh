@@ -2,7 +2,7 @@
 # 兰兰餐厅 V1.0 Linux 独立体验环境安装/回滚（Ubuntu 普通用户，systemd --user）
 # 仅操作 $HOME/lanlan-v1 与 ~/.config/systemd/user/lanlan-v1.service；不改库内容、不联网。
 set -euo pipefail
-umask 022
+umask 077
 
 SERVICE="lanlan-v1.service"
 HOST="127.0.0.1"
@@ -76,6 +76,8 @@ After=network.target
 
 [Service]
 Type=simple
+UMask=0077
+NoNewPrivileges=true
 WorkingDirectory=$ROOT/current/apps/lanlan
 EnvironmentFile=$RUNTIME_ENV
 ExecStart=/usr/bin/env LANLAN_HOST=$HOST LANLAN_PORT=$PORT LANLAN_DB=$DB LANLAN_SECURE_COOKIE=true $NODE --import tsx server/start.ts
@@ -220,7 +222,7 @@ is_allowed_member() {
   esac
   case "$p" in
     .revision|apps|apps/lanlan|packages|node_modules) return 0 ;;
-    apps/lanlan/contract.ts|apps/lanlan/package.json) return 0 ;;
+    apps/lanlan/contract.ts|apps/lanlan/package.json|apps/lanlan/shared|apps/lanlan/shared/foods.ts|apps/lanlan/shared/energy.ts) return 0 ;;
     apps/lanlan/dist|apps/lanlan/dist/*|apps/lanlan/server|apps/lanlan/server/*) return 0 ;;
     packages/shared|packages/shared/*|packages/meal-engine|packages/meal-engine/*|packages/shopping-engine|packages/shopping-engine/*) return 0 ;;
     node_modules/*) return 0 ;;
@@ -413,7 +415,8 @@ undo_first_install() {
 }
 
 restore_old() {
-  local old_target="$1" old_rev="$2" old_dir="$RELEASES/$old_rev"
+  local old_target="$1" old_rev="$2" old_dir
+  old_dir="$RELEASES/$old_rev"
   log "恢复原指针 releases/$old_rev 并重启原服务"
   if ! point_current "$old_target"; then
     log "严重: 无法恢复 current 软链到 $old_target"
@@ -429,6 +432,7 @@ restore_old() {
     log "已恢复原指针并验证原服务: $old_rev"
   else
     log "警告: 原指针已恢复，但原服务健康/静态校验未通过"
+    return 1
   fi
   return 0
 }

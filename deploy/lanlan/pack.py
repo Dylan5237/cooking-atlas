@@ -5,7 +5,7 @@ Usage:
   python deploy/lanlan/pack.py --deps <linux-deps dir> --output <new .tar.gz>
 
 The archive contains only whitelisted relative paths accepted by lanlan-v1.sh:
-  .revision, apps/lanlan/{dist,server,contract.ts,package.json},
+  .revision, apps/lanlan/{dist,server,shared,contract.ts,package.json},
   packages/{shared,meal-engine,shopping-engine}, node_modules.
 
 Sources:
@@ -40,6 +40,7 @@ REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 WORKSPACE_PACKAGES = ("shared", "meal-engine", "shopping-engine")
 SELECTED_SOURCE_PATHS = (
     "apps/lanlan/server",
+    "apps/lanlan/shared",
     "apps/lanlan/contract.ts",
     "apps/lanlan/package.json",
     "packages/shared",
@@ -223,6 +224,9 @@ def is_allowed_member(rel: str) -> bool:
         "apps/lanlan/package.json",
         "apps/lanlan/dist",
         "apps/lanlan/server",
+        "apps/lanlan/shared",
+        "apps/lanlan/shared/foods.ts",
+        "apps/lanlan/shared/energy.ts",
         "packages/shared",
         "packages/meal-engine",
         "packages/shopping-engine",
@@ -534,10 +538,7 @@ def add_tar_entry(tf: tarfile.TarFile, name: str, size: int, mode: int, mtime: i
     info.uname = ""
     info.gname = ""
     info.type = tarfile.DIRTYPE if is_dir else tarfile.REGTYPE
-    if is_dir:
-        tf.addfile(info)
-    else:
-        tf.addfile(info)
+    tf.addfile(info)
 
 
 def write_archive(
