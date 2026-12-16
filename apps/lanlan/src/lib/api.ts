@@ -8,6 +8,8 @@ import type {
   State,
 } from '../../contract'
 
+const API_BASE = '/lanlan-api'
+
 export class ApiError extends Error {
   status: number
   code: string
@@ -34,7 +36,7 @@ export function setExpectedMemberId(memberId: string | null): void {
 }
 
 function memberHeaders(path: string): Record<string, string> {
-  if (!expectedMemberId || path === '/api/auth' || path === '/api/config') return {}
+  if (!expectedMemberId || path === `${API_BASE}/auth` || path === `${API_BASE}/config`) return {}
   return { [MEMBER_HEADER]: expectedMemberId }
 }
 
@@ -149,7 +151,7 @@ export function createRequestId(): string {
 
 export function photoUrl(id: string, size?: 'thumb'): string {
   const encoded = encodeURIComponent(id)
-  return size === 'thumb' ? `/api/photo/${encoded}?size=thumb` : `/api/photo/${encoded}`
+  return size === 'thumb' ? `${API_BASE}/photo/${encoded}?size=thumb` : `${API_BASE}/photo/${encoded}`
 }
 
 async function parseErrorResponse(res: Response): Promise<ApiError> {
@@ -220,31 +222,31 @@ async function requestJson<T>(
 }
 
 export async function getConfig(): Promise<{ setupRequired: boolean }> {
-  return requestJson<{ setupRequired: boolean }>('/api/config', { method: 'GET' })
+  return requestJson<{ setupRequired: boolean }>(`${API_BASE}/config`, { method: 'GET' })
 }
 
 export async function authenticate(input: AuthInput): Promise<State> {
-  return requestJson<State>('/api/auth', { method: 'POST', body: input })
+  return requestJson<State>(`${API_BASE}/auth`, { method: 'POST', body: input })
 }
 
 export async function logout(): Promise<{ ok: true }> {
-  return requestJson<{ ok: true }>('/api/logout', { method: 'POST', body: {} })
+  return requestJson<{ ok: true }>(`${API_BASE}/logout`, { method: 'POST', body: {} })
 }
 
 export async function fetchState(signal?: AbortSignal): Promise<State> {
-  return requestJson<State>('/api/state', { method: 'GET', signal })
+  return requestJson<State>(`${API_BASE}/state`, { method: 'GET', signal })
 }
 
 export async function fetchRevision(signal?: AbortSignal): Promise<{ revision: number }> {
-  return requestJson<{ revision: number }>('/api/revision', { method: 'GET', signal })
+  return requestJson<{ revision: number }>(`${API_BASE}/revision`, { method: 'GET', signal })
 }
 
 export async function sendCommand(mutation: Mutation): Promise<State> {
-  return requestJson<State>('/api/command', { method: 'POST', body: mutation })
+  return requestJson<State>(`${API_BASE}/command`, { method: 'POST', body: mutation })
 }
 
 export async function callAi(input: AiInput, signal?: AbortSignal): Promise<AiResult> {
-  return requestJson<AiResult>('/api/ai', {
+  return requestJson<AiResult>(`${API_BASE}/ai`, {
     method: 'POST',
     body: input,
     signal,
@@ -320,12 +322,12 @@ export async function uploadPhoto(file: File): Promise<{ id: string }> {
     network: '照片上传失败，请检查网络后重试',
   }
   try {
-    const res = await fetch('/api/photo', {
+    const res = await fetch(`${API_BASE}/photo`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
         'X-Lanlan': '1',
-        ...memberHeaders('/api/photo'),
+        ...memberHeaders(`${API_BASE}/photo`),
       },
       body: form,
       signal: timeout.signal,
@@ -350,10 +352,10 @@ export async function exportRestaurantJson(filenamePrefix: string): Promise<void
   }
   let blob: Blob
   try {
-    const res = await fetch('/api/export', {
+    const res = await fetch(`${API_BASE}/export`, {
       method: 'GET',
       credentials: 'same-origin',
-      headers: memberHeaders('/api/export'),
+      headers: memberHeaders(`${API_BASE}/export`),
       signal: timeout.signal,
     })
     if (!res.ok) {

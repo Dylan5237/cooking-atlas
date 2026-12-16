@@ -55,13 +55,13 @@ function postJson(app: FastifyInstance, url: string, payload: unknown, cookie?: 
 }
 
 async function createChef(app: FastifyInstance, username: string) {
-  const res = await postJson(app, '/api/auth', { action: 'create', username, password: 'password123' })
+  const res = await postJson(app, '/lanlan-api/auth', { action: 'create', username, password: 'password123' })
   expect(res.statusCode).toBe(200)
   return { cookie: cookieOf(res), state: res.json() }
 }
 
 async function joinTaster(app: FastifyInstance, username: string, code: string) {
-  const res = await postJson(app, '/api/auth', { action: 'join', username, password: 'password123', code })
+  const res = await postJson(app, '/lanlan-api/auth', { action: 'join', username, password: 'password123', code })
   expect(res.statusCode).toBe(200)
   return { cookie: cookieOf(res), state: res.json() }
 }
@@ -75,12 +75,12 @@ async function uploadPart(
   for (const part of parts) {
     form.append(part.field, new Blob([new Uint8Array(part.bytes)], { type: part.type }), part.filename)
   }
-  const request = new Request('http://localhost/api/photo', { method: 'POST', body: form })
+  const request = new Request('http://localhost/lanlan-api/photo', { method: 'POST', body: form })
   const payload = Buffer.from(await request.arrayBuffer())
   const contentType = request.headers.get('content-type') || 'multipart/form-data'
   return app.inject({
     method: 'POST',
-    url: '/api/photo',
+    url: '/lanlan-api/photo',
     payload,
     headers: {
       'content-type': contentType,
@@ -136,7 +136,7 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     const id = upload.json().id
     expect(id).toMatch(/^ph_/)
 
-    const fullRes = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: taster.cookie } })
+    const fullRes = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: taster.cookie } })
     expect(fullRes.statusCode).toBe(200)
     expect(fullRes.headers['content-type']).toBe('image/jpeg')
     expect(fullRes.headers['x-content-type-options']).toBe('nosniff')
@@ -154,7 +154,7 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     expect(fullMeta.icc).toBeUndefined()
     expect(fullMeta.hasProfile).toBe(false)
 
-    const thumbRes = await app.inject({ method: 'GET', url: `/api/photo/${id}?size=thumb`, headers: { cookie: chef.cookie } })
+    const thumbRes = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}?size=thumb`, headers: { cookie: chef.cookie } })
     expect(thumbRes.statusCode).toBe(200)
     const thumbMeta = await sharp(thumbRes.rawPayload).metadata()
     expect(thumbMeta.format).toBe('jpeg')
@@ -163,7 +163,7 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     expect(thumbMeta.exif).toBeUndefined()
     expect(thumbRes.rawPayload.length).toBeLessThan(fullRes.rawPayload.length)
 
-    const otherSize = await app.inject({ method: 'GET', url: `/api/photo/${id}?size=large`, headers: { cookie: chef.cookie } })
+    const otherSize = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}?size=large`, headers: { cookie: chef.cookie } })
     expect(otherSize.statusCode).toBe(200)
     expect(otherSize.rawPayload.equals(fullRes.rawPayload)).toBe(true)
 
@@ -187,7 +187,7 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
       .toBuffer()
     const pngUp = await uploadImage(app, taster.cookie, png, 'a.png', 'image/png')
     expect(pngUp.statusCode).toBe(200)
-    const pngOut = await app.inject({ method: 'GET', url: `/api/photo/${pngUp.json().id}`, headers: { cookie: chef.cookie } })
+    const pngOut = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${pngUp.json().id}`, headers: { cookie: chef.cookie } })
     expect(pngOut.statusCode).toBe(200)
     expect(pngOut.headers['content-type']).toBe('image/jpeg')
     const pngMeta = await sharp(pngOut.rawPayload).metadata()
@@ -199,7 +199,7 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
       .toBuffer()
     const webpUp = await uploadImage(app, chef.cookie, webp, 'a.webp', 'image/webp')
     expect(webpUp.statusCode).toBe(200)
-    const webpOut = await app.inject({ method: 'GET', url: `/api/photo/${webpUp.json().id}`, headers: { cookie: chef.cookie } })
+    const webpOut = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${webpUp.json().id}`, headers: { cookie: chef.cookie } })
     expect(webpOut.statusCode).toBe(200)
     expect((await sharp(webpOut.rawPayload).metadata()).format).toBe('jpeg')
   })
@@ -245,7 +245,7 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     expect(wrongField.statusCode).toBe(400)
     expect(wrongField.json().error).toBe('INVALID_UPLOAD')
 
-    const notMultipart = await postJson(app, '/api/photo', { file: 'x' }, chef.cookie)
+    const notMultipart = await postJson(app, '/lanlan-api/photo', { file: 'x' }, chef.cookie)
     expect(notMultipart.statusCode).toBe(415)
     expect(notMultipart.json().error).toBe('UNSUPPORTED_MEDIA_TYPE')
 
@@ -267,10 +267,10 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
 
     const parseSpy = vi.spyOn(JSON, 'parse')
     try {
-      const full = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: taster.cookie } })
+      const full = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: taster.cookie } })
       const thumb = await app.inject({
         method: 'GET',
-        url: `/api/photo/${id}?size=thumb`,
+        url: `/lanlan-api/photo/${id}?size=thumb`,
         headers: { cookie: taster.cookie },
       })
       expect(full.statusCode).toBe(200)
@@ -291,21 +291,21 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     const doc = JSON.parse(stored.doc)
     doc.members = doc.members.filter((m: { id: string }) => m.id !== taster.state.me.id)
     db.prepare('UPDATE restaurants SET doc = ? WHERE id = ?').run(JSON.stringify(doc), chef.state.id)
-    const removed = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: taster.cookie } })
+    const removed = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: taster.cookie } })
     expect(removed.statusCode).toBe(401)
     expect(removed.json().error).toBe('UNAUTHENTICATED')
     const removedThumb = await app.inject({
       method: 'GET',
-      url: `/api/photo/${id}?size=thumb`,
+      url: `/lanlan-api/photo/${id}?size=thumb`,
       headers: { cookie: taster.cookie },
     })
     expect(removedThumb.statusCode).toBe(401)
 
     db.prepare('UPDATE users SET restaurant_id = ? WHERE username = ?').run(other.state.id, 'taster_light')
     db.close()
-    const moved = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: taster.cookie } })
+    const moved = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: taster.cookie } })
     expect(moved.statusCode).toBe(401)
-    const chefRead = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: chef.cookie } })
+    const chefRead = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: chef.cookie } })
     expect(chefRead.statusCode).toBe(200)
   })
 
@@ -321,24 +321,24 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     expect(up.statusCode).toBe(200)
     const id = up.json().id
 
-    const sameStore = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: tasterA.cookie } })
+    const sameStore = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: tasterA.cookie } })
     expect(sameStore.statusCode).toBe(200)
 
-    const cross = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: chefB.cookie } })
+    const cross = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: chefB.cookie } })
     expect(cross.statusCode).toBe(403)
     expect(cross.json().error).toBe('FORBIDDEN')
-    const crossThumb = await app.inject({ method: 'GET', url: `/api/photo/${id}?size=thumb`, headers: { cookie: chefB.cookie } })
+    const crossThumb = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}?size=thumb`, headers: { cookie: chefB.cookie } })
     expect(crossThumb.statusCode).toBe(403)
 
-    const unknown = await app.inject({ method: 'GET', url: '/api/photo/ph_does_not_exist', headers: { cookie: chefB.cookie } })
+    const unknown = await app.inject({ method: 'GET', url: '/lanlan-api/photo/ph_does_not_exist', headers: { cookie: chefB.cookie } })
     expect(unknown.statusCode).toBe(404)
     expect(unknown.json().error).toBe('PHOTO_NOT_FOUND')
 
-    const noAuth = await app.inject({ method: 'GET', url: `/api/photo/${id}` })
+    const noAuth = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}` })
     expect(noAuth.statusCode).toBe(401)
 
-    await postJson(app, '/api/logout', {}, chefA.cookie)
-    const afterLogout = await app.inject({ method: 'GET', url: `/api/photo/${id}`, headers: { cookie: chefA.cookie } })
+    await postJson(app, '/lanlan-api/logout', {}, chefA.cookie)
+    const afterLogout = await app.inject({ method: 'GET', url: `/lanlan-api/photo/${id}`, headers: { cookie: chefA.cookie } })
     expect(afterLogout.statusCode).toBe(401)
   })
 })
@@ -386,10 +386,14 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     expect(missingAsset.statusCode).toBe(404)
     expect(missingAsset.body).not.toContain('LANLAN_INDEX')
 
-    const unknownApi = await app.inject({ method: 'GET', url: '/api/not-a-real-route' })
+    const unknownApi = await app.inject({ method: 'GET', url: '/lanlan-api/not-a-real-route' })
     expect(unknownApi.statusCode).toBe(404)
     expect(unknownApi.json()).toEqual({ error: 'NOT_FOUND', message: '接口不存在' })
     expect(unknownApi.headers['cache-control']).toBe('no-store')
+
+    const legacyApi = await app.inject({ method: 'GET', url: '/api/config' })
+    expect(legacyApi.statusCode).toBe(404)
+    expect(legacyApi.body).not.toContain('LANLAN_INDEX')
 
     for (const url of ['/../package.json', '/..%2fpackage.json', '/assets/..%2f..%2fpackage.json']) {
       const traversal = await app.inject({ method: 'GET', url })
@@ -410,7 +414,7 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     const results: LightMyRequestResponse[] = []
     for (let i = 0; i < 21; i += 1) {
       results.push(
-        await postJson(app, '/api/auth', { action: 'noop', username: 'aaa', password: 'password123' }),
+        await postJson(app, '/lanlan-api/auth', { action: 'noop', username: 'aaa', password: 'password123' }),
       )
     }
     expect(results.slice(0, 20).every((r) => r.statusCode === 400)).toBe(true)
@@ -422,14 +426,14 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     const bigPayload = JSON.stringify({ action: 'create', username: 'chef_big', password: 'password123', pad: 'x'.repeat(1024 * 1024 + 10) })
     const big = await fresh.app.inject({
       method: 'POST',
-      url: '/api/auth',
+      url: '/lanlan-api/auth',
       payload: bigPayload,
       headers: { 'content-type': 'application/json', 'x-lanlan': '1' },
     })
     expect(big.statusCode).toBe(413)
     expect(big.json().error).toBe('PAYLOAD_TOO_LARGE')
 
-    const options = await fresh.app.inject({ method: 'OPTIONS', url: '/api/state' })
+    const options = await fresh.app.inject({ method: 'OPTIONS', url: '/lanlan-api/state' })
     expect(options.statusCode).toBe(403)
     expect(options.json().error).toBe('CROSS_ORIGIN')
   })
@@ -439,7 +443,7 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     const health = await app.inject({ method: 'GET', url: '/health' })
     expect(health.headers['x-content-type-options']).toBe('nosniff')
     const chef = await createChef(app, 'chef_headers')
-    const state = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const state = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(state.headers['x-content-type-options']).toBe('nosniff')
     expect(state.headers['cache-control']).toBe('no-store')
     expect(state.headers['referrer-policy']).toBe('same-origin')

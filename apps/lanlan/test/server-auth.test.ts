@@ -99,7 +99,7 @@ async function createChef(
   password = 'password123',
   extra: Record<string, unknown> = {},
 ) {
-  const res = await postJson(app, '/api/auth', { action: 'create', username, password, ...extra })
+  const res = await postJson(app, '/lanlan-api/auth', { action: 'create', username, password, ...extra })
   expect(res.statusCode).toBe(200)
   const state = res.json()
   return { res, cookie: cookieOf(res), state }
@@ -112,7 +112,7 @@ async function joinTaster(
   password = 'password123',
   extra: Record<string, unknown> = {},
 ) {
-  const res = await postJson(app, '/api/auth', { action: 'join', username, password, code, ...extra })
+  const res = await postJson(app, '/lanlan-api/auth', { action: 'join', username, password, code, ...extra })
   const state = res.statusCode === 200 ? res.json() : undefined
   return { res, cookie: res.statusCode === 200 ? cookieOf(res) : '', state }
 }
@@ -137,33 +137,33 @@ afterAll(() => {
 })
 
 describe('config 与开店码', () => {
-  it('GET /health 与 /api/config 无需登录，setupRequired 只取决于部署者开店码', async () => {
+  it('GET /health 与 /lanlan-api/config 无需登录，setupRequired 只取决于部署者开店码', async () => {
     const { app } = await openApp()
     const health = await app.inject({ method: 'GET', url: '/health' })
     expect(health.statusCode).toBe(200)
     expect(health.json()).toEqual({ ok: true })
-    const cfg = await app.inject({ method: 'GET', url: '/api/config' })
+    const cfg = await app.inject({ method: 'GET', url: '/lanlan-api/config' })
     expect(cfg.statusCode).toBe(200)
     expect(cfg.json()).toEqual({ setupRequired: false })
 
     const secure = await openApp({ setupCode: 'OPEN-SESAME', secureCookie: true })
-    const cfg2 = await secure.app.inject({ method: 'GET', url: '/api/config' })
+    const cfg2 = await secure.app.inject({ method: 'GET', url: '/lanlan-api/config' })
     expect(cfg2.json()).toEqual({ setupRequired: true })
-    const bad = await postJson(secure.app, '/api/auth', {
+    const bad = await postJson(secure.app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_setup',
       password: 'password123',
     })
     expect(bad.statusCode).toBe(403)
     expect(bad.json().error).toBe('SETUP_CODE_INVALID')
-    const wrong = await postJson(secure.app, '/api/auth', {
+    const wrong = await postJson(secure.app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_setup',
       password: 'password123',
       setupCode: 'wrong',
     })
     expect(wrong.statusCode).toBe(403)
-    const ok = await postJson(secure.app, '/api/auth', {
+    const ok = await postJson(secure.app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_setup',
       password: 'password123',
@@ -182,7 +182,8 @@ describe('config 与开店码', () => {
     const rawCookie = rawCookieHeader(res)
     expect(rawCookie).toContain('HttpOnly')
     expect(rawCookie).toContain('SameSite=Lax')
-    expect(rawCookie).toContain('Path=/api/')
+    expect(rawCookie).toContain('Path=/lanlan-api/')
+    expect(rawCookie).not.toContain('Path=/api/')
     expect(rawCookie).not.toContain('Path=/;')
     expect(rawCookie).not.toContain('Secure')
     expect(state.id).toMatch(/^r_/)
@@ -204,7 +205,7 @@ describe('config 与开店码', () => {
     expect(text).not.toContain('Chef_One')
     expect(text).not.toContain('chef_one')
 
-    const stateRes = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie } })
+    const stateRes = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie } })
     expect(stateRes.statusCode).toBe(200)
     const stateBody = stateRes.json()
     expect(stateBody.id).toBe(state.id)
@@ -220,15 +221,15 @@ describe('config 与开店码', () => {
 
   it('账号/口令格式校验与重名冲突', async () => {
     const { app } = await openApp()
-    const shortUser = await postJson(app, '/api/auth', { action: 'create', username: 'ab', password: 'password123' })
+    const shortUser = await postJson(app, '/lanlan-api/auth', { action: 'create', username: 'ab', password: 'password123' })
     expect(shortUser.statusCode).toBe(400)
     expect(shortUser.json().error).toBe('INVALID_USERNAME')
-    const badChars = await postJson(app, '/api/auth', { action: 'create', username: 'abc def', password: 'password123' })
+    const badChars = await postJson(app, '/lanlan-api/auth', { action: 'create', username: 'abc def', password: 'password123' })
     expect(badChars.statusCode).toBe(400)
-    const shortPass = await postJson(app, '/api/auth', { action: 'create', username: 'chef_ok', password: '1234567' })
+    const shortPass = await postJson(app, '/lanlan-api/auth', { action: 'create', username: 'chef_ok', password: '1234567' })
     expect(shortPass.statusCode).toBe(400)
     expect(shortPass.json().error).toBe('INVALID_PASSWORD')
-    const longPass = await postJson(app, '/api/auth', {
+    const longPass = await postJson(app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_ok',
       password: 'x'.repeat(129),
@@ -236,16 +237,16 @@ describe('config 与开店码', () => {
     expect(longPass.statusCode).toBe(400)
 
     await createChef(app, 'Chef_Case')
-    const dup = await postJson(app, '/api/auth', { action: 'create', username: 'chef_case', password: 'password123' })
+    const dup = await postJson(app, '/lanlan-api/auth', { action: 'create', username: 'chef_case', password: 'password123' })
     expect(dup.statusCode).toBe(409)
     expect(dup.json().error).toBe('USERNAME_TAKEN')
-    const dupLogin = await postJson(app, '/api/auth', { action: 'login', username: 'CHEF_CASE', password: 'password123' })
+    const dupLogin = await postJson(app, '/lanlan-api/auth', { action: 'login', username: 'CHEF_CASE', password: 'password123' })
     expect(dupLogin.statusCode).toBe(200)
   })
 
   it('注册昵称上限 30、餐厅名上限 40，超出返回 400', async () => {
     const { app } = await openApp()
-    const nameTooLong = await postJson(app, '/api/auth', {
+    const nameTooLong = await postJson(app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_namemax',
       password: 'password123',
@@ -253,7 +254,7 @@ describe('config 与开店码', () => {
     })
     expect(nameTooLong.statusCode).toBe(400)
     expect(nameTooLong.json().error).toBe('INVALID_INPUT')
-    const restaurantTooLong = await postJson(app, '/api/auth', {
+    const restaurantTooLong = await postJson(app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_namemax',
       password: 'password123',
@@ -324,13 +325,15 @@ describe('口令、会话与注销', () => {
     const expectedHash = createHash('sha256').update(chefToken).digest('hex')
     expect(sessions.some((s) => s.token_hash === expectedHash)).toBe(true)
 
-    const logout = await postJson(app, '/api/logout', {}, chef.cookie)
+    const logout = await postJson(app, '/lanlan-api/logout', {}, chef.cookie)
     expect(logout.statusCode).toBe(200)
     expect(logout.json()).toEqual({ ok: true })
     expect(rawCookieHeader(logout)).toContain('Max-Age=0')
-    expect(rawCookieHeader(logout)).toContain('Path=/api/')
+    expect(rawCookieHeader(logout)).toContain('Path=/lanlan-api/')
+    expect(rawCookieHeader(logout)).not.toContain('Path=/api/')
+    expect(rawCookieHeader(logout)).toContain('HttpOnly')
 
-    const afterLogout = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const afterLogout = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(afterLogout.statusCode).toBe(401)
     const checkDb = new DatabaseSync(dbPath, { readOnly: true })
     const remaining = checkDb.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token_hash = ?').get(expectedHash) as {
@@ -339,21 +342,21 @@ describe('口令、会话与注销', () => {
     checkDb.close()
     expect(remaining.n).toBe(0)
     // 另一成员的会话不受影响
-    const tasterState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: taster.cookie } })
+    const tasterState = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: taster.cookie } })
     expect(tasterState.statusCode).toBe(200)
   })
 
   it('错误口令 401、未登录 401、过期会话失效并被清理', async () => {
     const { app, dbPath } = await openApp()
     const chef = await createChef(app, 'chef_exp')
-    const wrong = await postJson(app, '/api/auth', { action: 'login', username: 'chef_exp', password: 'wrongpass1' })
+    const wrong = await postJson(app, '/lanlan-api/auth', { action: 'login', username: 'chef_exp', password: 'wrongpass1' })
     expect(wrong.statusCode).toBe(401)
     expect(wrong.json().error).toBe('INVALID_CREDENTIALS')
-    const missing = await postJson(app, '/api/auth', { action: 'login', username: 'nobody_here', password: 'password123' })
+    const missing = await postJson(app, '/lanlan-api/auth', { action: 'login', username: 'nobody_here', password: 'password123' })
     expect(missing.statusCode).toBe(401)
     expect(missing.json().error).toBe('INVALID_CREDENTIALS')
 
-    const noCookie = await app.inject({ method: 'GET', url: '/api/state' })
+    const noCookie = await app.inject({ method: 'GET', url: '/lanlan-api/state' })
     expect(noCookie.statusCode).toBe(401)
     expect(noCookie.json().error).toBe('UNAUTHENTICATED')
 
@@ -362,7 +365,7 @@ describe('口令、会话与注销', () => {
     const db = new DatabaseSync(dbPath)
     db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(Date.now() - 1000, tokenHash)
     db.close()
-    const expired = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const expired = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(expired.statusCode).toBe(401)
     expect(expired.json().error).toBe('SESSION_EXPIRED')
     const check = new DatabaseSync(dbPath, { readOnly: true })
@@ -379,14 +382,14 @@ describe('口令、会话与注销', () => {
     const chef = await createChef(app1, 'chef_persist')
     const taster = await joinTaster(app1, 'taster_persist', chef.state.invite.code)
     expect(taster.res.statusCode).toBe(200)
-    const revRes = await app1.inject({ method: 'GET', url: '/api/revision', headers: { cookie: chef.cookie } })
+    const revRes = await app1.inject({ method: 'GET', url: '/lanlan-api/revision', headers: { cookie: chef.cookie } })
     expect(revRes.json()).toEqual({ revision: 1 })
     await app1.close()
     apps.pop()
 
     const app2 = await buildApp({ dbPath })
     apps.push(app2)
-    const relogin = await postJson(app2, '/api/auth', {
+    const relogin = await postJson(app2, '/lanlan-api/auth', {
       action: 'login',
       username: 'taster_persist',
       password: 'password123',
@@ -399,12 +402,12 @@ describe('口令、会话与注销', () => {
     expect(state.invite).toBeNull()
     expect(state.revision).toBe(1)
     // 重启前签发的 cookie 仍有效（会话存库）
-    const persistedSession = await app2.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const persistedSession = await app2.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(persistedSession.statusCode).toBe(200)
     expect(persistedSession.json().id).toBe(chef.state.id)
   })
 
-  it('/api/revision 轻量鉴权不解析整本餐厅文档，但仍校验有效成员与所属门店', async () => {
+  it('/lanlan-api/revision 轻量鉴权不解析整本餐厅文档，但仍校验有效成员与所属门店', async () => {
     const { app, dbPath } = await openApp()
     const chef = await createChef(app, 'chef_rev')
     const taster = await joinTaster(app, 'taster_rev', chef.state.invite.code)
@@ -412,7 +415,7 @@ describe('口令、会话与注销', () => {
 
     const parseSpy = vi.spyOn(JSON, 'parse')
     try {
-      const rev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: taster.cookie } })
+      const rev = await app.inject({ method: 'GET', url: '/lanlan-api/revision', headers: { cookie: taster.cookie } })
       expect(rev.statusCode).toBe(200)
       expect(rev.json()).toEqual({ revision: 1 })
       expect(
@@ -428,19 +431,19 @@ describe('口令、会话与注销', () => {
     const doc = JSON.parse(row.doc)
     doc.members = doc.members.filter((m: { id: string }) => m.id !== taster.state.me.id)
     db.prepare('UPDATE restaurants SET doc = ? WHERE id = ?').run(JSON.stringify(doc), chef.state.id)
-    const removedRev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: taster.cookie } })
+    const removedRev = await app.inject({ method: 'GET', url: '/lanlan-api/revision', headers: { cookie: taster.cookie } })
     expect(removedRev.statusCode).toBe(401)
     expect(removedRev.json().error).toBe('UNAUTHENTICATED')
-    const removedState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: taster.cookie } })
+    const removedState = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: taster.cookie } })
     expect(removedState.statusCode).toBe(401)
 
     // 账号指向另一家店但并非该店成员：不能只凭客户端 id 或门店归属通过
     db.prepare('UPDATE users SET restaurant_id = ? WHERE username = ?').run(other.state.id, 'taster_rev')
     db.close()
-    const movedRev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: taster.cookie } })
+    const movedRev = await app.inject({ method: 'GET', url: '/lanlan-api/revision', headers: { cookie: taster.cookie } })
     expect(movedRev.statusCode).toBe(401)
     expect(movedRev.json().error).toBe('UNAUTHENTICATED')
-    const chefRev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: chef.cookie } })
+    const chefRev = await app.inject({ method: 'GET', url: '/lanlan-api/revision', headers: { cookie: chef.cookie } })
     expect(chefRev.statusCode).toBe(200)
     expect(chefRev.json()).toEqual({ revision: 1 })
   })
@@ -470,7 +473,7 @@ describe('邀请码与双人加入', () => {
     expect(taster.state.favorites[taster.state.me.id]).toEqual([])
     expect(taster.state.favorites[chef.state.me.id]).toEqual([])
 
-    const chefState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const chefState = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(chefState.statusCode).toBe(200)
     const chefNow = chefState.json()
     expect(chefNow.invite).toBeNull()
@@ -485,7 +488,7 @@ describe('邀请码与双人加入', () => {
     // 品鉴官尝试重置邀请码/完成邀请均被拒绝
     const tasterInvite = await postJson(
       app,
-      '/api/command',
+      '/lanlan-api/command',
       { requestId: 'invite-taster', revision: 1, command: { type: 'invite' } },
       taster.cookie,
     )
@@ -495,7 +498,7 @@ describe('邀请码与双人加入', () => {
     // 主厨在已有两人后也不能再发码
     const chefInvite = await postJson(
       app,
-      '/api/command',
+      '/lanlan-api/command',
       { requestId: 'invite-chef-full', revision: 1, command: { type: 'invite' } },
       chef.cookie,
     )
@@ -510,7 +513,7 @@ describe('邀请码与双人加入', () => {
     const oldCode = chef.state.invite.code
     const reset = await postJson(
       app,
-      '/api/command',
+      '/lanlan-api/command',
       { requestId: 'reset-1', revision: 0, command: { type: 'invite' } },
       chef.cookie,
     )
@@ -535,7 +538,7 @@ describe('邀请码与双人加入', () => {
       chef2.state.id,
     )
     db.close()
-    const expiredState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef2.cookie } })
+    const expiredState = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef2.cookie } })
     expect(expiredState.json().invite).toBeNull()
     const expiredJoin = await joinTaster(app, 'taster_late', chef2.state.invite.code)
     expect(expiredJoin.res.statusCode).toBe(400)
@@ -556,19 +559,46 @@ describe('邀请码与双人加入', () => {
     // A 店重置邀请码不影响 B 店可见状态
     const reset = await postJson(
       app,
-      '/api/command',
+      '/lanlan-api/command',
       { requestId: 'iso-reset', revision: 0, command: { type: 'invite' } },
       chefB.cookie,
     )
     expect(reset.statusCode).toBe(200)
     const resetCode = reset.json().invite.code
     expect(resetCode).not.toBe(chefB.state.invite.code)
-    const stateA = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chefA.cookie } })
+    const stateA = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chefA.cookie } })
     expect(stateA.json().invite).toBeNull()
     expect(stateA.json().revision).toBe(1)
 
     const takenJoin = await joinTaster(app, 'taster_iso_a', resetCode)
     expect(takenJoin.res.statusCode).toBe(409)
     expect(takenJoin.res.json().error).toBe('USERNAME_TAKEN')
+  })
+})
+
+describe('API 前缀隔离', () => {
+  it('旧 /api 前缀不再受理，不写库也不下发 Cookie', async () => {
+    const { app, dbPath } = await openApp({ setupCode: 'OPEN-LEGACY' })
+    const oldConfig = await app.inject({ method: 'GET', url: '/api/config' })
+    expect(oldConfig.statusCode).toBe(404)
+    expect(oldConfig.json()).toEqual({ error: 'NOT_FOUND', message: '接口不存在' })
+    const oldAuth = await postJson(app, '/api/auth', {
+      action: 'create',
+      username: 'legacy_chef',
+      password: 'password123',
+      setupCode: 'OPEN-LEGACY',
+    })
+    expect(oldAuth.statusCode).toBe(404)
+    expect(oldAuth.headers['set-cookie']).toBeUndefined()
+    const oldState = await app.inject({ method: 'GET', url: '/api/state' })
+    expect(oldState.statusCode).toBe(404)
+    expect(oldState.headers['set-cookie']).toBeUndefined()
+
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    const counts = db
+      .prepare('SELECT (SELECT COUNT(*) FROM restaurants) AS r, (SELECT COUNT(*) FROM users) AS u')
+      .get() as { r: number; u: number }
+    db.close()
+    expect(counts).toEqual({ r: 0, u: 0 })
   })
 })

@@ -166,17 +166,17 @@ function command(
   revision: number,
   cmd: Record<string, unknown>,
 ) {
-  return postJson(app, '/api/command', { requestId, revision, command: cmd }, cookie)
+  return postJson(app, '/lanlan-api/command', { requestId, revision, command: cmd }, cookie)
 }
 
 async function createChef(app: FastifyInstance, username: string, password = 'password123') {
-  const res = await postJson(app, '/api/auth', { action: 'create', username, password })
+  const res = await postJson(app, '/lanlan-api/auth', { action: 'create', username, password })
   expect(res.statusCode).toBe(200)
   return { res, cookie: cookieOf(res), state: res.json() }
 }
 
 async function joinTaster(app: FastifyInstance, username: string, code: string, password = 'password123') {
-  const res = await postJson(app, '/api/auth', { action: 'join', username, password, code })
+  const res = await postJson(app, '/lanlan-api/auth', { action: 'join', username, password, code })
   expect(res.statusCode).toBe(200)
   return { res, cookie: cookieOf(res), state: res.json() }
 }
@@ -190,12 +190,12 @@ async function tinyImage(): Promise<Buffer> {
 async function uploadPhoto(app: FastifyInstance, cookie: string, bytes: Buffer, filename = 'a.jpg', type = 'image/jpeg') {
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(bytes)], { type }), filename)
-  const req = new Request('http://localhost/api/photo', { method: 'POST', body: form })
+  const req = new Request('http://localhost/lanlan-api/photo', { method: 'POST', body: form })
   const payload = Buffer.from(await req.arrayBuffer())
   const contentType = req.headers.get('content-type') || 'multipart/form-data'
   return app.inject({
     method: 'POST',
-    url: '/api/photo',
+    url: '/lanlan-api/photo',
     payload,
     headers: { ...headers(cookie), 'content-type': contentType },
   })
@@ -230,27 +230,27 @@ describe('写请求防护与输入校验', () => {
 
     const noHeader = await app.inject({
       method: 'POST',
-      url: '/api/command',
+      url: '/lanlan-api/command',
       payload: body,
       headers: { 'content-type': 'application/json', cookie: chef.cookie },
     })
     expect(noHeader.statusCode).toBe(403)
     expect(noHeader.json().error).toBe('CSRF_HEADER')
 
-    const wrongHeader = await postJson(app, '/api/command', body, chef.cookie, { 'x-lanlan': '0' })
+    const wrongHeader = await postJson(app, '/lanlan-api/command', body, chef.cookie, { 'x-lanlan': '0' })
     expect(wrongHeader.statusCode).toBe(403)
 
-    const badOrigin = await postJson(app, '/api/command', body, chef.cookie, { origin: 'http://evil.example' })
+    const badOrigin = await postJson(app, '/lanlan-api/command', body, chef.cookie, { origin: 'http://evil.example' })
     expect(badOrigin.statusCode).toBe(403)
     expect(badOrigin.json().error).toBe('CROSS_ORIGIN')
-    const nullOrigin = await postJson(app, '/api/command', body, chef.cookie, { origin: 'null' })
+    const nullOrigin = await postJson(app, '/lanlan-api/command', body, chef.cookie, { origin: 'null' })
     expect(nullOrigin.statusCode).toBe(403)
-    const crossSite = await postJson(app, '/api/command', body, chef.cookie, { 'sec-fetch-site': 'cross-site' })
+    const crossSite = await postJson(app, '/lanlan-api/command', body, chef.cookie, { 'sec-fetch-site': 'cross-site' })
     expect(crossSite.statusCode).toBe(403)
-    const sameSite = await postJson(app, '/api/command', body, chef.cookie, { 'sec-fetch-site': 'same-site' })
+    const sameSite = await postJson(app, '/lanlan-api/command', body, chef.cookie, { 'sec-fetch-site': 'same-site' })
     expect(sameSite.statusCode).toBe(403)
 
-    const sameOrigin = await postJson(app, '/api/command', body, chef.cookie, {
+    const sameOrigin = await postJson(app, '/lanlan-api/command', body, chef.cookie, {
       host: 'lanlan.test',
       origin: 'http://lanlan.test',
       'sec-fetch-site': 'same-origin',
@@ -261,7 +261,7 @@ describe('写请求防护与输入校验', () => {
 
     const badType = await app.inject({
       method: 'POST',
-      url: '/api/command',
+      url: '/lanlan-api/command',
       payload: JSON.stringify(body),
       headers: { ...headers(chef.cookie), 'content-type': 'text/plain' },
     })
@@ -270,32 +270,32 @@ describe('写请求防护与输入校验', () => {
 
     const malformed = await app.inject({
       method: 'POST',
-      url: '/api/command',
+      url: '/lanlan-api/command',
       payload: '{"requestId":',
       headers: { ...headers(chef.cookie), 'content-type': 'application/json' },
     })
     expect(malformed.statusCode).toBe(400)
     expect(malformed.json().error).toBe('INVALID_JSON')
 
-    const noAuth = await postJson(app, '/api/command', body)
+    const noAuth = await postJson(app, '/lanlan-api/command', body)
     expect(noAuth.statusCode).toBe(401)
 
     const badId = await command(app, chef.cookie, '', 1, { type: 'pantry', items: [] })
     expect(badId.statusCode).toBe(400)
     const badRev = await command(app, chef.cookie, 'r-bad-rev', -1, { type: 'pantry', items: [] })
     expect(badRev.statusCode).toBe(400)
-    const badCmd = await postJson(app, '/api/command', { requestId: 'r-bad-cmd', revision: 1, command: 'x' }, chef.cookie)
+    const badCmd = await postJson(app, '/lanlan-api/command', { requestId: 'r-bad-cmd', revision: 1, command: 'x' }, chef.cookie)
     expect(badCmd.statusCode).toBe(400)
     const logoutNoHeader = await app.inject({
       method: 'POST',
-      url: '/api/logout',
+      url: '/lanlan-api/logout',
       payload: {},
       headers: { 'content-type': 'application/json' },
     })
     expect(logoutNoHeader.statusCode).toBe(403)
     const authNoHeader = await app.inject({
       method: 'POST',
-      url: '/api/auth',
+      url: '/lanlan-api/auth',
       payload: { action: 'login', username: 'chef_guard', password: 'password123' },
       headers: { 'content-type': 'application/json' },
     })
@@ -327,17 +327,17 @@ describe('命令执行、版本与权限', () => {
     expect(stale.statusCode).toBe(409)
     expect(stale.json().error).toBe('REVISION_CONFLICT')
     expect(mockState.calls).toHaveLength(2)
-    const current = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const current = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(current.json().revision).toBe(2)
     expect(current.json().pantry).toEqual(['鸡蛋', '番茄'])
-    const rev = await app.inject({ method: 'GET', url: '/api/revision', headers: { cookie: chef.cookie } })
+    const rev = await app.inject({ method: 'GET', url: '/lanlan-api/revision', headers: { cookie: chef.cookie } })
     expect(rev.json()).toEqual({ revision: 2 })
 
     // 领域抛错的事务回滚：内存中已改字段不落库
     const mutateThrow = await command(app, chef.cookie, 'cmd-mt', 2, { type: 'mutate-then-throw' })
     expect(mutateThrow.statusCode).toBe(400)
     expect(mutateThrow.json()).toEqual({ error: 'MUTATE_FAIL', message: '事务内失败' })
-    const afterRollback = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const afterRollback = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(afterRollback.json().name).toBe('兰兰餐厅')
     expect(afterRollback.json().revision).toBe(2)
 
@@ -365,7 +365,7 @@ describe('命令执行、版本与权限', () => {
     expect(boom.body).not.toContain('/secret/path.sqlite')
     expect(boom.body).not.toMatch(/at\s+\w+/)
 
-    const state = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const state = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(state.json().revision).toBe(0)
   })
 
@@ -447,13 +447,13 @@ describe('幂等、重放与并发', () => {
     const taster = await joinTaster(app, 'taster_idem', chef.state.invite.code)
     // 加入后 revision=1
     const mutation = { requestId: 'same-1', revision: 1, command: { type: 'profile', name: '阿兰', avatar: null } }
-    const first = await postJson(app, '/api/command', mutation, chef.cookie)
+    const first = await postJson(app, '/lanlan-api/command', mutation, chef.cookie)
     expect(first.statusCode).toBe(200)
     expect(first.json().revision).toBe(2)
     expect(first.json().me.name).toBe('阿兰')
     expect(mockState.calls).toHaveLength(1)
 
-    const replay = await postJson(app, '/api/command', mutation, chef.cookie)
+    const replay = await postJson(app, '/lanlan-api/command', mutation, chef.cookie)
     expect(replay.statusCode).toBe(200)
     expect(replay.json().revision).toBe(2)
     expect(replay.json().me.name).toBe('阿兰')
@@ -463,7 +463,7 @@ describe('幂等、重放与并发', () => {
     const next = await command(app, taster.cookie, 'next-1', 2, { type: 'pantry', items: ['牛肉'] })
     expect(next.statusCode).toBe(200)
     expect(next.json().revision).toBe(3)
-    const replayOld = await postJson(app, '/api/command', mutation, chef.cookie)
+    const replayOld = await postJson(app, '/lanlan-api/command', mutation, chef.cookie)
     expect(replayOld.statusCode).toBe(200)
     expect(replayOld.json().revision).toBe(3)
     expect(replayOld.json().pantry).toEqual(['牛肉'])
@@ -472,7 +472,7 @@ describe('幂等、重放与并发', () => {
     // 同一 requestId 换内容 -> 409
     const different = await postJson(
       app,
-      '/api/command',
+      '/lanlan-api/command',
       { requestId: 'same-1', revision: 1, command: { type: 'profile', name: '别的名字', avatar: null } },
       chef.cookie,
     )
@@ -481,12 +481,12 @@ describe('幂等、重放与并发', () => {
     expect(mockState.calls).toHaveLength(2)
 
     // 另一操作者复用同一 requestId（即使内容恰好相同）-> 409，非版本冲突
-    const otherActor = await postJson(app, '/api/command', mutation, taster.cookie)
+    const otherActor = await postJson(app, '/lanlan-api/command', mutation, taster.cookie)
     expect(otherActor.statusCode).toBe(409)
     expect(otherActor.json().error).toBe('REQUEST_CONFLICT')
     expect(mockState.calls).toHaveLength(2)
 
-    const state = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const state = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(state.json().me.name).toBe('阿兰')
     expect(state.json().pantry).toEqual(['牛肉'])
 
@@ -495,7 +495,7 @@ describe('幂等、重放与并发', () => {
     apps.pop()
     const app2 = await buildApp({ dbPath })
     apps.push(app2)
-    const replayRestart = await postJson(app2, '/api/command', mutation, chef.cookie)
+    const replayRestart = await postJson(app2, '/lanlan-api/command', mutation, chef.cookie)
     expect(replayRestart.statusCode).toBe(200)
     expect(replayRestart.json().revision).toBe(3)
     expect(mockState.calls).toHaveLength(2)
@@ -507,7 +507,7 @@ describe('幂等、重放与并发', () => {
 
     const samePayload = { requestId: 'race-same', revision: 0, command: { type: 'pantry', items: ['同一次'] } }
     const sameResults = await Promise.all(
-      Array.from({ length: 12 }, () => postJson(app, '/api/command', samePayload, chef.cookie)),
+      Array.from({ length: 12 }, () => postJson(app, '/lanlan-api/command', samePayload, chef.cookie)),
     )
     expect(sameResults.every((r) => r.statusCode === 200)).toBe(true)
     expect(sameResults.every((r) => r.json().revision === 1)).toBe(true)
@@ -524,7 +524,7 @@ describe('幂等、重放与并发', () => {
     expect(conflicts).toHaveLength(9)
     expect(conflicts.every((r) => r.json().error === 'REVISION_CONFLICT')).toBe(true)
     expect(mockState.calls).toHaveLength(2)
-    const state = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef.cookie } })
+    const state = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef.cookie } })
     expect(state.json().revision).toBe(2)
     expect(ok[0].json().pantry).toEqual(state.json().pantry)
 
@@ -532,7 +532,7 @@ describe('幂等、重放与并发', () => {
     const chef2 = await createChef(app, 'chef_join_race')
     const racers = await Promise.all(
       ['racer_one', 'racer_two'].map((username) =>
-        postJson(app, '/api/auth', { action: 'join', username, password: 'password123', code: chef2.state.invite.code }),
+        postJson(app, '/lanlan-api/auth', { action: 'join', username, password: 'password123', code: chef2.state.invite.code }),
       ),
     )
     const winners = racers.filter((r) => r.statusCode === 200)
@@ -540,7 +540,7 @@ describe('幂等、重放与并发', () => {
     expect(winners).toHaveLength(1)
     expect(losers).toHaveLength(1)
     expect(losers[0].statusCode).toBe(400)
-    const finalState = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: chef2.cookie } })
+    const finalState = await app.inject({ method: 'GET', url: '/lanlan-api/state', headers: { cookie: chef2.cookie } })
     expect(finalState.json().members).toHaveLength(2)
     expect(finalState.json().revision).toBe(1)
   })
@@ -552,7 +552,7 @@ describe('导出与 AI 接口', () => {
     const dbPath = path.join(dir, 'export.sqlite')
     const app = await buildApp({ dbPath, setupCode: 'SECRET-SETUP-CODE' })
     apps.push(app)
-    const created = await postJson(app, '/api/auth', {
+    const created = await postJson(app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_export',
       password: 'password123',
@@ -563,7 +563,7 @@ describe('导出与 AI 接口', () => {
     const chefState = created.json()
     const inviteCode = chefState.invite.code
 
-    const beforeJoin = await app.inject({ method: 'GET', url: '/api/export', headers: { cookie: chefCookie } })
+    const beforeJoin = await app.inject({ method: 'GET', url: '/lanlan-api/export', headers: { cookie: chefCookie } })
     expect(beforeJoin.statusCode).toBe(200)
     expect(beforeJoin.headers['content-disposition']).toMatch(/^attachment; filename="lanlan-export-\d{8}\.json"$/)
     expect(beforeJoin.headers['content-type']).toContain('application/json')
@@ -574,15 +574,15 @@ describe('导出与 AI 接口', () => {
     expect(beforeJoin.body).not.toContain('lanlan_session')
 
     const taster = await joinTaster(app, 'taster_export', inviteCode)
-    const tasterExport = await app.inject({ method: 'GET', url: '/api/export', headers: { cookie: taster.cookie } })
+    const tasterExport = await app.inject({ method: 'GET', url: '/lanlan-api/export', headers: { cookie: taster.cookie } })
     expect(tasterExport.statusCode).toBe(403)
     expect(tasterExport.json().error).toBe('FORBIDDEN')
-    const unauth = await app.inject({ method: 'GET', url: '/api/export' })
+    const unauth = await app.inject({ method: 'GET', url: '/lanlan-api/export' })
     expect(unauth.statusCode).toBe(401)
 
     await command(app, chefCookie, 'exp-1', 1, { type: 'wish', title: '汤圆', note: '冬至' })
     await command(app, taster.cookie, 'exp-2', 2, { type: 'pantry', items: ['糯米粉'] })
-    const res = await app.inject({ method: 'GET', url: '/api/export', headers: { cookie: chefCookie } })
+    const res = await app.inject({ method: 'GET', url: '/lanlan-api/export', headers: { cookie: chefCookie } })
     expect(res.statusCode).toBe(200)
     const payload = res.json()
     expect(payload.format).toBe('lanlan-export')
@@ -625,7 +625,7 @@ describe('导出与 AI 接口', () => {
     }
     const res = await postJson(
       app,
-      '/api/ai',
+      '/lanlan-api/ai',
       { task: 'draft', text: '番茄炒蛋', photo: photoSelf, consent: true },
       taster.cookie,
     )
@@ -646,16 +646,16 @@ describe('导出与 AI 接口', () => {
     // 只传契约内 Restaurant 字段
     expect(JSON.parse(storeJson).members).toHaveLength(2)
 
-    const noAuth = await postJson(app, '/api/ai', { task: 'recommend', text: '清淡', consent: true })
+    const noAuth = await postJson(app, '/lanlan-api/ai', { task: 'recommend', text: '清淡', consent: true })
     expect(noAuth.statusCode).toBe(401)
     const badHeader = await app.inject({
       method: 'POST',
-      url: '/api/ai',
+      url: '/lanlan-api/ai',
       payload: { task: 'recommend', text: '清淡', consent: true },
       headers: { 'content-type': 'application/json', cookie: taster.cookie },
     })
     expect(badHeader.statusCode).toBe(403)
-    const badTask = await postJson(app, '/api/ai', { task: 'other', text: '清淡', consent: true }, taster.cookie)
+    const badTask = await postJson(app, '/lanlan-api/ai', { task: 'other', text: '清淡', consent: true }, taster.cookie)
     expect(badTask.statusCode).toBe(400)
 
     mockState.assistImpl = async () => {
@@ -663,7 +663,7 @@ describe('导出与 AI 接口', () => {
     }
     const denied = await postJson(
       app,
-      '/api/ai',
+      '/lanlan-api/ai',
       { task: 'recommend', text: '清淡', consent: false },
       taster.cookie,
     )
@@ -673,7 +673,7 @@ describe('导出与 AI 接口', () => {
     mockState.assistImpl = async () => {
       throw new Error('upstream sk-secret /internal/path failed')
     }
-    const broken = await postJson(app, '/api/ai', { task: 'recommend', text: '清淡', consent: true }, taster.cookie)
+    const broken = await postJson(app, '/lanlan-api/ai', { task: 'recommend', text: '清淡', consent: true }, taster.cookie)
     expect(broken.statusCode).toBe(500)
     expect(broken.json()).toEqual({ error: 'INTERNAL_ERROR', message: '服务器暂时无法处理请求，请稍后重试' })
     expect(broken.body).not.toContain('sk-secret')

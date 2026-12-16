@@ -100,6 +100,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isApiPath(pathname: string): boolean {
+  return pathname === '/lanlan-api' || pathname.startsWith('/lanlan-api/')
+}
+
+function isLegacyApiPath(pathname: string): boolean {
   return pathname === '/api' || pathname.startsWith('/api/')
 }
 
@@ -304,7 +308,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         throw new HttpError(403, 'CSRF_HEADER', '请求来源校验失败，请刷新页面后重试')
       }
       const contentType = String(req.headers['content-type'] || '').toLowerCase()
-      if (pathname === '/api/photo') {
+      if (pathname === '/lanlan-api/photo') {
         if (!contentType.startsWith('multipart/form-data')) {
           throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', '请使用图片上传表单')
         }
@@ -343,7 +347,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     reply.header('X-Frame-Options', 'DENY')
     reply.header('Cross-Origin-Resource-Policy', 'same-origin')
     const pathname = pathnameOf(req.url)
-    if (pathname.startsWith('/api/photo/')) {
+    if (pathname.startsWith('/lanlan-api/photo/')) {
       reply.header('Cache-Control', 'private, no-store')
     } else if (isApiPath(pathname)) {
       reply.header('Cache-Control', 'no-store')
@@ -639,10 +643,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.get('/health', async () => ({ ok: true }))
 
-  app.get('/api/config', async () => ({ setupRequired: setupCode !== undefined }))
+  app.get('/lanlan-api/config', async () => ({ setupRequired: setupCode !== undefined }))
 
   app.post(
-    '/api/auth',
+    '/lanlan-api/auth',
     { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (req, reply) => {
       if (!isPlainObject(req.body)) throw new HttpError(400, 'INVALID_INPUT', '请填写账号信息')
@@ -655,7 +659,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   )
 
-  app.post('/api/logout', async (req, reply) => {
+  app.post('/lanlan-api/logout', async (req, reply) => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE]
     if (token) {
       db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashSessionToken(token))
@@ -664,18 +668,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { ok: true }
   })
 
-  app.get('/api/state', async (req) => {
+  app.get('/lanlan-api/state', async (req) => {
     const auth = authenticate(req)
     return buildState(auth.row, auth.userId)
   })
 
-  app.get('/api/revision', async (req) => {
+  app.get('/lanlan-api/revision', async (req) => {
     const auth = authenticateMember(req)
     return { revision: auth.revision }
   })
 
   app.post(
-    '/api/command',
+    '/lanlan-api/command',
     { config: { rateLimit: { max: 300, timeWindow: '1 minute' } } },
     async (req) => {
       const auth = authenticate(req)
@@ -787,7 +791,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   )
 
   app.post(
-    '/api/photo',
+    '/lanlan-api/photo',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (req) => {
       const auth = authenticate(req)
@@ -848,7 +852,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   )
 
-  app.get('/api/photo/:id', async (req, reply) => {
+  app.get('/lanlan-api/photo/:id', async (req, reply) => {
     const auth = authenticateMember(req)
     const params = req.params as { id: string }
     const id = params.id
@@ -871,7 +875,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   })
 
   app.post(
-    '/api/ai',
+    '/lanlan-api/ai',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (req) => {
       const auth = authenticate(req)
@@ -901,7 +905,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   )
 
   app.get(
-    '/api/export',
+    '/lanlan-api/export',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (req, reply) => {
       const auth = authenticate(req)
@@ -946,7 +950,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.setNotFoundHandler((req, reply) => {
     const pathname = pathnameOf(req.url)
-    if (isApiPath(pathname)) {
+    if (isApiPath(pathname) || isLegacyApiPath(pathname)) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: '接口不存在' })
     }
     if (

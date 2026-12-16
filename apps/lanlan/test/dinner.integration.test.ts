@@ -17,7 +17,7 @@ test('从两人入座到下一次做菜，刷新、重登、重启及第三人�
     let cookie = ''
     async function request(path: string, body?: unknown) {
       const form = body instanceof FormData
-      const response = await fetch(origin + '/api/' + path, {
+      const response = await fetch(origin + '/lanlan-api/' + path, {
         method: body === undefined ? 'GET' : 'POST',
         headers: {
           'X-Lanlan': '1', Origin: origin,

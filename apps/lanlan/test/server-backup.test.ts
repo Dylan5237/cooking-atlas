@@ -69,11 +69,11 @@ function postJson(app: FastifyInstance, url: string, payload: unknown, cookie?: 
 async function uploadImage(app: FastifyInstance, cookie: string, bytes: Buffer) {
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), 'a.jpg')
-  const request = new Request('http://localhost/api/photo', { method: 'POST', body: form })
+  const request = new Request('http://localhost/lanlan-api/photo', { method: 'POST', body: form })
   const payload = Buffer.from(await request.arrayBuffer())
   return app.inject({
     method: 'POST',
-    url: '/api/photo',
+    url: '/lanlan-api/photo',
     payload,
     headers: {
       'content-type': request.headers.get('content-type') || 'multipart/form-data',
@@ -141,7 +141,7 @@ describe('SQLite 版本迁移', () => {
 describe('一致性备份与完整性校验', () => {
   it('运行中（WAL）在线备份包含已提交数据与照片 BLOB，备份可独立打开', async () => {
     const { app, dbPath } = await openApp()
-    const create = await postJson(app, '/api/auth', {
+    const create = await postJson(app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_backup',
       password: 'password123',
@@ -149,7 +149,7 @@ describe('一致性备份与完整性校验', () => {
     expect(create.statusCode).toBe(200)
     const chef = create.json()
     const cookie = cookieOf(create)
-    const join = await postJson(app, '/api/auth', {
+    const join = await postJson(app, '/lanlan-api/auth', {
       action: 'join',
       username: 'taster_backup',
       password: 'password123',
@@ -158,7 +158,7 @@ describe('一致性备份与完整性校验', () => {
     expect(join.statusCode).toBe(200)
     const cmd = await postJson(
       app,
-      '/api/command',
+      '/lanlan-api/command',
       { requestId: 'bk-1', revision: 1, command: { type: 'pantry', items: ['酱油', '鸡蛋'] } },
       cookie,
     )
@@ -201,7 +201,7 @@ describe('一致性备份与完整性校验', () => {
     // 备份后原库继续变化，已生成的备份保持快照不变
     const cmd2 = await postJson(
       app,
-      '/api/command',
+      '/lanlan-api/command',
       { requestId: 'bk-2', revision: 2, command: { type: 'pantry', items: ['后来加的'] } },
       cookie,
     )
@@ -215,7 +215,7 @@ describe('一致性备份与完整性校验', () => {
 
     // 备份文件可以独立启动服务（不依赖原 WAL）
     const restoredApp = await openApp(target)
-    const login = await postJson(restoredApp.app, '/api/auth', {
+    const login = await postJson(restoredApp.app, '/lanlan-api/auth', {
       action: 'login',
       username: 'chef_backup',
       password: 'password123',
@@ -227,7 +227,7 @@ describe('一致性备份与完整性校验', () => {
 
   it('目标已存在时拒绝覆盖，原文件内容不变；失败不留半成品', async () => {
     const { app, dbPath } = await openApp()
-    const create = await postJson(app, '/api/auth', {
+    const create = await postJson(app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_noclobber',
       password: 'password123',
@@ -257,7 +257,7 @@ describe('一致性备份与完整性校验', () => {
 
   it('CLI 生成并校验备份；目标已存在时失败退出且不覆盖', async () => {
     const { app, dbPath } = await openApp()
-    const create = await postJson(app, '/api/auth', {
+    const create = await postJson(app, '/lanlan-api/auth', {
       action: 'create',
       username: 'chef_cli',
       password: 'password123',

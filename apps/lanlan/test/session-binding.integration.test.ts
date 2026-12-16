@@ -46,7 +46,7 @@ function createSharedBrowser(origin: string) {
       headers['Content-Type'] = 'application/json'
       body = JSON.stringify(options.json)
     }
-    const res = await fetch(`${origin}/api/${path}`, {
+    const res = await fetch(`${origin}/lanlan-api/${path}`, {
       method: options.method ?? (body === undefined ? 'GET' : 'POST'),
       headers,
       body,
@@ -291,13 +291,13 @@ describe('前端 API 层期望成员头', () => {
   function installFetchMock() {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/photo') return jsonResponse({ id: 'ph_1' })
-      if (url === '/api/export') return jsonResponse({ format: 'lanlan-export' })
-      if (url === '/api/config') return jsonResponse({ setupRequired: false })
-      if (url === '/api/auth') return jsonResponse(stateFixture())
-      if (url === '/api/ai') return jsonResponse({ source: 'local', message: 'ok' })
-      if (url === '/api/logout') return jsonResponse({ ok: true })
-      if (url === '/api/revision') return jsonResponse({ revision: 1 })
+      if (url === '/lanlan-api/photo') return jsonResponse({ id: 'ph_1' })
+      if (url === '/lanlan-api/export') return jsonResponse({ format: 'lanlan-export' })
+      if (url === '/lanlan-api/config') return jsonResponse({ setupRequired: false })
+      if (url === '/lanlan-api/auth') return jsonResponse(stateFixture())
+      if (url === '/lanlan-api/ai') return jsonResponse({ source: 'local', message: 'ok' })
+      if (url === '/lanlan-api/logout') return jsonResponse({ ok: true })
+      if (url === '/lanlan-api/revision') return jsonResponse({ revision: 1 })
       return jsonResponse(stateFixture())
     })
     vi.stubGlobal('fetch', fetchMock)
