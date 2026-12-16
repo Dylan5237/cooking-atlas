@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Dish, State } from '../contract'
-import { AppShell, useAppShellDetailDock, type ActiveTab } from '../src/components/AppShell'
+import { AppShell, type ActiveTab } from '../src/components/AppShell'
 import { useApp } from '../src/state/AppContext'
 
 vi.mock('../src/state/AppContext', () => ({ useApp: vi.fn() }))
@@ -122,11 +122,6 @@ test('AppShell 初次载入已有选菜时不无谓播报，数量减少时才�
   expect(host.querySelector('[role="status"]')?.textContent).toBe('待点单已选 1 道菜')
 })
 
-function DockChild({ active }: { active: boolean }) {
-  useAppShellDetailDock(active)
-  return <div>详情内容</div>
-}
-
 test('AppShell 在详情页声明独占底部操作条时隐藏全局托盘，退出或关闭时恢复', async () => {
   const state = makeState()
   const host = document.createElement('div')
@@ -134,7 +129,7 @@ test('AppShell 在详情页声明独占底部操作条时隐藏全局托盘，�
   const root = createRoot(host)
   mounted.push({ root, host })
 
-  const renderDock = (dockActive: boolean, mountedChild = true) => {
+  const renderDock = (detailDishId?: string) => {
     vi.mocked(useApp).mockReturnValue({
       state,
       syncIssue: 'none',
@@ -145,29 +140,30 @@ test('AppShell 在详情页声明独占底部操作条时隐藏全局托盘，�
       root.render(
         <AppShell
           activeTab="menu"
+          detailDishId={detailDishId}
           onNavigate={vi.fn()}
           floatingTray={<div className="floating-tray">去点单</div>}
         >
-          {mountedChild ? <DockChild active={dockActive} /> : <div>菜单内容</div>}
+          <div>{detailDishId ? '详情内容' : '菜单内容'}</div>
         </AppShell>,
       )
     })
   }
 
-  await renderDock(true, true)
+  await renderDock('d1')
   expect(host.querySelector('.floating-tray')).toBeNull()
   expect(host.querySelector('.app-shell.has-detail-dock')).not.toBeNull()
   expect(host.querySelector('.main-canvas.with-detail-dock')).not.toBeNull()
 
-  await renderDock(false, true)
+  await renderDock('missing')
   expect(host.querySelector('.floating-tray')).not.toBeNull()
   expect(host.querySelector('.app-shell.has-detail-dock')).toBeNull()
   expect(host.querySelector('.main-canvas.with-tray')).not.toBeNull()
 
-  await renderDock(true, true)
+  await renderDock('d1')
   expect(host.querySelector('.floating-tray')).toBeNull()
 
-  await renderDock(true, false)
+  await renderDock()
   expect(host.querySelector('.floating-tray')).not.toBeNull()
   expect(host.querySelector('.app-shell.has-detail-dock')).toBeNull()
 })

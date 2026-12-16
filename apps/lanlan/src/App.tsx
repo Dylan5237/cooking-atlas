@@ -172,6 +172,7 @@ function AppContent() {
     content = (
       <AppShell
         activeTab={activeTab}
+        detailDishId={route.name === 'dish' ? route.id : undefined}
         onNavigate={to => navigate(to)}
         cookMode={route.name === 'cook'}
         hideAside={route.name === 'cook'}

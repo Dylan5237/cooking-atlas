@@ -21,7 +21,6 @@ import {
   isDishUsedInActiveMeal,
 } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
-import { useAppShellDetailDock } from '../components/AppShell'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DishFallbackCard } from '../components/DishFallbackCard'
 import { EnergySummary } from '../components/EnergySummary'
@@ -97,7 +96,6 @@ export function DishDetailPage({
     () => new Set((state?.dishes ?? []).filter(d => !d.archived).map(d => d.id)),
     [state?.dishes],
   )
-  useAppShellDetailDock(Boolean(state && dish && !dish.archived))
 
   if (!state) return null
 

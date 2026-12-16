@@ -197,6 +197,7 @@ test('DishDetailPage 统一单一点单入口、按有意义字段折行元信�
 
   await render(
     <AppShell
+      detailDishId={dish.id}
       activeTab="menu"
       onNavigate={vi.fn()}
       floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
@@ -246,6 +247,7 @@ test('DishDetailPage 统一单一点单入口、按有意义字段折行元信�
   // 切换到未选中菜品时：保留加入待点与单一「去点单 · 1 道」，且「首做 2026-12-06」独立成字段不被拆断
   await render(
     <AppShell
+      detailDishId={fishDish.id}
       activeTab="menu"
       onNavigate={vi.fn()}
       floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
@@ -275,6 +277,7 @@ test('DishDetailPage 统一单一点单入口、按有意义字段折行元信�
   // 查看已归档菜品或回到菜单时，全局悬浮托盘立刻恢复
   await render(
     <AppShell
+      detailDishId={archivedDish.id}
       activeTab="menu"
       onNavigate={vi.fn()}
       floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
