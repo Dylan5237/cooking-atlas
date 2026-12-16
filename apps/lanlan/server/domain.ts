@@ -17,6 +17,13 @@ import {
 
 type ErrorStatus = 400 | 403 | 404 | 409
 type Obj = Record<string, unknown>
+type ShoppingRecord = ShoppingItem & {
+  unit?: string
+  quantity?: number | null
+  uncertain?: boolean
+  note?: string
+}
+type FreshShoppingItem = ShoppingRecord & { unit: string; quantity: number | null; uncertain: boolean }
 
 const MEAL_SLOTS = new Set(['lunch', 'dinner'])
 const SHOPPING_STATUSES = new Set(['needed', 'have', 'purchased'])
@@ -58,6 +65,10 @@ function asObject(value: unknown, allowed: readonly string[], label: string): Ob
 
 function hasOwn(raw: Obj, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(raw, key)
+}
+
+function hasValue(raw: Obj, key: string): boolean {
+  return hasOwn(raw, key) && raw[key] !== undefined
 }
 
 function readString(
@@ -140,15 +151,6 @@ function readNullablePhoto(
     fail(400, 'INVALID_PHOTO', `${label}不存在或不属于当前餐厅`)
   }
   return value
-}
-
-function readOptionalPhoto(
-  value: unknown,
-  label: string,
-  ownsPhoto: (id: string) => boolean,
-): string | null {
-  if (value === undefined || value === null) return null
-  return readNullablePhoto(value, label, ownsPhoto)
 }
 
 function parseChinaDate(value: unknown): string {
@@ -249,33 +251,41 @@ function normalizeIngredient(value: unknown, index: number): Ingredient {
 function normalizeDishInput(
   value: unknown,
   ownsPhoto: (id: string) => boolean,
-): Required<DishInput> {
+): Partial<Required<DishInput>> & { title: string } {
   const raw = asObject(value, DISH_FIELDS, '菜品')
-  const title = readString(raw.title, '菜名', 1, 60)
-  const category = readOptionalString(raw.category, '菜品分类', 30)
-  const photo = readOptionalPhoto(raw.photo, '菜品图片', ownsPhoto)
-  const description = readOptionalString(raw.description, '菜品描述', 1000)
-  let minutes: number | null = null
-  if (raw.minutes !== undefined && raw.minutes !== null) {
-    if (typeof raw.minutes !== 'number' || !Number.isInteger(raw.minutes) || raw.minutes < 1 || raw.minutes > 1440) {
-      fail(400, 'INVALID_INPUT', '制作分钟数必须为 1–1440 的整数或 null')
-    }
-    minutes = raw.minutes
+  const input: Partial<Required<DishInput>> & { title: string } = {
+    title: readString(raw.title, '菜名', 1, 60),
   }
-  let servings = 2
-  if (raw.servings !== undefined) {
+  if (hasValue(raw, 'category')) {
+    input.category = readOptionalString(raw.category, '菜品分类', 30)
+  }
+  if (hasValue(raw, 'photo')) {
+    input.photo = readNullablePhoto(raw.photo, '菜品图片', ownsPhoto)
+  }
+  if (hasValue(raw, 'description')) {
+    input.description = readOptionalString(raw.description, '菜品描述', 1000)
+  }
+  if (hasValue(raw, 'minutes')) {
+    if (raw.minutes === null) {
+      input.minutes = null
+    } else {
+      if (typeof raw.minutes !== 'number' || !Number.isInteger(raw.minutes) || raw.minutes < 1 || raw.minutes > 1440) {
+        fail(400, 'INVALID_INPUT', '制作分钟数必须为 1–1440 的整数或 null')
+      }
+      input.minutes = raw.minutes
+    }
+  }
+  if (hasValue(raw, 'servings')) {
     if (typeof raw.servings !== 'number' || !Number.isInteger(raw.servings) || raw.servings < 1 || raw.servings > 50) {
       fail(400, 'INVALID_INPUT', '菜品份数必须为 1–50 的整数')
     }
-    servings = raw.servings
+    input.servings = raw.servings
   }
-  const ingredients = raw.ingredients === undefined
-    ? []
-    : readArray(raw.ingredients, '食材列表', 100).map((item, index) => normalizeIngredient(item, index))
-  let steps: string[] = []
-  if (raw.steps !== undefined) {
-    const rawSteps = readArray(raw.steps, '步骤列表', 50)
-    steps = rawSteps.map((step, index) => {
+  if (hasValue(raw, 'ingredients')) {
+    input.ingredients = readArray(raw.ingredients, '食材列表', 100).map((item, index) => normalizeIngredient(item, index))
+  }
+  if (hasValue(raw, 'steps')) {
+    input.steps = readArray(raw.steps, '步骤列表', 50).map((step, index) => {
       if (typeof step !== 'string') fail(400, 'INVALID_INPUT', `第 ${index + 1} 步必须为文本`)
       const text = step.trim()
       if (!text) fail(400, 'INVALID_INPUT', `第 ${index + 1} 步不能为空`)
@@ -283,18 +293,34 @@ function normalizeDishInput(
       return text
     })
   }
-  const signature = raw.signature === undefined ? false : readBoolean(raw.signature, '招牌标记')
-  return {
-    title,
-    category,
-    photo,
-    description,
-    minutes,
-    servings,
-    ingredients,
-    steps,
-    signature,
+  if (hasValue(raw, 'signature')) {
+    input.signature = readBoolean(raw.signature, '招牌标记')
   }
+  return input
+}
+
+function completeDishInput(input: Partial<Required<DishInput>> & { title: string }): Required<DishInput> {
+  return {
+    title: input.title,
+    category: input.category ?? '',
+    photo: input.photo ?? null,
+    description: input.description ?? '',
+    minutes: input.minutes ?? null,
+    servings: input.servings ?? 2,
+    ingredients: input.ingredients ?? [],
+    steps: input.steps ?? [],
+    signature: input.signature ?? false,
+  }
+}
+
+function engineKey(name: string, unit: string): string {
+  return `${name.trim().toLowerCase()}|${(unit || '适量').trim().toLowerCase()}`
+}
+
+function formatItemDisplay(quantity: number | null, unit: string, uncertain: boolean): string {
+  if (quantity === null) return unit === '适量' ? '适量' : '用量待核对'
+  const text = formatShoppingQuantity(quantity, unit)
+  return uncertain ? `至少 ${text} · 另有用量待核对` : text
 }
 
 function generateShoppingItems(
@@ -302,7 +328,15 @@ function generateShoppingItems(
   meal: Meal,
   dishes: Dish[],
   now: string,
-): ShoppingItem[] {
+): FreshShoppingItem[] {
+  const unknownKeys = new Set<string>()
+  for (const dish of dishes) {
+    for (const ing of dish.ingredients) {
+      if (ing.quantity === null && !isPlainCookingWater(ing.name)) {
+        unknownKeys.add(engineKey(ing.name, ing.unit))
+      }
+    }
+  }
   const list = buildShoppingList({
     id: meal.id,
     spaceId: store.id,
@@ -322,47 +356,108 @@ function generateShoppingItems(
     confirmedAt: now,
   }, { pantryItems: store.pantry })
 
-  return list.items.map(item => ({
-    id: uid(),
-    name: item.name,
-    displayQuantity: formatShoppingQuantity(item.quantity, item.unit),
-    status: item.status,
-    dishIds: [...item.sourceRecipeIds],
-  }))
+  return list.items.map(item => {
+    const uncertain = unknownKeys.has(engineKey(item.name, item.unit))
+    const generated: FreshShoppingItem = {
+      id: uid(),
+      name: item.name,
+      displayQuantity: formatItemDisplay(item.quantity, item.unit, uncertain),
+      status: item.status,
+      dishIds: [...item.sourceRecipeIds],
+      unit: item.unit,
+      quantity: item.quantity,
+      uncertain,
+    }
+    if (item.note) generated.note = item.note
+    return generated
+  })
 }
 
 function normalizeItemKey(name: string): string {
   return name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '')
 }
 
-/** 合同里只保存 displayQuantity，从尾部提取单位用于同名不同单位食材的差量匹配 */
-function shoppingMatchKey(item: Pick<ShoppingItem, 'name' | 'displayQuantity'>): string {
-  const unit = /[^\d.约]+$/.exec(item.displayQuantity)?.[0] ?? item.displayQuantity
-  return `${normalizeItemKey(item.name)}|${normalizeItemKey(unit)}`
+function shoppingMatchKey(item: Pick<ShoppingRecord, 'name' | 'unit'>): string {
+  return `${normalizeItemKey(item.name)}|${normalizeItemKey(item.unit ?? '')}`
 }
 
-/** 已确认餐换菜：保留仍有对应食材的采购状态与手添项，补新增、去移除 */
-function reconcileShopping(previous: ShoppingItem[], fresh: ShoppingItem[]): ShoppingItem[] {
-  const manual = previous.filter(item => item.dishIds.length === 0)
-  const buckets = new Map<string, ShoppingItem[]>()
-  for (const item of previous) {
-    if (item.dishIds.length === 0) continue
-    const key = shoppingMatchKey(item)
-    const bucket = buckets.get(key)
-    if (bucket) bucket.push(item)
-    else buckets.set(key, [item])
+function needsReview(prev: ShoppingRecord, fresh: FreshShoppingItem): boolean {
+  if (prev.quantity === undefined) return prev.displayQuantity !== fresh.displayQuantity
+  if (prev.quantity === null) {
+    return fresh.quantity !== null || Boolean(fresh.uncertain) !== Boolean(prev.uncertain)
   }
-  const generated = fresh.map(item => {
-    const reusable = buckets.get(shoppingMatchKey(item))?.shift()
-    if (!reusable) return item
-    return {
-      ...reusable,
-      name: item.name,
-      displayQuantity: item.displayQuantity,
-      dishIds: item.dishIds,
+  if (fresh.quantity === null) return true
+  if (fresh.uncertain && !prev.uncertain) return true
+  return fresh.quantity > prev.quantity
+}
+
+function reviewDisplay(fresh: FreshShoppingItem, prev: ShoppingRecord): string {
+  if (fresh.displayQuantity.includes('待核对')) return fresh.displayQuantity
+  const increased = typeof prev.quantity === 'number'
+    && typeof fresh.quantity === 'number'
+    && fresh.quantity > prev.quantity
+  return `${fresh.displayQuantity} · ${increased ? '用量增加' : '用量有变'}，待核对`
+}
+
+function reuseShoppingItem(prev: ShoppingRecord, fresh: FreshShoppingItem, review: boolean): FreshShoppingItem {
+  const next: FreshShoppingItem = {
+    ...prev,
+    name: fresh.name,
+    displayQuantity: review ? reviewDisplay(fresh, prev) : fresh.displayQuantity,
+    status: review ? 'needed' : prev.status,
+    dishIds: fresh.dishIds,
+    unit: fresh.unit,
+    quantity: fresh.quantity,
+    uncertain: fresh.uncertain,
+  }
+  const note = prev.note ?? fresh.note
+  if (note) next.note = note
+  else delete next.note
+  return next
+}
+
+/** 已确认餐换菜：按名称与单位元数据匹配并差量更新，保留未增量项的采购状态与手添项 */
+function reconcileShopping(previous: ShoppingRecord[], fresh: FreshShoppingItem[]): ShoppingRecord[] {
+  const buckets = new Map<string, ShoppingRecord[]>()
+  const legacyBuckets = new Map<string, ShoppingRecord[]>()
+  const manualBuckets = new Map<string, ShoppingRecord[]>()
+  const consumedManual = new Set<string>()
+  for (const item of previous) {
+    if (item.dishIds.length === 0) {
+      const key = normalizeItemKey(item.name)
+      const bucket = manualBuckets.get(key)
+      if (bucket) bucket.push(item)
+      else manualBuckets.set(key, [item])
+      continue
     }
+    const key = item.unit ? shoppingMatchKey(item) : normalizeItemKey(item.name)
+    const target = item.unit ? buckets : legacyBuckets
+    const bucket = target.get(key)
+    if (bucket) bucket.push(item)
+    else target.set(key, [item])
+  }
+
+  const takeManual = (key: string): ShoppingRecord | undefined => {
+    const item = manualBuckets.get(key)?.shift()
+    if (item) consumedManual.add(item.id)
+    return item
+  }
+  const takeGenerated = (item: FreshShoppingItem): ShoppingRecord | undefined => {
+    const exact = buckets.get(shoppingMatchKey(item))?.shift()
+    if (exact) return exact
+    return legacyBuckets.get(normalizeItemKey(item.name))?.shift()
+  }
+
+  const generated = fresh.map(item => {
+    const manual = takeManual(normalizeItemKey(item.name))
+    const reusable = takeGenerated(item)
+    if (reusable) return reuseShoppingItem(reusable, item, needsReview(reusable, item))
+    if (manual) return reuseShoppingItem(manual, item, manual.status !== 'needed')
+    return item
   })
-  return [...generated, ...manual]
+  const remainingManual = previous.filter(item =>
+    item.dishIds.length === 0 && !consumedManual.has(item.id))
+  return [...generated, ...remainingManual]
 }
 
 function buildSnapshots(dishes: Dish[]): Meal['snapshots'] {
@@ -420,7 +515,7 @@ export function applyCommand(
     case 'addDish': {
       requireChef(member)
       const cmd = asObject(rawInput, ['type', 'dish', 'wishId'], '添加菜品命令')
-      const dishInput = normalizeDishInput(cmd.dish, ownsPhoto)
+      const dishInput = completeDishInput(normalizeDishInput(cmd.dish, ownsPhoto))
       let wish: Restaurant['wishes'][number] | undefined
       if (cmd.wishId !== undefined) {
         const wishId = readId(cmd.wishId, '愿望 ID')
@@ -667,13 +762,14 @@ export function applyCommand(
       if (meal.shopping.some(item => normalizeItemKey(item.name) === key)) {
         fail(409, 'DUPLICATE_ITEM', '采购清单中已有该物品')
       }
-      meal.shopping.push({
+      const extra: ShoppingRecord = {
         id: uid(),
         name,
         displayQuantity: '待核对',
         status: 'needed',
         dishIds: [],
-      })
+      }
+      meal.shopping.push(extra)
       meal.updatedAt = now
       meal.version += 1
       break

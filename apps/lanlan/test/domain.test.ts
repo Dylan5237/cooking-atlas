@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PANTRY_POSSIBLE_NOTE } from '@cooking-atlas/shopping-engine'
 import type { Dish, DishInput, Meal, Person, Restaurant } from '../contract'
 import { applyCommand } from '../server/domain'
 
@@ -251,6 +252,60 @@ describe('菜品、愿望与收藏', () => {
     expect(dish.version).toBe(2)
   })
 
+  it('编辑菜品省略可选字段时保留旧值，显式空值才清空', () => {
+    const store = makeStore()
+    const dish = addDish(store, {
+      title: '番茄炒蛋',
+      category: '热菜',
+      photo: 'photo-a',
+      description: '先炒蛋再合炒',
+      minutes: 15,
+      servings: 3,
+      ingredients: [{ name: '番茄', quantity: 2, unit: '个' }],
+      steps: ['炒蛋', '合炒'],
+      signature: true,
+    })
+    run(store, chef, { type: 'editDish', id: dish.id, version: 1, dish: { title: '家常番茄炒蛋' } })
+    expect(dish).toMatchObject({
+      title: '家常番茄炒蛋',
+      category: '热菜',
+      photo: 'photo-a',
+      description: '先炒蛋再合炒',
+      minutes: 15,
+      servings: 3,
+      ingredients: [{ name: '番茄', quantity: 2, unit: '个' }],
+      steps: ['炒蛋', '合炒'],
+      signature: true,
+      version: 2,
+    })
+    run(store, chef, {
+      type: 'editDish',
+      id: dish.id,
+      version: 2,
+      dish: {
+        title: '清炒时蔬',
+        category: '',
+        photo: null,
+        description: '',
+        minutes: null,
+        ingredients: [],
+        steps: [],
+        signature: false,
+      },
+    })
+    expect(dish).toMatchObject({
+      title: '清炒时蔬',
+      category: '',
+      photo: null,
+      description: '',
+      minutes: null,
+      ingredients: [],
+      steps: [],
+      signature: false,
+      version: 3,
+    })
+  })
+
   it('活跃餐关联的菜禁止归档；取消后可归档；归档菜不能点或收藏', () => {
     const store = makeStore()
     const dish = addDish(store, { title: '番茄炒蛋' })
@@ -472,7 +527,7 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
     expect(new Set(meal.shopping.map(item => item.id)).size).toBe(meal.shopping.length)
   })
 
-  it('同名食材一方未知一方有量时沿用 shopping-engine 合并结果，不额外伪造精确值', () => {
+  it('同名同单位一方未知一方有量时标出下限并提示另有用量待核对，不视作全部足够', () => {
     const store = makeStore()
     const a = addDish(store, {
       title: '清汤',
@@ -488,8 +543,30 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
       ingredients: [{ name: '盐', quantity: 2, unit: 'g' }],
     })
     const meal = confirmMeal(store, [a.id, b.id], { date: '2026-12-31', slot: 'dinner' })
-    expect(meal.shopping.find(item => item.name === '盐')).toMatchObject({ displayQuantity: '2g', dishIds: [a.id, b.id] })
+    expect(meal.shopping.find(item => item.name === '盐')).toMatchObject({
+      displayQuantity: '至少 2g · 另有用量待核对',
+      dishIds: [a.id, b.id],
+    })
     expect(meal.shopping.find(item => item.name === '糖')).toMatchObject({ displayQuantity: '适量', dishIds: [a.id] })
+  })
+
+  it('全未知用量不单独显示 g 或 克 等单位，必须带待核对，适量仍显示适量', () => {
+    const store = makeStore()
+    const dish = addDish(store, {
+      title: '腌料',
+      servings: 2,
+      ingredients: [
+        { name: '盐', quantity: null, unit: 'g' },
+        { name: '胡椒', quantity: null, unit: '克' },
+        { name: '糖', quantity: null, unit: '适量' },
+      ],
+    })
+    const meal = confirmMeal(store, [dish.id], { date: '2027-01-03', slot: 'lunch' })
+    const byName = (name: string) => meal.shopping.find(item => item.name === name)!
+    expect(byName('盐').displayQuantity).toBe('用量待核对')
+    expect(byName('胡椒').displayQuantity).toBe('用量待核对')
+    expect(byName('糖').displayQuantity).toBe('适量')
+    expect(meal.shopping.every(item => !['g', '克'].includes(item.displayQuantity))).toBe(true)
   })
 
   it('双方可勾选采购状态与手添项，仅主厨能完成，完成后采购锁定', () => {
@@ -569,7 +646,7 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
     expectFail(() => run(store, taster, { type: 'extra', id: meal.id, version: meal.version, name: '姜' }), 409, 'INVALID_STATE')
   })
 
-  it('已确认后换菜按名称与单位匹配，不同单位同名食材各自保留采购状态', () => {
+  it('已确认后换菜按名称与单位元数据匹配，不同单位同名食材各自保留采购状态', () => {
     const store = makeStore()
     const a = addDish(store, {
       title: '凉拌番茄',
@@ -589,20 +666,31 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
     const meal = confirmMeal(store, [a.id, b.id], { date: '2027-01-02', slot: 'dinner' })
     const piece = meal.shopping.find(item => item.displayQuantity === '2个')!
     const gram = meal.shopping.find(item => item.displayQuantity === '200g')!
+    expect(piece).toMatchObject({ unit: '个', quantity: 2, uncertain: false })
+    expect(gram).toMatchObject({ unit: 'g', quantity: 200, uncertain: false })
     run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: piece.id, status: 'have' })
     run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: gram.id, status: 'purchased' })
 
     run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [b.id, c.id] })
-    expect(meal.shopping.find(item => item.name === '番茄' && item.displayQuantity === '3个')).toMatchObject({
+    expect(meal.shopping.find(item => item.id === piece.id)).toMatchObject({
       id: piece.id,
-      status: 'have',
+      name: '番茄',
+      displayQuantity: '3个 · 用量增加，待核对',
+      status: 'needed',
       dishIds: [c.id],
+      unit: '个',
+      quantity: 3,
     })
-    expect(meal.shopping.find(item => item.name === '番茄' && item.displayQuantity === '200g')).toMatchObject({
+    expect(meal.shopping.find(item => item.id === gram.id)).toMatchObject({
       id: gram.id,
+      name: '番茄',
+      displayQuantity: '200g',
       status: 'purchased',
       dishIds: [b.id],
+      unit: 'g',
+      quantity: 200,
     })
+    expect(meal.shopping.filter(item => item.name === '番茄')).toHaveLength(2)
   })
 
   it('已确认后换菜差量更新：保留可复用采购状态与手添项，补新增去移除', () => {
@@ -667,8 +755,8 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
     })
     expect(find('排骨')).toMatchObject({
       id: ribId,
-      displayQuantity: '550g',
-      status: 'purchased',
+      displayQuantity: '550g · 用量增加，待核对',
+      status: 'needed',
       dishIds: [b.id, c.id],
     })
     expect(find('姜')).toMatchObject({ id: gingerId, displayQuantity: '待核对', status: 'needed', dishIds: [] })
@@ -692,6 +780,139 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
       'DUPLICATE_DISH',
     )
     expect(meal.dishIds).toEqual([b.id, c.id])
+  })
+
+  it('已确认后换菜：已知变不确定或实际增量回待核对，未变或已知减少保留状态与 id，新增项仅带 pantry 提示', () => {
+    const store = makeStore({ pantry: ['大米'] })
+    const a = addDish(store, {
+      title: '原味套餐',
+      servings: 2,
+      ingredients: [
+        { name: '番茄', quantity: 4, unit: '个' },
+        { name: '土豆', quantity: 2, unit: '个' },
+        { name: '盐', quantity: 2, unit: 'g' },
+      ],
+    })
+    const b = addDish(store, {
+      title: '清淡套餐',
+      servings: 2,
+      ingredients: [
+        { name: '番茄', quantity: 2, unit: '个' },
+        { name: '土豆', quantity: 2, unit: '个' },
+        { name: '盐', quantity: null, unit: 'g' },
+      ],
+    })
+    const c = addDish(store, {
+      title: '土豆饭',
+      servings: 2,
+      ingredients: [
+        { name: '土豆', quantity: 4, unit: '个' },
+        { name: '大米', quantity: 100, unit: 'g' },
+      ],
+    })
+    const meal = confirmMeal(store, [a.id], { date: '2027-01-04', slot: 'dinner' })
+    const find = (name: string) => meal.shopping.find(item => item.name === name)!
+    const tomatoId = find('番茄').id
+    const potatoId = find('土豆').id
+    const saltId = find('盐').id
+    run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: tomatoId, status: 'purchased' })
+    run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: potatoId, status: 'have' })
+    run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: saltId, status: 'purchased' })
+
+    run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [b.id] })
+    expect(find('番茄')).toMatchObject({ id: tomatoId, displayQuantity: '2个', status: 'purchased' })
+    expect(find('土豆')).toMatchObject({ id: potatoId, displayQuantity: '2个', status: 'have' })
+    expect(find('盐')).toMatchObject({ id: saltId, displayQuantity: '用量待核对', status: 'needed' })
+
+    run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [c.id] })
+    expect(find('土豆')).toMatchObject({
+      id: potatoId,
+      displayQuantity: '4个 · 用量增加，待核对',
+      status: 'needed',
+      dishIds: [c.id],
+    })
+    expect(find('大米')).toMatchObject({
+      displayQuantity: '100g',
+      status: 'needed',
+      dishIds: [c.id],
+      note: PANTRY_POSSIBLE_NOTE,
+    })
+    expect(meal.shopping.find(item => item.name === '番茄')).toBeUndefined()
+    expect(meal.shopping.find(item => item.name === '盐')).toBeUndefined()
+  })
+
+  it('实际增量按数值元数据判断，不因格式化取整后展示相同而漏判', () => {
+    const store = makeStore()
+    const a = addDish(store, {
+      title: '小炒',
+      servings: 2,
+      ingredients: [{ name: '番茄', quantity: 6.25, unit: 'g' }],
+    })
+    const b = addDish(store, {
+      title: '加料',
+      servings: 2,
+      ingredients: [{ name: '番茄', quantity: 0.25, unit: 'g' }],
+    })
+    const meal = confirmMeal(store, [a.id], { date: '2027-01-06', slot: 'dinner' })
+    const tomato = meal.shopping[0]
+    expect(tomato).toMatchObject({ displayQuantity: '约7g', quantity: 6.25, unit: 'g', status: 'needed' })
+    run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: tomato.id, status: 'purchased' })
+    run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [a.id, b.id] })
+    expect(meal.shopping[0]).toMatchObject({
+      id: tomato.id,
+      displayQuantity: '约7g · 用量增加，待核对',
+      status: 'needed',
+      quantity: 6.5,
+    })
+  })
+
+  it('手添项与新食材重名时合并为一项且不自动视为足够，旧条目缺 unit 元数据仍可兼容匹配', () => {
+    const store = makeStore()
+    const a = addDish(store, {
+      title: '清汤',
+      servings: 2,
+      ingredients: [{ name: '番茄', quantity: 2, unit: '个' }],
+    })
+    const c = addDish(store, {
+      title: '番茄蛋汤',
+      servings: 2,
+      ingredients: [
+        { name: '番茄', quantity: 3, unit: '个' },
+        { name: '小葱', quantity: 10, unit: 'g' },
+      ],
+    })
+    const meal = confirmMeal(store, [a.id], { date: '2027-01-05', slot: 'dinner' })
+    const tomatoId = meal.shopping[0].id
+    run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: tomatoId, status: 'have' })
+    run(store, taster, { type: 'extra', id: meal.id, version: meal.version, name: '小葱' })
+    const extra = meal.shopping.find(item => item.name === '小葱')!
+    run(store, taster, { type: 'shop', id: meal.id, version: meal.version, itemId: extra.id, status: 'purchased' })
+
+    const legacy = meal.shopping[0] as unknown as Record<string, unknown>
+    delete legacy.unit
+    delete legacy.quantity
+    delete legacy.uncertain
+
+    run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [c.id] })
+    expect(meal.shopping.find(item => item.name === '番茄')).toMatchObject({
+      id: tomatoId,
+      displayQuantity: '3个 · 用量有变，待核对',
+      status: 'needed',
+      dishIds: [c.id],
+      unit: '个',
+      quantity: 3,
+      uncertain: false,
+    })
+    const onions = meal.shopping.filter(item => item.name === '小葱')
+    expect(onions).toHaveLength(1)
+    expect(onions[0]).toMatchObject({
+      id: extra.id,
+      displayQuantity: '10g · 用量有变，待核对',
+      status: 'needed',
+      dishIds: [c.id],
+      unit: 'g',
+      quantity: 10,
+    })
   })
 })
 
