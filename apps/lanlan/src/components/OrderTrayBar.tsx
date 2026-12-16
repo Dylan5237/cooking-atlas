@@ -86,8 +86,28 @@ export function DesktopOrderAside({
     .map(id => state.dishes.find(d => d.id === id))
     .filter((d): d is NonNullable<typeof d> => Boolean(d && !d.archived))
 
+  const activeDishCount = state.dishes.filter(d => !d.archived).length
+  const archivedDishCount = state.dishes.filter(d => d.archived).length
   const activeMeals = state.meals.filter(isMealActive)
   const chef = isChef(state)
+
+  const subtitleText =
+    selectedDishes.length > 0
+      ? `已挑 ${selectedDishes.length} 道菜`
+      : activeDishCount === 0
+        ? '餐牌还没有在架菜品'
+        : '从左侧菜牌点 + 加入'
+
+  const emptyTrayGuidance =
+    activeDishCount === 0
+      ? chef
+        ? archivedDishCount > 0
+          ? '当前没有在架菜品，可从左侧查看已归档的菜或添一道新菜。'
+          : '先从左侧录下第一道拿手菜，或去许愿池看看想吃什么。'
+        : '主厨正在准备第一批拿手菜，有想吃的可以先去许愿。'
+      : chef
+        ? '可先搭一桌菜谱，或等品鉴官点单。'
+        : '挑几道今晚想吃的，一并递给主厨。'
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -97,7 +117,7 @@ export function DesktopOrderAside({
             待点餐牌
           </h2>
           <div className="tabular" style={{ fontSize: 13, color: 'var(--ink-tertiary)', marginTop: 2 }}>
-            {selectedDishes.length > 0 ? `已挑 ${selectedDishes.length} 道菜` : '从左侧菜牌点 + 加入'}
+            {subtitleText}
           </div>
         </div>
         {selectedDishes.length > 0 && (
@@ -121,17 +141,19 @@ export function DesktopOrderAside({
             textAlign: 'center',
           }}
         >
-          <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--ink-secondary)' }}>
-            {chef ? '可先搭一桌菜谱，或等品鉴官点单。' : '挑几道今晚想吃的，一并递给主厨。'}
+          <p style={{ margin: activeDishCount > 0 ? '0 0 12px' : 0, fontSize: 13, color: 'var(--ink-secondary)' }}>
+            {emptyTrayGuidance}
           </p>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm btn-block"
-            onClick={onOpenAiRecommend}
-          >
-            <SparkleIcon size={16} />
-            <span>帮我配一桌</span>
-          </button>
+          {activeDishCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-block"
+              onClick={onOpenAiRecommend}
+            >
+              <SparkleIcon size={16} />
+              <span>帮我配一桌</span>
+            </button>
+          )}
         </div>
       ) : (
         <>

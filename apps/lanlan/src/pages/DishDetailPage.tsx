@@ -2,6 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { dishEnergy } from '../../shared/energy'
 import { formatShortChinaDate } from '../lib/date'
 import {
+  buildDishDetailMeta,
+  DETAIL_HISTORY_INITIAL,
+  DETAIL_HISTORY_STEP,
+  findLatestChefNote,
+  isLightRecordedDish,
+  sliceDishHistory,
+} from '../lib/dishDetailHelpers'
+import {
   formatApproxKcal,
   formatIngredientAmount,
   formatKcal,
@@ -18,6 +26,7 @@ import { DishFallbackCard } from '../components/DishFallbackCard'
 import { EnergySummary } from '../components/EnergySummary'
 import { PhotoFrame } from '../components/PhotoFrame'
 import '../styles/energy.css'
+import '../styles/menu-ux.css'
 import {
   ArchiveIcon,
   CheckIcon,
@@ -50,15 +59,18 @@ export function DishDetailPage({
     executeCommand,
     isCommandBusy,
     openLightbox,
+    pushToast,
   } = useApp()
 
   const dish = state?.dishes.find(d => d.id === dishId) ?? null
   const [servings, setServings] = useState<number>(() => dish?.servings ?? 2)
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false)
+  const [historyVisible, setHistoryVisible] = useState(DETAIL_HISTORY_INITIAL)
 
   useEffect(() => {
     setServings(dish?.servings ?? 2)
     setArchiveConfirmOpen(false)
+    setHistoryVisible(DETAIL_HISTORY_INITIAL)
   }, [dish?.id, dish?.servings])
 
   const pantryLowerSet = useMemo(
@@ -131,16 +143,27 @@ export function DishDetailPage({
       ? { kcal: null, missing: [] as string[], source: 'unknown' as const }
       : rawEnergy
 
-  const metaItems = [
-    dish.category || null,
-    dish.minutes ? `约 ${dish.minutes} 分钟` : null,
-    stats && stats.cookedCount > 0 ? `做过 ${stats.cookedCount} 次` : '尚未开火记录',
-    stats?.firstCookedMeal ? `首做 ${stats.firstCookedMeal.date}` : null,
-    stats?.avgRating !== null && stats?.avgRating !== undefined ? `评分 ${stats.avgRating}` : null,
-  ].filter(Boolean)
+  const metaItems = buildDishDetailMeta(dish, stats)
+  const lightRecorded = isLightRecordedDish(dish)
+  const chefNoteInfo = findLatestChefNote(state, stats)
+  const historySlice = sliceDishHistory(stats?.history ?? [], historyVisible)
+
+  function handleToggleOrder() {
+    if (!state || !dish) return
+    const activeIds = new Set(state.dishes.filter(d => !d.archived).map(d => d.id))
+    const currentCount = tray.dishIds.filter(id => activeIds.has(id)).length
+    const nextCount = isSelected ? Math.max(0, currentCount - 1) : currentCount + 1
+    toggleTrayDish(dish.id)
+    pushToast(
+      isSelected
+        ? { kind: 'info', text: `已从今晚待点单移出「${dish.title}」` }
+        : { kind: 'success', text: `已加入今晚待点单「${dish.title}」（共 ${nextCount} 道）` },
+      isSelected ? 1800 : 2000,
+    )
+  }
 
   return (
-    <div>
+    <div className="dish-detail-page">
       <header className="page-topbar">
         <div className="topbar-row">
           <button
@@ -159,6 +182,7 @@ export function DishDetailPage({
                 type="button"
                 className={`icon-btn ${isFav ? 'active' : ''}`}
                 aria-label={isFav ? '取消收藏' : '收藏这道菜'}
+                aria-pressed={isFav}
                 disabled={favBusy}
                 onClick={() => void handleToggleFav()}
               >
@@ -180,12 +204,13 @@ export function DishDetailPage({
       </header>
 
       <section className="page-section" style={{ paddingTop: 12 }}>
-        {/* 头图或私厨手写餐牌卡 */}
+        {/* 头图或私厨手写餐牌卡（竖照完整可见） */}
         {dish.photo ? (
           <PhotoFrame
             photoId={dish.photo}
             alt={dish.title}
             ratio="16x10"
+            className="dish-hero-photo"
             cornerTag={dish.archived ? '已归档' : dish.signature ? '招牌' : null}
             onZoom={(src, alt) => openLightbox(src, alt)}
           />
@@ -194,7 +219,7 @@ export function DishDetailPage({
         )}
 
         {/* 标题与记忆标 */}
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: 14 }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
             <h1 className="serif" style={{ margin: 0, fontSize: 24, lineHeight: 1.3 }}>
               {dish.title}
@@ -205,193 +230,274 @@ export function DishDetailPage({
               </span>
             )}
           </div>
-          <div className="tabular" style={{ marginTop: 6, fontSize: 13, color: 'var(--ink-secondary)' }}>
+          <div className="tabular" style={{ marginTop: 6, fontSize: 14, color: 'var(--ink-secondary)' }}>
             {metaItems.join(' · ')}
           </div>
           {dish.description && (
-            <p style={{ margin: '10px 0 0', color: 'var(--ink-primary)', lineHeight: 1.65 }}>
+            <p style={{ margin: '10px 0 0', fontSize: 15, color: 'var(--ink-primary)', lineHeight: 1.65 }}>
               {dish.description}
             </p>
           )}
         </div>
 
-        {/* 主厨最新下厨手记 */}
-        {stats?.latestChefNote && (
+        {/* 首屏点单主操作（文档流内，不与底部导航或悬浮托盘重叠） */}
+        {!dish.archived && (
+          <div className="dish-detail-order-bar">
+            <button
+              type="button"
+              className={`btn btn-block ${isSelected ? 'btn-olive' : 'btn-primary'}`}
+              aria-pressed={isSelected}
+              onClick={handleToggleOrder}
+            >
+              {isSelected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
+              <span>{isSelected ? '已在今晚待点单（点击移出）' : '点进今晚菜单'}</span>
+            </button>
+            {isSelected && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ flexShrink: 0 }}
+                onClick={onOpenTonight}
+              >
+                去点单
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 主厨最新下厨手记（标注实际日期与是否来自最近一次下厨） */}
+        {chefNoteInfo && (
           <div className="notice notice-accent-bar" style={{ marginTop: 16 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-ink)' }}>
-              主厨手记（最近一次）
+            <div className="dish-chef-note-title tabular">
+              {chefNoteInfo.isFromLatestCook
+                ? `主厨手记 · ${chefNoteInfo.mealDate}（第 ${chefNoteInfo.orderIndex} 次）`
+                : `主厨手记 · 最近一条有笔记（${chefNoteInfo.mealDate} 第 ${chefNoteInfo.orderIndex} 次）`}
             </div>
-            <div style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{stats.latestChefNote}</div>
+            <div style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{chefNoteInfo.note}</div>
+            {!chefNoteInfo.isFromLatestCook && chefNoteInfo.latestCookDate && (
+              <div className="dish-chef-note-hint tabular">
+                最近一次下厨（{chefNoteInfo.latestCookDate}）暂未记手记
+              </div>
+            )}
           </div>
         )}
 
         <hr className="rule-divider" />
 
-        {/* 食材表、热量估算与份数换算 */}
-        <div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 10,
-            }}
-          >
-            <h2 className="section-heading" style={{ margin: 0 }}>
-              食材用料
-            </h2>
-            {(dish.ingredients.length > 0 || hasManualKcal) && (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-compact btn-secondary"
-                  aria-label="减少份数"
-                  disabled={servings <= 1}
-                  onClick={() => setServings(s => Math.max(1, s - 1))}
-                >
-                  −
-                </button>
-                <span className="tabular" style={{ fontSize: 13, fontWeight: 600, minWidth: 44, textAlign: 'center' }}>
-                  {servings} 人份
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-compact btn-secondary"
-                  aria-label="增加份数"
-                  disabled={servings >= maxServings}
-                  onClick={() => setServings(s => Math.min(maxServings, s + 1))}
-                >
-                  +
-                </button>
-              </div>
+        {lightRecorded ? (
+          <div className="dish-light-note">
+            <span>
+              {chef
+                ? '这道菜先凭照片和菜名上架了，做饭时或有空随时补齐用料、步骤和热量。'
+                : '这道菜已入菜单，可以直接点进今晚；用料和做法会随着下厨慢慢补齐。'}
+            </span>
+            {chef && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDishEditor({ mode: 'edit', dishId: dish.id })}
+              >
+                <EditIcon size={15} />
+                <span>补充用料与步骤</span>
+              </button>
             )}
           </div>
+        ) : (
+          <>
+            {/* 食材表、热量估算与份数换算 */}
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: 10,
+                }}
+              >
+                <h2 className="section-heading" style={{ margin: 0 }}>
+                  食材用料
+                </h2>
+                {(dish.ingredients.length > 0 || hasManualKcal) && (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary"
+                      aria-label="减少份数"
+                      disabled={servings <= 1}
+                      onClick={() => setServings(s => Math.max(1, s - 1))}
+                    >
+                      −
+                    </button>
+                    <span className="tabular" style={{ fontSize: 14, fontWeight: 600, minWidth: 48, textAlign: 'center' }}>
+                      {servings} 人份
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary"
+                      aria-label="增加份数"
+                      disabled={servings >= maxServings}
+                      onClick={() => setServings(s => Math.min(maxServings, s + 1))}
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
+              </div>
 
-          <div style={{ marginBottom: 12 }}>
-            <EnergySummary energy={displayEnergy} servings={servings} />
-          </div>
+              {(dish.ingredients.length > 0 || hasManualKcal) ? (
+                <>
+                  <div style={{ marginBottom: 12 }}>
+                    <EnergySummary energy={displayEnergy} servings={servings} />
+                  </div>
 
-          {hasManualKcal && dish.ingredients.length > 0 && (
-            <div className="energy-manual-banner">
-              当前以手填整份总热量（原 {dish.servings} 人份 {formatKcal(dish.manualKcal!)}）为准并按份数折算，下列食材仅作备料参考，不重复计入热量。
-            </div>
-          )}
-
-          {dish.ingredients.length === 0 ? (
-            <div className="notice">
-              <span>暂未录入食材清单{chef ? '，点右上角「编辑」可随时补充' : ''}。</span>
-            </div>
-          ) : (
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
-              {dish.ingredients.map((item, idx) => {
-                const inPantry = pantryLowerSet.has(item.name.trim().toLowerCase())
-                const inspection = !hasManualKcal
-                  ? inspectIngredientEnergy(item, dish.servings, servings)
-                  : null
-                return (
-                  <li
-                    key={`${item.name}-${idx}`}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'baseline',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      padding: '10px 0',
-                      borderBottom: '1px solid var(--line-hairline)',
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div>
-                        <span style={{ fontWeight: 500 }}>{item.name}</span>
-                        {item.note && (
-                          <span style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginLeft: 8 }}>
-                            {item.note}
-                          </span>
-                        )}
-                        {inPantry && (
-                          <span className="tag tag-olive" style={{ marginLeft: 8 }}>
-                            家里常备
-                          </span>
-                        )}
-                      </div>
-                      {inspection && (
-                        <div
-                          className={`energy-ing-note tabular ${
-                            inspection.status === 'counted'
-                              ? 'is-counted'
-                              : inspection.status === 'missing'
-                                ? 'is-missing'
-                                : ''
-                          }`}
-                        >
-                          {inspection.status === 'counted'
-                            ? `已计入 · ${formatApproxKcal(inspection.kcal)}`
-                            : inspection.status === 'zero'
-                              ? '已计入 · 0 千卡'
-                              : `未计入 · ${inspection.reason}`}
-                        </div>
-                      )}
+                  {hasManualKcal && dish.ingredients.length > 0 && (
+                    <div className="energy-manual-banner">
+                      当前以手填整份总热量（原 {dish.servings} 人份 {formatKcal(dish.manualKcal!)}）为准并按份数折算，下列食材仅作备料参考，不重复计入热量。
                     </div>
-                    <span
-                      className="tabular"
+                  )}
+
+                  {dish.ingredients.length > 0 && (
+                    <ul style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
+                      {dish.ingredients.map((item, idx) => {
+                        const inPantry = pantryLowerSet.has(item.name.trim().toLowerCase())
+                        const inspection = !hasManualKcal
+                          ? inspectIngredientEnergy(item, dish.servings, servings)
+                          : null
+                        return (
+                          <li
+                            key={`${item.name}-${idx}`}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'baseline',
+                              justifyContent: 'space-between',
+                              gap: 12,
+                              padding: '10px 0',
+                              borderBottom: '1px solid var(--line-hairline)',
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div>
+                                <span style={{ fontWeight: 500, fontSize: 15 }}>{item.name}</span>
+                                {item.note && (
+                                  <span style={{ fontSize: 13, color: 'var(--ink-tertiary)', marginLeft: 8 }}>
+                                    {item.note}
+                                  </span>
+                                )}
+                                {inPantry && (
+                                  <span className="tag tag-olive" style={{ marginLeft: 8 }}>
+                                    家里常备
+                                  </span>
+                                )}
+                              </div>
+                              {inspection && (
+                                <div
+                                  className={`energy-ing-note tabular ${
+                                    inspection.status === 'counted'
+                                      ? 'is-counted'
+                                      : inspection.status === 'missing'
+                                        ? 'is-missing'
+                                        : ''
+                                  }`}
+                                >
+                                  {inspection.status === 'counted'
+                                    ? `已计入 · ${formatApproxKcal(inspection.kcal)}`
+                                    : inspection.status === 'zero'
+                                      ? '已计入 · 0 千卡'
+                                      : `未计入 · ${inspection.reason}`}
+                                </div>
+                              )}
+                            </div>
+                            <span
+                              className="tabular"
+                              style={{
+                                fontWeight: 500,
+                                fontSize: 15,
+                                color: item.quantity === null ? 'var(--ink-secondary)' : 'var(--ink-primary)',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {formatIngredientAmount(item, dish.servings, servings)}
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <div className="dish-subtle-hint">
+                  <span>还没补食材清单，需要备料时可再记上。</span>
+                  {chef && (
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary"
+                      onClick={() => setDishEditor({ mode: 'edit', dishId: dish.id })}
+                    >
+                      补充用料
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <hr className="rule-divider" />
+
+            {/* 做法步骤 */}
+            <div>
+              <h2 className="section-heading">做法步骤</h2>
+              {dish.steps.length === 0 ? (
+                <div className="dish-subtle-hint">
+                  <span>
+                    {chef
+                      ? '做法步骤还没补全，做饭时边做边完善即可。'
+                      : '做法步骤还没写，做完可以在餐后日记里记下心得。'}
+                  </span>
+                  {chef && (
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary"
+                      onClick={() => setDishEditor({ mode: 'edit', dishId: dish.id })}
+                    >
+                      补充步骤
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                  {dish.steps.map((step, idx) => (
+                    <li
+                      key={idx}
                       style={{
-                        fontWeight: 500,
-                        color: item.quantity === null ? 'var(--ink-secondary)' : 'var(--ink-primary)',
-                        flexShrink: 0,
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 14,
+                        padding: '12px 0',
+                        borderBottom: '1px solid var(--line-hairline)',
                       }}
                     >
-                      {formatIngredientAmount(item, dish.servings, servings)}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
-
-        <hr className="rule-divider" />
-
-        {/* 做法步骤 */}
-        <div>
-          <h2 className="section-heading">做法步骤</h2>
-          {dish.steps.length === 0 ? (
-            <div className="notice">
-              <span>暂未填写详细步骤，做完后可以在餐后日记里随手记下做法心得。</span>
+                      <span
+                        className="serif tabular"
+                        style={{
+                          fontSize: 18,
+                          fontWeight: 600,
+                          color: 'var(--ink-tertiary)',
+                          minWidth: 26,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span style={{ fontSize: 15, lineHeight: 1.65 }}>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
-          ) : (
-            <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-              {dish.steps.map((step, idx) => (
-                <li
-                  key={idx}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 14,
-                    padding: '12px 0',
-                    borderBottom: '1px solid var(--line-hairline)',
-                  }}
-                >
-                  <span
-                    className="serif tabular"
-                    style={{
-                      fontSize: 18,
-                      fontWeight: 600,
-                      color: 'var(--ink-tertiary)',
-                      minWidth: 26,
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    {String(idx + 1).padStart(2, '0')}
-                  </span>
-                  <span style={{ fontSize: 15, lineHeight: 1.65 }}>{step}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
+          </>
+        )}
 
-        {/* 下厨记录 */}
-        {stats && stats.history.length > 0 && (
+        {/* 下厨记录：默认最近 5 条，分批展开并保留去日记看全部 */}
+        {historySlice.total > 0 && (
           <>
             <hr className="rule-divider" />
             <div>
@@ -404,7 +510,7 @@ export function DishDetailPage({
                 }}
               >
                 <h2 className="section-heading" style={{ margin: 0 }}>
-                  下厨记录（共 {stats.history.length} 次）
+                  下厨记录（共 {historySlice.total} 次）
                 </h2>
                 <button
                   type="button"
@@ -417,7 +523,7 @@ export function DishDetailPage({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {[...stats.history].reverse().map(record => (
+                {historySlice.items.map(record => (
                   <div key={record.meal.id} className="paper-block" style={{ padding: 12 }}>
                     <div
                       style={{
@@ -428,7 +534,7 @@ export function DishDetailPage({
                         marginBottom: record.memories.length > 0 ? 8 : 0,
                       }}
                     >
-                      <span className="tabular" style={{ fontSize: 13, fontWeight: 600 }}>
+                      <span className="tabular" style={{ fontSize: 14, fontWeight: 600 }}>
                         {record.meal.date} · {record.meal.slot === 'lunch' ? '午餐' : '晚餐'}
                       </span>
                       <span className={`tag ${record.orderIndex === 1 ? 'tag-accent' : ''}`}>
@@ -437,7 +543,7 @@ export function DishDetailPage({
                     </div>
 
                     {record.memories.length === 0 ? (
-                      <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+                      <div style={{ fontSize: 13, color: 'var(--ink-tertiary)' }}>
                         这顿吃完还没有写评价与心得
                       </div>
                     ) : (
@@ -453,7 +559,7 @@ export function DishDetailPage({
                               gap: 4,
                             }}
                           >
-                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 13 }}>
                               <strong>{getMemberName(state, mem.by)}</strong>
                               {mem.rating !== null && (
                                 <span className="tag">{formatRatingText(mem.rating)}</span>
@@ -483,6 +589,29 @@ export function DishDetailPage({
                   </div>
                 ))}
               </div>
+
+              {(historySlice.remaining > 0 || historySlice.canCollapse) && (
+                <div className="dish-history-more">
+                  {historySlice.remaining > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setHistoryVisible(v => v + DETAIL_HISTORY_STEP)}
+                    >
+                      展开更早记录（还有 {historySlice.remaining} 次）
+                    </button>
+                  )}
+                  {historySlice.canCollapse && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setHistoryVisible(DETAIL_HISTORY_INITIAL)}
+                    >
+                      收起
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}
@@ -492,7 +621,7 @@ export function DishDetailPage({
           <>
             <hr className="rule-divider" />
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+              <div style={{ fontSize: 14, color: 'var(--ink-secondary)' }}>
                 {dish.archived
                   ? '该菜目前已归档，不会出现在日常点餐菜单中。'
                   : usedInActiveMeal
@@ -522,29 +651,6 @@ export function DishDetailPage({
               )}
             </div>
           </>
-        )}
-
-        {/* 主操作栏 */}
-        {!dish.archived && (
-          <div style={{ marginTop: 22, display: 'flex', gap: 10 }}>
-            <button
-              type="button"
-              className={`btn btn-block ${isSelected ? 'btn-secondary' : 'btn-primary'}`}
-              onClick={() => toggleTrayDish(dish.id)}
-            >
-              {isSelected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
-              <span>{isSelected ? '已选进今晚待点单（点击移出）' : '点进今晚菜单'}</span>
-            </button>
-            {isSelected && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={onOpenTonight}
-              >
-                去看看
-              </button>
-            )}
-          </div>
         )}
       </section>
 

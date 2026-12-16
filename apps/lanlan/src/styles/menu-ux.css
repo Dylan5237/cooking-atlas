@@ -268,3 +268,113 @@
   font-size: 14px;
   line-height: 1.55;
 }
+
+/* =========================================================
+   菜品详情：竖照自适应完整展示、首屏点单与轻录收拢
+   ========================================================= */
+
+.dish-detail-page .photo-box.dish-hero-photo {
+  aspect-ratio: auto;
+  min-height: 160px;
+  background: var(--bg-paper-deep);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dish-detail-page .photo-box.dish-hero-photo img {
+  width: 100%;
+  height: auto;
+  max-height: min(46dvh, 380px);
+  object-fit: contain;
+}
+
+.dish-detail-order-bar {
+  margin-top: 14px;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.dish-chef-note-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.dish-chef-note-hint {
+  font-size: 13px;
+  color: var(--ink-tertiary);
+}
+
+.dish-light-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-surface);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.dish-subtle-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-surface);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.dish-history-more {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.dish-detail-page .energy-toggle {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+
+.dish-detail-page .energy-label,
+.dish-detail-page .energy-metric-caption,
+.dish-detail-page .energy-ing-note {
+  font-size: 13px;
+}
+
+.dish-detail-page .energy-details,
+.dish-detail-page .energy-unknown-sub,
+.dish-detail-page .energy-missing-strip,
+.dish-detail-page .energy-manual-banner {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* Welcome 开店码必填标识与部署电脑操作提示 */
+.field-required {
+  color: var(--accent);
+  font-weight: 600;
+  margin-left: 2px;
+}
+
+.field-guide {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}

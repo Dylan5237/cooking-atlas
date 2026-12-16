@@ -5,6 +5,7 @@ import { extractInviteCode } from '../lib/domainView'
 import { clearAllMenuViewStates } from '../lib/menuViewState'
 import { useApp } from '../state/AppContext'
 import '../styles/editorial.css'
+import '../styles/menu-ux.css'
 import {
   BistroWelcomeIllustration,
   EditorialDivider,
@@ -86,7 +87,7 @@ export function WelcomePage({ onSuccess }: Props) {
         return
       }
       if (setupRequired && !setupCode.trim()) {
-        setError('请先粘贴管理员保存的开店码')
+        setError('开店码为必填项：请在部署电脑上运行开店助手，粘贴复制的开店码')
         return
       }
       payload = {
@@ -322,21 +323,30 @@ export function WelcomePage({ onSuccess }: Props) {
                   {setupRequired && (
                     <div className="field">
                       <label className="field-label" htmlFor="wl-setup">
-                        <span>开店码</span>
-                        <span className="field-hint">本地复制后直接粘贴</span>
+                        <span>
+                          开店码
+                          <span className="field-required" aria-hidden="true">*</span>
+                        </span>
+                        <span className="field-hint">必填</span>
                       </label>
                       <input
                         id="wl-setup"
                         className="input mono"
                         type="text"
+                        required
+                        aria-required="true"
+                        aria-describedby="wl-setup-guide"
                         autoComplete="off"
                         autoCorrect="off"
                         autoCapitalize="none"
                         spellCheck={false}
-                        placeholder="粘贴管理员保存的开店码"
+                        placeholder="粘贴复制的开店码"
                         value={setupCode}
                         onChange={e => setSetupCode(e.target.value)}
                       />
+                      <p id="wl-setup-guide" className="field-guide">
+                        在部署电脑上运行开店助手，粘贴复制的开店码
+                      </p>
                     </div>
                   )}
                 </>
