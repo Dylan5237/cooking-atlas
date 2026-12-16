@@ -319,6 +319,28 @@ describe('一致性备份与完整性校验', () => {
 })
 
 describe('启动备份', () => {
+  it.each([
+    ['', 'restaurant.sqlite', 'LANLAN_SETUP_CODE'],
+    ['too-short', 'restaurant.sqlite', 'LANLAN_SETUP_CODE'],
+    ['test-only-setup-code', ':memory:', 'LANLAN_DB'],
+  ])('对外服务的开店码或数据库配置无效时，拒绝在备份或建库前启动 %#', (code, file, field) => {
+    const dir = tempDir()
+    const start = fileURLToPath(new URL('../server/start.ts', import.meta.url))
+    const result = spawnSync(process.execPath, ['--import', 'tsx', start], {
+      encoding: 'utf8',
+      timeout: 10000,
+      env: {
+        ...process.env,
+        LANLAN_HOST: '127.0.0.1', LANLAN_PORT: '0', LANLAN_SECURE_COOKIE: 'true',
+        LANLAN_SETUP_CODE: code, LANLAN_DB: file === ':memory:' ? file : path.join(dir, file),
+      },
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(field)
+    if (code) expect(result.stderr).not.toContain(code)
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
   it('已有数据库启动前生成带时间戳备份，同名自动避让且不覆盖；空库/缺失库跳过', async () => {
     const dir = tempDir()
     const dbPath = path.join(dir, 'startup.sqlite')
