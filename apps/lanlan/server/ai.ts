@@ -431,7 +431,43 @@ function parseAmount(raw: string): { quantity: number | null; unit: string } {
 }
 
 function stripListMarker(line: string): string {
-  return line.replace(/^\s*(?:[-*•·]|\d+\s*[.、)）])\s*/, '').trim()
+  return line.replace(/^\s*(?:[-*•·]|\d+\s*(?:[、)）]|[.](?!\d)))\s*/, '').trim()
+}
+
+function looksLikeStepLine(line: string): boolean {
+  return /^(?:\d+\s*(?:[、)）]|[.](?!\d))\s*|[-*•·]\s+|[①-⑩]\s*)/.test(line)
+}
+
+const INLINE_SECTION_RE = /(?:^|[，,、；;\s]+)(食材|用料|配料|材料|步骤|做法|制作步骤|烹饪步骤)\s*(?:[一二三四五六七八九十\d]+)?\s*[:：]\s*/
+const BARE_INGREDIENT_HINT_RE = /(?:好吃|美味|清淡|清爽|爽口|开胃|下饭|简单|容易|快手|营养|健康|适合|可以|需要|然后|之后|加入|放入|翻炒|炒熟|拌匀|出锅|步骤|做法|小贴士|提示|分钟|小时)/
+
+/** 按中英文分隔符拆出片段；同一段里“虾仁150克 青瓜半根”这种相邻用量也拆开，但不拆“虾仁 150克”。 */
+function splitDraftSegments(line: string): string[] {
+  const out: string[] = []
+  const spacedMeasure = new RegExp(`(${STATED_MEASURE}|${STATED_AMOUNT_WORDS})\\s+(?=[一-龥A-Za-z])`, 'gi')
+  const plainMeasure = `(?:\\d+(?:\\.\\d+)?|半|[一二两三四五六七八九十]{1,3})\\s*(?:${AMOUNT_UNITS})`
+  const beforeMeasure = new RegExp(
+    `\\s+(?=[一-龥A-Za-z]{1,10}\\s*(?:${plainMeasure}|${STATED_AMOUNT_WORDS})(?:$|[\\s，,、；;]))`,
+    'i',
+  )
+  for (const piece of line.split(/[，,、；;]+/)) {
+    const trimmed = piece.trim()
+    if (!trimmed) continue
+    for (const chunk of trimmed.replace(spacedMeasure, '$1\u0000').split('\u0000')) {
+      for (const part of chunk.split(beforeMeasure)) {
+        const value = part.trim()
+        if (value) out.push(value)
+      }
+    }
+  }
+  return out
+}
+
+function looksLikeBareIngredient(segment: string): boolean {
+  const body = segment.trim()
+  if (!body || body.length > 8) return false
+  if (!/^[一-龥A-Za-z][一-龥A-Za-z0-9（）()·\-_/ ]*$/.test(body)) return false
+  return !BARE_INGREDIENT_HINT_RE.test(body)
 }
 
 function looksLikeIngredientWithAmount(line: string): boolean {
@@ -536,7 +572,6 @@ function localDraftFromText(text: string, photoId?: string): DishInput | null {
   const ingredients: Ingredient[] = []
   const steps: string[] = []
   let section: 'none' | 'ingredients' | 'steps' = 'none'
-  let firstLineUsed = false
 
   const addStep = (rawStep: string) => {
     if (steps.length >= 40) return
@@ -548,24 +583,47 @@ function localDraftFromText(text: string, photoId?: string): DishInput | null {
     const parsed = parseIngredientLine(rawIngredient, allowBare)
     if (parsed) ingredients.push(parsed)
   }
+  const processFreeSegments = (rawSegments: string[]) => {
+    for (const rawSegment of rawSegments) {
+      const segment = rawSegment.trim()
+      if (!segment) continue
+      if (section === 'steps') {
+        addStep(segment)
+        continue
+      }
+      if (section === 'ingredients') {
+        addIngredient(segment, true)
+        continue
+      }
+      if (looksLikeStepLine(segment)) {
+        addStep(segment)
+        continue
+      }
+      if (!title) {
+        if (looksLikeIngredientWithAmount(segment)) {
+          addIngredient(segment, false)
+        } else {
+          const candidate = oneLine(stripListMarker(segment).replace(/^#+\s*/, ''))
+          if (candidate) title = candidate.slice(0, 60)
+        }
+        continue
+      }
+      if (looksLikeIngredientWithAmount(segment)) addIngredient(segment, false)
+      else if (looksLikeBareIngredient(segment)) addIngredient(segment, true)
+    }
+  }
 
   for (const rawLine of lines) {
     const line = rawLine.trim()
-    if (!title && !firstLineUsed) {
-      const labeledTitle = line.match(/^(?:菜名|名称|标题|菜谱|食谱)\s*[:：]\s*(.+)$/)
-      if (labeledTitle) {
-        title = oneLine(labeledTitle[1]).slice(0, 60)
-        firstLineUsed = true
-        continue
+    const labeledTitle = line.match(/^(?:菜名|名称|标题|菜谱|食谱)\s*[:：]\s*(.+)$/)
+    if (labeledTitle) {
+      const segments = splitDraftSegments(labeledTitle[1])
+      if (!title && segments.length) {
+        title = oneLine(segments[0]).slice(0, 60)
+        segments.shift()
       }
-    }
-    if (!title && !firstLineUsed) {
-      const candidate = oneLine(stripListMarker(line).replace(/^#+\s*/, ''))
-      if (candidate && !/^(?:食材|用料|配料|材料|步骤|做法|制作步骤|烹饪步骤)(?:[:：]|$)/.test(candidate)) {
-        title = candidate.slice(0, 60)
-        firstLineUsed = true
-        continue
-      }
+      processFreeSegments(segments)
+      continue
     }
 
     const categoryMatch = line.match(/^(?:分类|类别)\s*[:：]\s*(.+)$/)
@@ -591,34 +649,35 @@ function localDraftFromText(text: string, photoId?: string): DishInput | null {
       continue
     }
 
-    const ingredientHeader = line.match(/^(?:食材|用料|配料|材料)\s*(?:[:：]\s*(.*))?$/)
-    if (ingredientHeader) {
-      section = 'ingredients'
-      const rest = ingredientHeader[1]?.trim()
-      if (rest) {
-        for (const piece of rest.split(/[、，,；;]/).map(part => part.trim()).filter(Boolean)) {
-          addIngredient(piece, true)
-        }
+    const inlineSection = line.match(INLINE_SECTION_RE)
+    if (inlineSection) {
+      const before = line.slice(0, inlineSection.index ?? 0).trim()
+      if (before) processFreeSegments(splitDraftSegments(before))
+      const header = inlineSection[1]
+      const rest = line.slice((inlineSection.index ?? 0) + inlineSection[0].length).trim()
+      if (/^(?:食材|用料|配料|材料)$/.test(header)) {
+        section = 'ingredients'
+        if (rest) for (const piece of splitDraftSegments(rest)) addIngredient(piece, true)
+      } else {
+        section = 'steps'
+        if (rest) addStep(rest)
       }
       continue
     }
-    const stepHeader = line.match(/^(?:步骤|做法|制作步骤|烹饪步骤)\s*(?:[:：]\s*(.*))?$/)
-    if (stepHeader) {
+    if (/^(?:食材|用料|配料|材料)$/.test(line)) {
+      section = 'ingredients'
+      continue
+    }
+    if (/^(?:步骤|做法|制作步骤|烹饪步骤)$/.test(line)) {
       section = 'steps'
-      const rest = stepHeader[1]?.trim()
-      if (rest) addStep(rest)
       continue
     }
 
-    if (section === 'ingredients') {
-      addIngredient(line, true)
-    } else if (section === 'steps') {
+    if (section === 'steps') {
       addStep(line)
-    } else if (looksLikeIngredientWithAmount(line)) {
-      addIngredient(line, false)
-    } else if (/^\s*(?:\d+\s*[.、)）]|[-*•·])\s+/.test(line)) {
-      addStep(line)
+      continue
     }
+    processFreeSegments(splitDraftSegments(line))
   }
 
   if (!title) return null

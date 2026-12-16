@@ -1219,3 +1219,133 @@ describe('外部模型配餐、替换与许愿菜建议', () => {
     expect(result.message).toContain('未获得外发授权')
   })
 })
+
+describe('走查回归：本地草稿拆分', () => {
+  it('单行含逗号和用量时整理出菜名、明确食材与用量，支持顿号和多行', async () => {
+    const store = makeStore()
+    const single = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁，虾仁150克，青瓜半根', consent: false },
+      noPhoto,
+    )
+    expect(single.source).toBe('local')
+    expect(single.draft?.title).toBe('青瓜炒虾仁')
+    expect(single.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: 150, unit: '克' },
+      { name: '青瓜', quantity: 0.5, unit: '根' },
+    ])
+    expect(single.draft?.steps).toEqual([])
+    expect(single.draft?.minutes).toBeNull()
+
+    const multi = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁\n虾仁150克、青瓜半根\n做法：虾仁滑炒后下青瓜', consent: false },
+      noPhoto,
+    )
+    expect(multi.draft?.title).toBe('青瓜炒虾仁')
+    expect(multi.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: 150, unit: '克' },
+      { name: '青瓜', quantity: 0.5, unit: '根' },
+    ])
+    expect(multi.draft?.steps).toEqual(['虾仁滑炒后下青瓜'])
+
+    const spaced = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁，虾仁150克 青瓜半根，步骤：先炒虾仁再放青瓜', consent: false },
+      noPhoto,
+    )
+    expect(spaced.draft?.title).toBe('青瓜炒虾仁')
+    expect(spaced.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: 150, unit: '克' },
+      { name: '青瓜', quantity: 0.5, unit: '根' },
+    ])
+    expect(spaced.draft?.steps?.join('')).toContain('先炒虾仁再放青瓜')
+
+    const noComma = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁 虾仁150克 青瓜半根', consent: false },
+      noPhoto,
+    )
+    expect(noComma.draft?.title).toBe('青瓜炒虾仁')
+    expect(noComma.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: 150, unit: '克' },
+      { name: '青瓜', quantity: 0.5, unit: '根' },
+    ])
+  })
+
+  it('纯菜名与未知用量不杜撰食材或数量，照片无识别不生成草稿', async () => {
+    const store = makeStore()
+    const pure = await assist(store, CHEF, { task: 'draft', text: '青瓜炒虾仁', consent: false }, noPhoto)
+    expect(pure.draft?.title).toBe('青瓜炒虾仁')
+    expect(pure.draft?.ingredients).toEqual([])
+    expect(pure.draft?.steps).toEqual([])
+    expect(pure.draft?.minutes).toBeNull()
+
+    const unknown = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁\n食材：虾仁、青瓜', consent: false },
+      noPhoto,
+    )
+    expect(unknown.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: null, unit: '待补充' },
+      { name: '青瓜', quantity: null, unit: '待补充' },
+    ])
+    const bare = await assist(
+      store,
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁，虾仁，青瓜', consent: false },
+      noPhoto,
+    )
+    expect(bare.draft?.title).toBe('青瓜炒虾仁')
+    expect(bare.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: null, unit: '待补充' },
+      { name: '青瓜', quantity: null, unit: '待补充' },
+    ])
+
+    configureAi()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('bad', { status: 500 })))
+    const photoOnly = await assist(
+      store,
+      CHEF,
+      { task: 'draft', photo: 'photo-own-1', consent: true },
+      vi.fn(() => JPEG),
+    )
+    expect(photoOnly.source).toBe('local')
+    expect(photoOnly.draft).toBeUndefined()
+    expect(photoOnly.message).toContain('未生成草稿')
+  })
+
+  it('外部模型返回同句草稿时只采纳原文明确写出的用量', async () => {
+    configureAi()
+    mockFetch(() =>
+      aiResponse({
+        title: '青瓜炒虾仁',
+        ingredients: [
+          { name: '虾仁', quantity: 999, unit: '克' },
+          { name: '青瓜', quantity: 2, unit: '个' },
+          { name: '盐', quantity: 5, unit: '克' },
+        ],
+        steps: ['炒熟'],
+      }),
+    )
+    const result = await assist(
+      makeStore(),
+      CHEF,
+      { task: 'draft', text: '青瓜炒虾仁，虾仁150克，青瓜半根', consent: true },
+      noPhoto,
+    )
+    expect(result.source).toBe('ai')
+    expect(result.draft?.title).toBe('青瓜炒虾仁')
+    expect(result.draft?.ingredients).toEqual([
+      { name: '虾仁', quantity: 150, unit: '克' },
+      { name: '青瓜', quantity: 0.5, unit: '根' },
+      { name: '盐', quantity: null, unit: '待补充' },
+    ])
+  })
+})
+
