@@ -1463,3 +1463,36 @@ describe('走查回归：配餐真实性与多样性', () => {
     expect(result.message).not.toContain('本次文字提到：番茄')
   })
 })
+
+describe('手头/厨房食材与常备清单上限', () => {
+  it('手头/厨房有食材启用本次加权，常备满 50 项也不挤掉本次明确食材', async () => {
+    const fullPantry = Array.from({ length: 50 }, (_, index) => `常备食材${index + 1}`)
+    const store = makeStore({
+      pantry: fullPantry,
+      dishes: [
+        makeDish('h-broccoli', '蒜蓉西兰花', '素菜', 10, [['西兰花', 1, '颗'], ['大蒜', 2, '瓣']]),
+        makeDish('h-onion', '洋葱炒蛋', '家常菜', 10, [['洋葱', 1, '个'], ['鸡蛋', 2, '个']]),
+      ],
+    })
+    for (const text of ['手头有洋葱，十分钟内', '厨房有洋葱，十分钟内']) {
+      const result = await assist(store, CHEF, { task: 'recommend', text, consent: false }, noPhoto)
+      expect(result.source).toBe('local')
+      expect(result.dishIds).toEqual(['h-onion'])
+      expect(result.message).toContain('本次文字提到：洋葱')
+    }
+
+    configureAi()
+    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [1], suggestion: '' }))
+    const external = await assist(store, CHEF, { task: 'recommend', text: '手头有洋葱，十分钟内', consent: true }, noPhoto)
+    expect(external.source).toBe('ai')
+    const payload = recommendPayload(fetchMock)
+    expect(payload.pantry[0]).toBe('洋葱')
+    expect(payload.pantry.length).toBe(50)
+    expect(payload.pantry).toContain('洋葱')
+
+    // 未提食材清单时仍不外发常备清单
+    const plainFetch = mockFetch(() => aiResponse({ dishIndexes: [], suggestion: '灵感' }))
+    await assist(store, CHEF, { task: 'recommend', text: '2个人，十分钟内', consent: true }, noPhoto)
+    expect(recommendPayload(plainFetch).pantry).toBeUndefined()
+  })
+})
