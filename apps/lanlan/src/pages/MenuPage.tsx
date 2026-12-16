@@ -706,15 +706,18 @@ export function MenuPage({
           <div className="editorial-enter">
             <div className="menu-empty-folio">
               <div className="menu-empty-frame" aria-hidden="true" />
-              <div className="menu-empty-eyebrow">今日开张 · 私人餐牌</div>
+              <div className="menu-empty-eyebrow">{archivedDishes.length ? '私人餐牌' : '今日开张 · 私人餐牌'}</div>
 
               <EmptyMenuIllustration role={chef ? 'chef' : 'taster'} />
 
               <h2 className="menu-empty-title">
-                {chef ? `${state.name}刚挂牌，写下第一道菜` : `${state.name}刚刚挂牌`}
+                {archivedDishes.length ? '今天的餐牌还是空的' :
+                  chef ? `${state.name}刚挂牌，写下第一道菜` : `${state.name}刚刚挂牌`}
               </h2>
               <p className="menu-empty-desc">
-                {chef
+                {archivedDishes.length
+                  ? chef ? '可以把以前做过的菜重新上架，也可以添一道新菜。' : '有想吃的菜，可以先告诉主厨。'
+                  : chef
                   ? '先拍张照、写上菜名就能上架，用料和做法以后做饭时再慢慢补。'
                   : '主厨正在准备第一批拿手菜。今晚嘴馋什么，先去留个愿望吧。'}
               </p>
@@ -724,13 +727,22 @@ export function MenuPage({
               <div className="menu-empty-actions">
                 {chef ? (
                   <>
+                    {archivedDishes.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-block"
+                        onClick={() => { setSegment('archived'); setQuery(''); setCategory('全部') }}
+                      >
+                        查看已归档的 {archivedDishes.length} 道菜
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-primary btn-block"
                       onClick={() => setDishEditor({ mode: 'create', initialTab: 'manual' })}
                     >
                       <CameraIcon size={17} />
-                      <span>拍下第一道菜</span>
+                      <span>{archivedDishes.length ? '添一道新菜' : '拍下第一道菜'}</span>
                     </button>
                     <button
                       type="button"
