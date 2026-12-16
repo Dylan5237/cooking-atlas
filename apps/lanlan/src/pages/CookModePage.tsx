@@ -91,11 +91,21 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       const live = state.dishes.find(d => d.id === id)
       const snap = meal.snapshots.find(s => s.id === id)
       if (preferSnapshot && snap) {
+        const cook = snap.cook
         return {
           id,
           title: snap.title.trim() ? snap.title : (live?.title ?? '菜品'),
           photo: snap.photo !== undefined ? snap.photo : (live?.photo ?? null),
-          dish: live ?? null,
+          dish: cook
+            ? {
+                ...live,
+                category: live?.category ?? '',
+                servings: cook.servings,
+                minutes: cook.minutes,
+                ingredients: cook.ingredients,
+                steps: cook.steps,
+              }
+            : (live ?? null),
         }
       }
       return {
