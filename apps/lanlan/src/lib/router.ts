@@ -10,6 +10,14 @@ export type RouteMatch =
   | { name: 'journal'; query: URLSearchParams }
   | { name: 'settings' }
 
+function decodeSegment(value: string): string | null {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
+}
+
 export function parseRoute(pathname: string, search: string): RouteMatch {
   const clean = pathname.replace(/\/+$/, '') || '/'
   const query = new URLSearchParams(search)
@@ -17,14 +25,14 @@ export function parseRoute(pathname: string, search: string): RouteMatch {
   if (clean === '/welcome') return { name: 'welcome' }
   if (clean === '/' || clean === '/menu') return { name: 'menu', query }
   if (clean.startsWith('/menu/')) {
-    const id = decodeURIComponent(clean.slice('/menu/'.length))
+    const id = decodeSegment(clean.slice('/menu/'.length))
     if (id) return { name: 'dish', id }
     return { name: 'menu', query }
   }
   if (clean === '/tonight') return { name: 'tonight', query }
   if (clean === '/tonight/cook') return { name: 'cook' }
   if (clean.startsWith('/tonight/cook/')) {
-    const mealId = decodeURIComponent(clean.slice('/tonight/cook/'.length))
+    const mealId = decodeSegment(clean.slice('/tonight/cook/'.length))
     return { name: 'cook', mealId: mealId || undefined }
   }
   if (clean === '/wishes') return { name: 'wishes' }
