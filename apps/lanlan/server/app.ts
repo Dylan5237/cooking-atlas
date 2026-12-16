@@ -353,6 +353,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.addHook('onSend', async (req, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff')
+    // 入口能从手机公网打开，登录页、深链接和照片都不需要被搜索引擎收录。
+    reply.header('X-Robots-Tag', 'noindex, nofollow')
     reply.header('Referrer-Policy', 'same-origin')
     reply.header('Content-Security-Policy', CONTENT_SECURITY_POLICY)
     reply.header('X-Frame-Options', 'DENY')

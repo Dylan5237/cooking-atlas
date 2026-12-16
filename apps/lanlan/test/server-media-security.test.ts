@@ -143,6 +143,7 @@ describe('私有图片：上传、旋转、去元数据、缩放与缩略图', (
     expect(String(fullRes.headers['cache-control'])).toBe('private, no-store')
     expect(fullRes.headers['vary']).toBeUndefined()
     expect(fullRes.headers['x-frame-options']).toBe('DENY')
+    expect(fullRes.headers['x-robots-tag']).toBe('noindex, nofollow')
     expect(fullRes.headers['cross-origin-resource-policy']).toBe('same-origin')
     expect(String(fullRes.headers['content-security-policy'])).toContain("frame-ancestors 'none'")
     const fullMeta = await sharp(fullRes.rawPayload).metadata()
@@ -368,6 +369,7 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     expect(csp).toContain("object-src 'none'")
     expect(csp).toContain("frame-ancestors 'none'")
     expect(index.headers['x-frame-options']).toBe('DENY')
+    expect(index.headers['x-robots-tag']).toBe('noindex, nofollow')
     expect(index.headers['cross-origin-resource-policy']).toBe('same-origin')
 
     const manifest = await app.inject({ method: 'GET', url: '/manifest.webmanifest' })
@@ -447,6 +449,7 @@ describe('静态 dist、错误处理、限流与安全头', () => {
     expect(state.headers['x-content-type-options']).toBe('nosniff')
     expect(state.headers['cache-control']).toBe('no-store')
     expect(state.headers['referrer-policy']).toBe('same-origin')
+    expect(state.headers['x-robots-tag']).toBe('noindex, nofollow')
     expect(String(state.headers['content-security-policy'])).toContain("frame-ancestors 'none'")
     expect(state.headers['x-frame-options']).toBe('DENY')
     expect(state.headers['cross-origin-resource-policy']).toBe('same-origin')
