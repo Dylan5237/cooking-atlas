@@ -88,3 +88,4 @@ export type AiResult = {
   suggestion?: string // 外部灵感，仅供学习，永远不自动变成一道菜
 }
 export type ApiFailure = { error: string; message: string }
+export type PublicConfig = { setupRequired: boolean; registrationClosed?: boolean }

@@ -53,7 +53,9 @@ function tempDir(): string {
   return dir
 }
 
-async function openApp(options: { setupCode?: string; secureCookie?: boolean } = {}) {
+async function openApp(
+  options: { setupCode?: string; secureCookie?: boolean; singleRestaurant?: boolean } = {},
+) {
   const dir = tempDir()
   const dbPath = path.join(dir, 'lanlan.sqlite')
   const app = await buildApp({ dbPath, ...options })
@@ -576,7 +578,93 @@ describe('邀请码与双人加入', () => {
   })
 })
 
-describe('API 前缀隔离', () => {
+describe('单店模式与 API 前缀隔离', () => {
+  it('singleRestaurant 下已有餐厅后 config 返回 registrationClosed，再建店返回 409 中文引导，join/login 仍正常', async () => {
+    const { app, dbPath } = await openApp({ setupCode: 'OPEN-ONE', singleRestaurant: true })
+    const cfg0 = await app.inject({ method: 'GET', url: '/lanlan-api/config' })
+    expect(cfg0.json()).toEqual({ setupRequired: true })
+
+    const chef = await createChef(app, 'chef_single', 'password123', { setupCode: 'OPEN-ONE' })
+    expect(rawCookieHeader(chef.res)).toContain('Path=/lanlan-api/')
+    const cfg1 = await app.inject({ method: 'GET', url: '/lanlan-api/config' })
+    expect(cfg1.json()).toEqual({ setupRequired: true, registrationClosed: true })
+
+    const second = await postJson(app, '/lanlan-api/auth', {
+      action: 'create',
+      username: 'chef_single_2',
+      password: 'password123',
+      setupCode: 'OPEN-ONE',
+    })
+    expect(second.statusCode).toBe(409)
+    expect(second.json().error).toBe('REGISTRATION_CLOSED')
+    expect(second.json().message).toContain('已有餐厅开张')
+    expect(second.json().message).toContain('登录')
+    expect(second.headers['set-cookie']).toBeUndefined()
+
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    const counts = db
+      .prepare('SELECT (SELECT COUNT(*) FROM restaurants) AS r, (SELECT COUNT(*) FROM users) AS u')
+      .get() as { r: number; u: number }
+    db.close()
+    expect(counts).toEqual({ r: 1, u: 1 })
+
+    const taster = await joinTaster(app, 'taster_single', chef.state.invite.code)
+    expect(taster.res.statusCode).toBe(200)
+    expect(taster.state.id).toBe(chef.state.id)
+    const login = await postJson(app, '/lanlan-api/auth', {
+      action: 'login',
+      username: 'chef_single',
+      password: 'password123',
+    })
+    expect(login.statusCode).toBe(200)
+    expect(login.json().id).toBe(chef.state.id)
+  })
+
+  it('singleRestaurant 并发两个合法 create 只成功一个', async () => {
+    const { app, dbPath } = await openApp({ setupCode: 'OPEN-RACE', singleRestaurant: true })
+    const results = await Promise.all([
+      postJson(app, '/lanlan-api/auth', {
+        action: 'create',
+        username: 'race_chef_a',
+        password: 'password123',
+        setupCode: 'OPEN-RACE',
+      }),
+      postJson(app, '/lanlan-api/auth', {
+        action: 'create',
+        username: 'race_chef_b',
+        password: 'password123',
+        setupCode: 'OPEN-RACE',
+      }),
+    ])
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409])
+    const closed = results.find((r) => r.statusCode === 409)!
+    expect(closed.json().error).toBe('REGISTRATION_CLOSED')
+    expect(closed.json().message).toContain('仅开放一家餐厅')
+
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    const counts = db
+      .prepare('SELECT (SELECT COUNT(*) FROM restaurants) AS r, (SELECT COUNT(*) FROM users) AS u')
+      .get() as { r: number; u: number }
+    db.close()
+    expect(counts).toEqual({ r: 1, u: 1 })
+    const cfg = await app.inject({ method: 'GET', url: '/lanlan-api/config' })
+    expect(cfg.json()).toEqual({ setupRequired: true, registrationClosed: true })
+  })
+
+  it('未指定 singleRestaurant 时保持多店', async () => {
+    const { app } = await openApp({ setupCode: 'OPEN-MULTI' })
+    await createChef(app, 'multi_a', 'password123', { setupCode: 'OPEN-MULTI' })
+    const cfg = await app.inject({ method: 'GET', url: '/lanlan-api/config' })
+    expect(cfg.json()).toEqual({ setupRequired: true })
+    const second = await postJson(app, '/lanlan-api/auth', {
+      action: 'create',
+      username: 'multi_b',
+      password: 'password123',
+      setupCode: 'OPEN-MULTI',
+    })
+    expect(second.statusCode).toBe(200)
+  })
+
   it('旧 /api 前缀不再受理，不写库也不下发 Cookie', async () => {
     const { app, dbPath } = await openApp({ setupCode: 'OPEN-LEGACY' })
     const oldConfig = await app.inject({ method: 'GET', url: '/api/config' })

@@ -38,6 +38,7 @@ const app = await buildApp({
   setupCode,
   secureCookie,
   distDir,
+  singleRestaurant: setupCode !== undefined,
 })
 
 let closing = false

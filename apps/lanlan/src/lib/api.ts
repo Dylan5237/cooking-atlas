@@ -5,6 +5,7 @@ import type {
   AuthInput,
   Command,
   Mutation,
+  PublicConfig,
   State,
 } from '../../contract'
 
@@ -221,8 +222,8 @@ async function requestJson<T>(
   }
 }
 
-export async function getConfig(): Promise<{ setupRequired: boolean }> {
-  return requestJson<{ setupRequired: boolean }>(`${API_BASE}/config`, { method: 'GET' })
+export async function getConfig(): Promise<PublicConfig> {
+  return requestJson<PublicConfig>(`${API_BASE}/config`, { method: 'GET' })
 }
 
 export async function authenticate(input: AuthInput): Promise<State> {

@@ -3,10 +3,13 @@ import type { Command, State } from '../contract'
 import {
   AI_API_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
+  authenticate,
   buildCommandMutation,
   callAi,
   fetchState,
+  getConfig,
   isCurrentSession,
+  photoUrl,
   shouldRunCommandRetry,
   type SessionToken,
 } from '../src/lib/api'
@@ -375,5 +378,49 @@ describe('API 请求超时与取消', () => {
     // 若计时器未清理，推进时间后不应产生额外副作用/未处理拒绝
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1000)
     expect(okFetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('API 前缀与单店错误展示', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  test('前端请求统一走 /lanlan-api，透传 registrationClosed 并展示 409 中文引导', async () => {
+    const calls: string[] = []
+    const closedMessage = '本站仅开放一家餐厅，已有餐厅开张，无法再新建。请使用已有账号登录，或凭主厨分享的邀请码入座。'
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      calls.push(url)
+      if (url === '/lanlan-api/config') {
+        return new Response(JSON.stringify({ setupRequired: true, registrationClosed: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url === '/lanlan-api/auth') {
+        return new Response(JSON.stringify({ error: 'REGISTRATION_CLOSED', message: closedMessage }), {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url === '/lanlan-api/state') {
+        return new Response(JSON.stringify(stateFixture()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getConfig()).resolves.toEqual({ setupRequired: true, registrationClosed: true })
+    await expect(
+      authenticate({ action: 'create', username: 'chef', password: 'password123' }),
+    ).rejects.toMatchObject({ status: 409, code: 'REGISTRATION_CLOSED', message: closedMessage })
+    await expect(fetchState()).resolves.toMatchObject({ id: 'r1' })
+    expect(calls).toEqual(['/lanlan-api/config', '/lanlan-api/auth', '/lanlan-api/state'])
+    expect(photoUrl('ph_1')).toBe('/lanlan-api/photo/ph_1')
+    expect(photoUrl('ph_1', 'thumb')).toBe('/lanlan-api/photo/ph_1?size=thumb')
   })
 })

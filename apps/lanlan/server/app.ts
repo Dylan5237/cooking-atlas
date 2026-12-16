@@ -12,6 +12,7 @@ import type {
   Command,
   Mutation,
   Person,
+  PublicConfig,
   Restaurant,
   State,
 } from '../contract'
@@ -70,6 +71,7 @@ export type BuildAppOptions = {
   setupCode?: string
   secureCookie?: boolean
   distDir?: string
+  singleRestaurant?: boolean
 }
 
 const DEFAULT_RESTAURANT_NAME = '兰兰餐厅'
@@ -268,6 +270,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const setupCode =
     typeof options.setupCode === 'string' && options.setupCode.length > 0 ? options.setupCode : undefined
   const secureCookie = Boolean(options.secureCookie)
+  const singleRestaurant = Boolean(options.singleRestaurant)
 
   const db = openDatabase(dbPath)
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: false })
@@ -427,6 +430,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const findMemberRevision = db.prepare(
     "SELECT r.revision FROM restaurants r WHERE r.id = ? AND json_type(r.doc, '$.members') = 'array' AND EXISTS (SELECT 1 FROM json_each(r.doc, '$.members') m WHERE json_extract(m.value, '$.id') = ?)",
   )
+  const findAnyRestaurant = db.prepare('SELECT 1 AS ok FROM restaurants LIMIT 1')
   const findPhotoBytes = db.prepare('SELECT restaurant_id, mime, bytes AS data FROM photos WHERE id = ?')
   const findPhotoThumb = db.prepare('SELECT restaurant_id, mime, thumb AS data FROM photos WHERE id = ?')
 
@@ -513,6 +517,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     try {
       const { token, state } = transaction(db, () => {
+        if (singleRestaurant && findAnyRestaurant.get()) {
+          throw new HttpError(
+            409,
+            'REGISTRATION_CLOSED',
+            '本站仅开放一家餐厅，已有餐厅开张，无法再新建。请使用已有账号登录，或凭主厨分享的邀请码入座。',
+          )
+        }
         const taken = db.prepare('SELECT 1 AS ok FROM users WHERE username = ?').get(username)
         if (taken) throw new HttpError(409, 'USERNAME_TAKEN', '账号已被使用')
         const uniqueCode = generateUniqueInviteCode(db)
@@ -643,7 +654,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.get('/health', async () => ({ ok: true }))
 
-  app.get('/lanlan-api/config', async () => ({ setupRequired: setupCode !== undefined }))
+  app.get(
+    '/lanlan-api/config',
+    async (): Promise<PublicConfig> =>
+      singleRestaurant && findAnyRestaurant.get()
+        ? { setupRequired: setupCode !== undefined, registrationClosed: true }
+        : { setupRequired: setupCode !== undefined },
+  )
 
   app.post(
     '/lanlan-api/auth',
