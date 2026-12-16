@@ -775,7 +775,6 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     .map(id => activeDishMap.get(id))
     .filter((d): d is NonNullable<typeof d> => Boolean(d))
 
-  const tableSummary = summarizeTableMinutes(recommendedDishes)
   const extraTrayDishes = result
     ? activeTrayIds
         .filter(id => !result.dishIds.includes(id))
@@ -787,9 +786,10 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     : []
   const hasConflictingExtraTray = conflictingExtraTrayDishes.length > 0
   const conflictingExtraTitles = [...new Set(conflictingExtraTrayDishes.map(dish => dish.title))]
-  const mergeExtraWithResult = preserveExtraTrayOnAdopt && !hasConflictingExtraTray
-  const tooManyDishes =
-    recommendedDishes.length + (mergeExtraWithResult ? extraTrayDishes.length : 0) > 30
+  const mergeExtraWithResult = preserveExtraTrayOnAdopt && !hasConflictingExtraTray && extraTrayDishes.length > 0
+  const proposedDishes = mergeExtraWithResult ? [...extraTrayDishes, ...recommendedDishes] : recommendedDishes
+  const tableSummary = summarizeTableMinutes(proposedDishes)
+  const tooManyDishes = proposedDishes.length > 30
   const missingResultTitles = result
     ? result.dishIds
         .filter(id => !activeDishMap.has(id))
@@ -1203,7 +1203,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             </div>
             <div className="rec-result-total tabular">
               {recommendedDishes.length > 0
-                ? `推荐 ${recommendedDishes.length} 道 · ${tableSummary.headline}`
+                ? `${mergeExtraWithResult ? '合并后' : '推荐'} ${proposedDishes.length} 道 · ${tableSummary.headline}`
                 : '当前条件暂无刚好合适的菜'}
             </div>
             {(result.appliedText || resultAvoidLabels.length > 0) && (
@@ -1247,7 +1247,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             </div>
           )}
 
-          {timeNotMet && !conflictCoversTime && (
+          {timeNotMet && !conflictCoversTime && !mergeExtraWithResult && (
             <div className="notice notice-amber rec-notice-compact" role="status">
               {tableSummary.unknownCount
                 ? '有菜没填用时，暂时无法核对整桌时限。'
@@ -1387,6 +1387,14 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                       只用这桌替换
                     </button>
                   </div>
+                  {mergeExtraWithResult && (
+                    <div role="status" className={timeNotMet ? 'notice notice-amber rec-notice-compact' : 'tabular'}>
+                      合并后共 {proposedDishes.length} 道，{tableSummary.headline}。
+                      {timeNotMet && (tableSummary.unknownCount
+                        ? '有菜未填耗时，无法核对时限。'
+                        : `超过 ${resultEffectiveMinutes} 分钟的目标，可改选「只用这桌替换」。`)}
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -1394,10 +1402,10 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
 
           {recommendedDishes.length > 0 && (
             <EnergySummary
-              energy={sumEnergy(recommendedDishes.map(dish => dishEnergy(dish, 2)))}
+              energy={sumEnergy(proposedDishes.map(dish => dishEnergy(dish, 2)))}
               servings={2}
               compact
-              scopeLabel="这桌菜"
+              scopeLabel={mergeExtraWithResult ? '合并后' : '这桌菜'}
             />
           )}
 

@@ -452,6 +452,30 @@ describe('AiRecommendDrawer 采纳与忌口闭环', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
+  test.each([15, null])('把待点菜合回时按整桌提示热量和时限，替换后恢复推荐值（旧菜耗时 %s）', async minutes => {
+    vi.mocked(callAi).mockResolvedValueOnce({
+      source: 'local', message: '已用本店规则配餐。', dishIds: ['d-onion-pork'],
+    })
+    const dishes = sampleDishes.map(dish => dish.id === 'd-greens'
+      ? { ...dish, manualKcal: 200, minutes }
+      : { ...dish, manualKcal: 350 })
+    const { host, setTrayDishes } = await setupDrawer({ state: makeState(true, dishes), trayIds: ['d-greens'] })
+    await setCheckbox(findSwitchCheckbox(host, '带上待点单'), false)
+    await clickButton(host, '20分钟内')
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(host.textContent).toContain('推荐 1 道 · 整桌合计约 12 分钟')
+    await clickButton(host, '和这桌一起保留')
+    const summary = host.querySelector('.rec-tray-banner [role=status]')!
+    expect(summary.textContent).toContain(minutes ? '合并后共 2 道，整桌合计约 27 分钟' : '另有 1 道未填耗时')
+    expect(summary.textContent).toContain(minutes ? '超过 20 分钟' : '无法核对时限')
+    expect(host.textContent).toContain('550')
+    await clickButton(host, '只用这桌替换')
+    expect(host.querySelector('.rec-tray-banner [role=status]')).toBeNull()
+    expect(host.textContent).not.toContain('550')
+    expect(host.textContent).toContain('350')
+    expect(setTrayDishes).not.toHaveBeenCalled()
+  })
+
   test('结果内菜同步下架时阻止采纳并明确重新配餐', async () => {
     vi.mocked(callAi).mockResolvedValue({
       source: 'local',
