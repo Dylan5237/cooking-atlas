@@ -298,6 +298,51 @@ test('仅填写菜名即可上架，只提交菜名等默认字段并在成功�
   expect(localStorage.getItem('lanlan:v2:home:chef:draft:dish:create')).toBeNull()
 })
 
+test('编辑缺主料菜品时折叠按钮拆行且只标已知部分缺项，不直接冒出低热量小计', async () => {
+  const fish = makeDish({
+    id: 'dish-fish',
+    title: '清蒸鲈鱼',
+    ingredients: [
+      { name: '鲈鱼', quantity: 360, unit: '克' },
+      { name: '生姜', quantity: 10, unit: '克' },
+      { name: '大葱', quantity: 20, unit: '克' },
+    ],
+    steps: ['铺葱姜蒸熟'],
+  })
+  setApp({ state: makeState({ dishes: [fish] }) })
+  const { host, render } = setupRender()
+
+  await render({ mode: 'edit', dishId: fish.id })
+  const toggleBtn = host.querySelector<HTMLButtonElement>('button.dish-editor-more-toggle')
+  expect(toggleBtn).not.toBeNull()
+  expect(toggleBtn!.classList.contains('btn-block')).toBe(false)
+  const titleEl = toggleBtn!.querySelector('.dish-editor-more-title')
+  const metaEl = toggleBtn!.querySelector('.dish-editor-more-meta')
+  expect(titleEl?.textContent).toBe('收起简介、食材、热量与步骤')
+  expect(metaEl?.textContent).toContain('3 料')
+  expect(metaEl?.textContent).toContain('仅已知部分 · 缺 1 项')
+  expect(metaEl?.textContent).not.toMatch(/\d+\s*千卡/)
+  expect(metaEl?.textContent).toContain('1 步')
+})
+
+test('新建抽屉入口明示快速录菜与照片可选，菜名框位于照片区之前', async () => {
+  setApp({ state: makeState() })
+  const { host, render } = setupRender()
+
+  await render({ mode: 'create' })
+  const text = dialog(host).textContent ?? ''
+  expect(text).toContain('快速录菜（推荐）')
+  expect(text).toContain('菜品照片（可选）')
+  expect(text).toContain('可不传，做完再补')
+  expect(text).toContain('留空即未分类')
+
+  const titleInput = host.querySelector<HTMLInputElement>('#dish-title-input')!
+  const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!
+  expect(
+    Boolean(titleInput.compareDocumentPosition(fileInput) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true)
+})
+
 test('数量栏直接输入带单位用量时识别单位并真实提交 quantity 与 unit', async () => {
   const executeCommand = vi.fn<ExecuteCommandFn>().mockImplementation(async command => {
     if (command.type !== 'addDish') throw new Error('unexpected command')
@@ -842,4 +887,49 @@ test('新建菜保存等待落库期间同样锁住输入、关闭与重复提�
   expect(onSaved).toHaveBeenCalledWith('new-dish', true)
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(localStorage.getItem('lanlan:v2:home:chef:draft:dish:create')).toBeNull()
+})
+
+test('编辑缺主料菜品时折叠按钮拆行且只标已知部分缺项，不直接冒出低热量小计', async () => {
+  const fish = makeDish({
+    id: 'dish-fish',
+    title: '清蒸鲈鱼',
+    ingredients: [
+      { name: '鲈鱼', quantity: 360, unit: '克' },
+      { name: '生姜', quantity: 10, unit: '克' },
+      { name: '大葱', quantity: 20, unit: '克' },
+    ],
+    steps: ['铺葱姜蒸熟'],
+  })
+  setApp({ state: makeState({ dishes: [fish] }) })
+  const { host, render } = setupRender()
+
+  await render({ mode: 'edit', dishId: fish.id })
+  const toggleBtn = host.querySelector<HTMLButtonElement>('button.dish-editor-more-toggle')
+  expect(toggleBtn).not.toBeNull()
+  expect(toggleBtn!.classList.contains('btn-block')).toBe(false)
+  const titleEl = toggleBtn!.querySelector('.dish-editor-more-title')
+  const metaEl = toggleBtn!.querySelector('.dish-editor-more-meta')
+  expect(titleEl?.textContent).toBe('收起简介、食材、热量与步骤')
+  expect(metaEl?.textContent).toContain('3 料')
+  expect(metaEl?.textContent).toContain('仅已知部分 · 缺 1 项')
+  expect(metaEl?.textContent).not.toMatch(/\d+\s*千卡/)
+  expect(metaEl?.textContent).toContain('1 步')
+})
+
+test('新建抽屉入口明示快速录菜与照片可选，菜名框位于照片区之前', async () => {
+  setApp({ state: makeState() })
+  const { host, render } = setupRender()
+
+  await render({ mode: 'create' })
+  const text = dialog(host).textContent ?? ''
+  expect(text).toContain('快速录菜（推荐）')
+  expect(text).toContain('菜品照片（可选）')
+  expect(text).toContain('可不传，做完再补')
+  expect(text).toContain('留空即未分类')
+
+  const titleInput = host.querySelector<HTMLInputElement>('#dish-title-input')!
+  const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!
+  expect(
+    Boolean(titleInput.compareDocumentPosition(fileInput) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true)
 })

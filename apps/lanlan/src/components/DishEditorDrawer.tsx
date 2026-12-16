@@ -27,6 +27,7 @@ import { EnergySummary } from './EnergySummary'
 import { PhotoUploader } from './PhotoUploader'
 import { PlusIcon, SparkleIcon, TrashIcon } from './Icons'
 import '../styles/energy.css'
+import '../styles/menu-ux.css'
 import '../styles/ux-polish.css'
 
 type Props = {
@@ -958,11 +959,15 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           )
   const previewCompactHint =
     livePreviewEnergy.kcal === null
-      ? null
+      ? livePreviewEnergy.missing.length > 0
+        ? '热量待补'
+        : null
       : livePreviewEnergy.missing.length > 0
-        ? `已知部分 ${formatApproxKcal(livePreviewEnergy.kcal, false)}`
+        ? `仅已知部分 · 缺 ${livePreviewEnergy.missing.length} 项`
         : livePreviewEnergy.kcal === 0
-          ? '确认 0 千卡'
+          ? manualKcalState.kind === 'valid'
+            ? '手填 0 千卡'
+            : '确认 0 千卡'
           : formatApproxKcal(livePreviewEnergy.kcal, manualKcalState.kind === 'valid')
 
   return (
@@ -1017,7 +1022,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           disabled={aiUploading || aiLoading}
           onClick={() => setTab('manual')}
         >
-          {isEdit ? '编辑菜谱' : '拍照轻录（推荐）'}
+          {isEdit ? '编辑菜谱' : '快速录菜（推荐）'}
         </button>
         <button
           type="button"
@@ -1138,7 +1143,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             <div className="notice notice-amber">
               <strong>当前设备处于离线状态</strong>
               <span>
-                暂时连不上餐厅。可以先切回「{isEdit ? '编辑菜谱' : '拍照轻录'}」填写，联网后再保存。
+                暂时连不上餐厅。可以先切回「{isEdit ? '编辑菜谱' : '快速录菜'}」填写，联网后再保存。
               </span>
             </div>
           )}
@@ -1242,7 +1247,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                       setTab('manual')
                     }}
                   >
-                    仅带上这张照片，切回拍照轻录
+                    仅带上这张照片，切回手动录菜
                   </button>
                 )}
               </div>
@@ -1294,21 +1299,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           )}
         </div>
       ) : (
-        <div>
-          <div className="field">
-            <span className="field-label">
-              <span>菜品照片（建议配一张实拍）</span>
-              <span className="field-hint">可先空着，做完再补</span>
-            </span>
-            <PhotoUploader
-              key={draftSuffix(target) + ':cover'}
-              value={form.photo}
-              onChange={photo => setForm(prev => ({ ...prev, photo }))}
-              emptyText="拍一道刚出锅的菜，或从相册挑"
-              onUploadingChange={setUploadingPhoto}
-            />
-          </div>
-
+        <div className="dish-editor-body">
           <div className="field">
             <label className="field-label" htmlFor="dish-title-input">
               <span>菜名 *</span>
@@ -1326,7 +1317,26 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           </div>
 
           <div className="field">
-            <span className="field-label">分类（点选或手填）</span>
+            <span className="field-label">
+              <span>菜品照片（可选）</span>
+              <span className="field-hint">可不传，做完再补</span>
+            </span>
+            <PhotoUploader
+              key={draftSuffix(target) + ':cover'}
+              value={form.photo}
+              onChange={photo => setForm(prev => ({ ...prev, photo }))}
+              emptyText="可选：拍一道刚出锅的菜，或从相册挑"
+              onUploadingChange={setUploadingPhoto}
+            />
+          </div>
+
+          <div className="field">
+            <span className="field-label">
+              <span>分类（可选，点选或手填）</span>
+              <span className="field-hint">
+                {form.category.trim() ? `当前：${form.category.trim()}` : '留空即未分类'}
+              </span>
+            </span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
               {categories.map(cat => (
                 <button
@@ -1346,7 +1356,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               className="input input-inline"
               type="text"
               maxLength={30}
-              placeholder="自定义分类，例如：下酒菜（可选）"
+              placeholder="自定义分类，例如：下酒菜（可留空）"
               value={form.category}
               onChange={e => setForm(prev => ({ ...prev, category: e.target.value }))}
             />
@@ -1357,6 +1367,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              gap: 12,
               minHeight: 44,
               padding: '6px 0',
               borderTop: '1px solid var(--line-hairline)',
@@ -1365,7 +1376,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               marginBottom: 14,
             }}
           >
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 14, fontWeight: 500 }}>设为本店招牌菜</div>
               <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
                 会在菜单「招牌」栏目与封面角标醒目展示
@@ -1375,21 +1386,22 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               type="checkbox"
               checked={form.signature}
               onChange={e => setForm(prev => ({ ...prev, signature: e.target.checked }))}
-              style={{ width: 20, height: 20, accentColor: 'var(--accent)' }}
+              style={{ width: 20, height: 20, flexShrink: 0, accentColor: 'var(--accent)' }}
             />
           </label>
 
           {/* 可选详情折叠 */}
           <button
             type="button"
-            className="btn btn-subtle btn-block"
-            style={{ justifyContent: 'space-between', marginBottom: showMore ? 14 : 0 }}
+            className="btn btn-subtle dish-editor-more-toggle"
+            aria-expanded={showMore}
+            style={{ marginBottom: showMore ? 14 : 0 }}
             onClick={() => setShowMore(v => !v)}
           >
-            <span>
+            <span className="dish-editor-more-title">
               {showMore ? '收起简介、食材、热量与步骤' : '补充食材、热量与步骤（可选）'}
             </span>
-            <span className="tabular" style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+            <span className="dish-editor-more-meta tabular">
               {form.ingredients.length} 料
               {previewCompactHint ? ` · ${previewCompactHint}` : ''}
               {` · ${form.steps.length} 步`}
@@ -1398,7 +1410,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
 
           {showMore && (
             <div style={{ paddingTop: 4 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10 }}>
                 <div className="field">
                   <label className="field-label" htmlFor="dish-minutes">
                     <span>耗时（分钟）</span>
@@ -1750,7 +1762,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                           placeholder={`第 ${idx + 1} 步做法`}
                           value={step}
                           onChange={e => updateStep(idx, e.target.value)}
-                          style={{ minHeight: 62 }}
+                          style={{ minHeight: 62, flex: 1, minWidth: 0 }}
                         />
                         <button
                           type="button"

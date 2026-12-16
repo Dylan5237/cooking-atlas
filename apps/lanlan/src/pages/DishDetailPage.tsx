@@ -44,6 +44,22 @@ type Props = {
   onOpenTonight: () => void
 }
 
+function formatChinaYmd(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date)
+  const map: Record<string, string> = {}
+  for (const part of parts) {
+    if (part.type !== 'literal') map[part.type] = part.value
+  }
+  return map.year && map.month && map.day ? `${map.year}-${map.month}-${map.day}` : ''
+}
+
 export function DishDetailPage({
   dishId,
   onBack,
@@ -143,6 +159,20 @@ export function DishDetailPage({
       : rawEnergy
 
   const metaItems = buildDishDetailMeta(dish, stats)
+  const createdChinaDate = formatChinaYmd(dish.createdAt)
+  const detailMetaItems = metaItems.map(item => (item === '已上架 · 还没做过' ? '还没做过' : item))
+  if (!dish.category.trim()) {
+    detailMetaItems.unshift('未分类')
+  }
+  if (createdChinaDate) {
+    const neverCookedIdx = detailMetaItems.indexOf('还没做过')
+    const listedLabel = `上架 ${createdChinaDate}`
+    if (neverCookedIdx >= 0) {
+      detailMetaItems.splice(neverCookedIdx, 0, listedLabel)
+    } else {
+      detailMetaItems.push(listedLabel)
+    }
+  }
   const lightRecorded = isLightRecordedDish(dish)
   const chefNoteInfo = findLatestChefNote(state, stats)
   const historySlice = sliceDishHistory(stats?.history ?? [], historyVisible)
@@ -158,7 +188,7 @@ export function DishDetailPage({
             onClick={onBack}
           >
             <ChevronLeftIcon size={19} />
-            <span>菜单</span>
+            <span>返回菜单</span>
           </button>
 
           <div className="topbar-actions">
@@ -196,6 +226,7 @@ export function DishDetailPage({
             alt={dish.title}
             ratio="16x10"
             className="dish-hero-photo"
+            priority
             cornerTag={dish.archived ? '已归档' : dish.signature ? '招牌' : null}
             onZoom={(src, alt) => openLightbox(src, alt)}
           />
@@ -206,7 +237,7 @@ export function DishDetailPage({
         {/* 标题与记忆标 */}
         <div style={{ marginTop: 14 }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-            <h1 className="serif" style={{ margin: 0, fontSize: 24, lineHeight: 1.3 }}>
+            <h1 className="serif" style={{ margin: 0, fontSize: 24, lineHeight: 1.3, minWidth: 0, overflowWrap: 'anywhere' }}>
               {dish.title}
             </h1>
             {stats?.wantAgainActive && (
@@ -215,8 +246,8 @@ export function DishDetailPage({
               </span>
             )}
           </div>
-          <div className="tabular" style={{ marginTop: 6, fontSize: 14, color: 'var(--ink-secondary)' }}>
-            {metaItems.join(' · ')}
+          <div className="tabular" style={{ marginTop: 6, fontSize: 14, color: 'var(--ink-secondary)', overflowWrap: 'anywhere' }}>
+            {detailMetaItems.join(' · ')}
           </div>
           {dish.description && (
             <p style={{ margin: '10px 0 0', fontSize: 15, color: 'var(--ink-primary)', lineHeight: 1.65 }}>
@@ -230,18 +261,17 @@ export function DishDetailPage({
           <div className="dish-detail-order-bar">
             <button
               type="button"
-              className={`btn btn-block ${isSelected ? 'btn-olive' : 'btn-primary'}`}
+              className={`btn dish-detail-order-primary ${isSelected ? 'btn-olive' : 'btn-primary'}`}
               aria-pressed={isSelected}
               onClick={() => toggleTrayDish(dish.id)}
             >
               {isSelected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
-              <span>{isSelected ? '已在今晚待点单（点击移出）' : '点进今晚菜单'}</span>
+              <span>{isSelected ? '已在待点单 · 移出' : '点进今晚菜单'}</span>
             </button>
             {isSelected && (
               <button
                 type="button"
-                className="btn btn-secondary"
-                style={{ flexShrink: 0 }}
+                className="btn btn-secondary dish-detail-order-secondary"
                 onClick={onOpenTonight}
               >
                 去点单
@@ -273,8 +303,12 @@ export function DishDetailPage({
           <div className="dish-light-note">
             <span>
               {chef
-                ? '这道菜先凭照片和菜名上架了，做饭时或有空随时补齐用料、步骤和热量。'
-                : '这道菜已入菜单，可以直接点进今晚；用料和做法会随着下厨慢慢补齐。'}
+                ? dish.photo
+                  ? '这道菜先凭菜名与照片上架了，做饭时或有空随时补齐用料、步骤和热量。'
+                  : '这道菜先凭菜名上架了，照片、用料、步骤和热量都可以做饭时再补齐。'
+                : dish.photo
+                  ? '这道菜已入菜单，可以直接点进今晚；用料和做法会随着下厨慢慢补齐。'
+                  : '这道菜已入菜单，可以直接点进今晚；照片、用料和做法会随着下厨慢慢补齐。'}
             </span>
             {chef && (
               <button
@@ -291,19 +325,16 @@ export function DishDetailPage({
           <>
             {/* 食材表、热量估算与份数换算 */}
             <div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 10,
-                }}
-              >
+              <div className="dish-ingredients-head">
                 <h2 className="section-heading" style={{ margin: 0 }}>
                   食材用料
                 </h2>
                 {(dish.ingredients.length > 0 || hasManualKcal) && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <div
+                    role="group"
+                    aria-label="份数换算预览"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}
+                  >
                     <button
                       type="button"
                       className="btn btn-compact btn-secondary"
@@ -328,6 +359,27 @@ export function DishDetailPage({
                   </div>
                 )}
               </div>
+
+              {(dish.ingredients.length > 0 || hasManualKcal) && (
+                servings !== 2 ? (
+                  <div className="dish-servings-note is-preview tabular" role="status">
+                    <span>
+                      当前按 {servings} 人份预览食材与热量换算；实际点单、采购与餐单热量仍固定按 2 人份。
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-ghost dish-servings-reset"
+                      onClick={() => setServings(2)}
+                    >
+                      切回 2 人份
+                    </button>
+                  </div>
+                ) : (
+                  <div className="dish-servings-note tabular">
+                    份数切换仅用于预览食材与热量换算；实际点单与采购固定按 2 人份。
+                  </div>
+                )
+              )}
 
               {(dish.ingredients.length > 0 || hasManualKcal) ? (
                 <>
@@ -489,8 +541,10 @@ export function DishDetailPage({
               <div
                 style={{
                   display: 'flex',
+                  flexWrap: 'wrap',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  gap: 8,
                   marginBottom: 10,
                 }}
               >
@@ -605,8 +659,8 @@ export function DishDetailPage({
         {chef && (
           <>
             <hr className="rule-divider" />
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div style={{ fontSize: 14, color: 'var(--ink-secondary)' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ fontSize: 14, color: 'var(--ink-secondary)', minWidth: 0, flex: '1 1 180px' }}>
                 {dish.archived
                   ? '该菜目前已归档，不会出现在日常点餐菜单中。'
                   : usedInActiveMeal

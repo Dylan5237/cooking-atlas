@@ -28,7 +28,6 @@ import {
 import { DishFallbackCard } from '../components/DishFallbackCard'
 import { PhotoFrame } from '../components/PhotoFrame'
 import {
-  CameraIcon,
   CheckIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -647,7 +646,7 @@ export function MenuPage({
   function buildMetaBits(dish: Dish) {
     const stats = dishStats.get(dish.id)
     const bits: string[] = []
-    if (dish.category) bits.push(dish.category)
+    bits.push(dish.category.trim() || '未分类')
     if (dish.minutes) bits.push(`${dish.minutes}分钟`)
     if (stats && stats.cookedCount > 0) bits.push(`做过${stats.cookedCount}次`)
     if (stats?.wantAgainActive) bits.push('下次还想吃')
@@ -657,10 +656,9 @@ export function MenuPage({
   function buildCardMetaLines(dish: Dish): { primary: string; secondary: string | null } {
     const stats = dishStats.get(dish.id)
     const primaryParts: string[] = []
-    if (dish.category) primaryParts.push(dish.category)
+    primaryParts.push(dish.category.trim() || '未分类')
     if (dish.minutes) primaryParts.push(`${dish.minutes}分钟`)
-    const primary =
-      primaryParts.join(' · ') || (dish.steps.length > 0 ? '查看做法' : '家常菜牌')
+    const primary = primaryParts.join(' · ')
 
     const secondaryParts: string[] = []
     if (stats && stats.cookedCount > 0) {
@@ -806,7 +804,7 @@ export function MenuPage({
                 <span>{dish.title}</span>
               </h2>
               <div className="dish-feature-meta tabular" style={{ marginTop: 4 }}>
-                {metaBits.join(' · ') || '家常菜牌'}
+                {metaBits.join(' · ') || '未分类'}
               </div>
             </button>
           </div>
@@ -1070,7 +1068,7 @@ export function MenuPage({
                 {archivedDishes.length
                   ? chef ? '可以把以前做过的菜重新上架，也可以添一道新菜。' : '有想吃的菜，可以先告诉主厨。'
                   : chef
-                  ? '先拍张照、写上菜名就能上架，用料和做法以后做饭时再慢慢补。'
+                  ? '只写菜名就能先上架，照片、用料和做法以后做饭时随时补。'
                   : '主厨正在准备第一批拿手菜。今晚嘴馋什么，先去留个愿望吧。'}
               </p>
 
@@ -1106,8 +1104,8 @@ export function MenuPage({
                       className="btn btn-primary btn-block"
                       onClick={() => setDishEditor({ mode: 'create', initialTab: 'manual' })}
                     >
-                      <CameraIcon size={17} />
-                      <span>{archivedDishes.length ? '添一道新菜' : '拍下第一道菜'}</span>
+                      <PlusIcon size={17} />
+                      <span>{archivedDishes.length ? '添一道新菜' : '录下第一道菜'}</span>
                     </button>
                     <button
                       type="button"
@@ -1202,7 +1200,7 @@ export function MenuPage({
               const stats = dishStats.get(dish.id)
               const fav = favSet.has(dish.id)
               const subParts = [
-                dish.category || '家常',
+                dish.category.trim() || '未分类',
                 dish.minutes ? `${dish.minutes}分钟` : null,
                 stats && stats.cookedCount > 0 ? `做过${stats.cookedCount}次` : null,
                 stats?.wantAgainActive ? '下次还想吃' : null,

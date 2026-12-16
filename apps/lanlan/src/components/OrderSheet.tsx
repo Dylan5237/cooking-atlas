@@ -164,7 +164,10 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
         <div className="order-sheet-summary" role="status">
           <span className="order-sheet-summary-label">本次核对</span>
           <span className="tabular">
-            {dateLabel} · {slotLabel} · 2 人份 · {selectedDishes.length} 道菜
+            {dateLabel} · {slotLabel} · 固定 2 人份 · {selectedDishes.length} 道菜
+          </span>
+          <span className="order-sheet-summary-hint">
+            点单、采购清单与整桌热量固定按 2 人份计算（详情页份数切换仅作换算预览）。
           </span>
         </div>
 
@@ -335,7 +338,7 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
                   <div className="df-dish-meta">
                     <div className="df-dish-title" style={{ fontSize: 15 }}>{dish.title}</div>
                     <div className="df-dish-sub tabular">
-                      {dish.category || '家常菜'}
+                      {dish.category.trim() || '未分类'}
                       {dish.minutes ? ` · 约 ${dish.minutes} 分钟` : ''}
                     </div>
                   </div>
