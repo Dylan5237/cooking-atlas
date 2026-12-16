@@ -189,3 +189,11 @@
     width: 100%;
   }
 }
+
+.mh-invite-meta {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-tertiary);
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}

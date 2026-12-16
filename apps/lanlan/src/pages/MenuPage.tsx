@@ -1005,7 +1005,7 @@ export function MenuPage({
       <div className="menu-invite-strip">
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-primary)' }}>
-            等待第二位入座 · 限时邀请码
+            等待第二位入座 · 私发邀请码
           </div>
           <div className="tabular" style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
             邀请码{' '}
@@ -1014,6 +1014,7 @@ export function MenuPage({
             </strong>{' '}
             · {formatCountdown(state.invite.expiresAt, nowTick)}
           </div>
+          <div className="mh-invite-meta">24 小时内仅用一次 · 两人入座后不再显示</div>
         </div>
         <button
           type="button"

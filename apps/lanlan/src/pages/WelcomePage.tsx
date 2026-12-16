@@ -226,16 +226,16 @@ export function WelcomePage({ onSuccess }: Props) {
                     <section className="wl-guide-card wl-guide-landing" aria-label="首次开店指引">
                       <h2 className="wl-guide-head">首次开店需要开店码</h2>
                       <p className="wl-guide-copy">
-                        在管理电脑的 lanlan-v1 交付文件夹里，双击{' '}
-                        <code className="wl-guide-code">open.cmd</code>。开店助手会复制开店码并打开网页。
+                        在管理电脑的 lanlan-v1 交付文件夹双击{' '}
+                        <code className="wl-guide-code">open.cmd</code>，开店助手会复制开店码并打开本页。
                       </p>
                       <p className="wl-guide-foot">
-                        主厨选「开一家餐厅」粘贴开店码。第二位凭邀请入座。
+                        开店后可直接从菜单邀请条或小馆设置私发邀请码（24 小时内有效、仅用一次，两人入座后不再显示）。
                       </p>
                     </section>
                   ) : (
                     <p className="welcome-closed-note">
-                      主厨先点「开一家餐厅」挂牌营业，开好后在小馆设置分享邀请码，第二位即可凭邀请码入座。
+                      主厨先点「开一家餐厅」挂牌营业，开好后直接从菜单邀请条或小馆设置私发邀请码（24 小时内有效、仅用一次，两人入座后不再显示）。
                     </p>
                   )}
                 </>
@@ -318,7 +318,7 @@ export function WelcomePage({ onSuccess }: Props) {
                     onChange={e => setInviteInput(extractInviteCode(e.target.value))}
                   />
                   <p className="field-guide">
-                    邀请码由主厨在小馆设置里分享，24 小时内有效，只能用一次。
+                    由主厨从菜单邀请条或小馆设置私发，24 小时内有效、仅用一次，两人入座后不再显示。
                   </p>
                 </div>
               )}
@@ -370,25 +370,25 @@ export function WelcomePage({ onSuccess }: Props) {
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">01</span>
                             <span>
-                              在管理电脑的 lanlan-v1 交付文件夹里，双击{' '}
-                              <code className="wl-guide-code">open.cmd</code>。助手会复制开店码并打开网页。
+                              在管理电脑的 lanlan-v1 交付文件夹双击{' '}
+                              <code className="wl-guide-code">open.cmd</code>，复制开店码并打开网页。
                             </span>
                           </li>
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">02</span>
                             <span>
-                              选「开一家餐厅」，在上方粘贴开店码，再设好账号和口令。
+                              在上方粘贴开店码，设好账号和口令即可挂牌营业。
                             </span>
                           </li>
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">03</span>
                             <span>
-                              开店后，手机选「已有账号登录」。在小馆设置里邀请第二位入座。
+                              开店后可直接从菜单邀请条或小馆设置私发邀请码（24 小时内仅用一次，两人入座后不再显示）。
                             </span>
                           </li>
                         </ol>
                         <p className="wl-guide-foot">
-                          开店码只用一次。用完请清理剪贴板历史。
+                          开店码只用一次，用完请清理剪贴板历史。日后登录直接用已有账号。
                         </p>
                       </div>
                     </div>
