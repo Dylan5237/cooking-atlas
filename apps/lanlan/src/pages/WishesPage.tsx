@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { formatShortChinaDate } from '../lib/date'
 import { getMemberName, isChef } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
+import '../styles/dinner-flow.css'
 import { Drawer } from '../components/Drawer'
 import { DishFallbackCard } from '../components/DishFallbackCard'
 import { PhotoFrame } from '../components/PhotoFrame'
@@ -11,6 +12,10 @@ type Props = {
   onOpenDish: (dishId: string) => void
 }
 
+function normalizeDishName(raw: string): string {
+  return raw.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '')
+}
+
 export function WishesPage({ onOpenDish }: Props) {
   const {
     state,
@@ -18,6 +23,10 @@ export function WishesPage({ onOpenDish }: Props) {
     isCommandBusy,
     setDishEditor,
     setPantryOpen,
+    tray,
+    toggleTrayDish,
+    setOrderSheetOpen,
+    pushToast,
   } = useApp()
 
   const [tab, setTab] = useState<'pending' | 'unlocked'>('pending')
@@ -39,6 +48,13 @@ export function WishesPage({ onOpenDish }: Props) {
       .filter(w => Boolean(w.dishId))
       .sort((a, b) => (b.unlockedAt ?? b.createdAt).localeCompare(a.unlockedAt ?? a.createdAt))
   }, [state])
+
+  const matchedMenuDishes = useMemo(() => {
+    if (!state) return []
+    const key = normalizeDishName(title)
+    if (!key) return []
+    return state.dishes.filter(d => !d.archived && normalizeDishName(d.title) === key)
+  }, [state, title])
 
   if (!state) return null
 
@@ -313,6 +329,80 @@ export function WishesPage({ onOpenDish }: Props) {
               onChange={e => setTitle(e.target.value)}
             />
           </div>
+          {matchedMenuDishes.length > 0 && (
+            <div className="df-wish-match" role="status">
+              <div className="df-wish-match-head">
+                {matchedMenuDishes.length === 1 ? '菜单里已有这道菜' : '菜单里已有同名菜'}
+              </div>
+              <div className="df-wish-match-list">
+                {matchedMenuDishes.map(dish => {
+                  const inTray = tray.dishIds.includes(dish.id)
+                  return (
+                    <div key={dish.id} className="df-wish-match-item">
+                      <div className="df-wish-match-dish">
+                        <div className="df-wish-match-thumb">
+                          {dish.photo ? (
+                            <PhotoFrame photoId={dish.photo} alt={dish.title} size="thumb" ratio="1x1" />
+                          ) : (
+                            <DishFallbackCard dish={dish} ratio="1x1" />
+                          )}
+                        </div>
+                        <div className="df-wish-match-info">
+                          <div className="df-wish-match-title">{dish.title}</div>
+                          <div className="df-wish-match-meta tabular">
+                            {dish.category || '家常菜'}
+                            {dish.minutes ? ` · 约 ${dish.minutes} 分钟` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="df-wish-match-actions">
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-secondary"
+                          onClick={() => {
+                            setWishOpen(false)
+                            onOpenDish(dish.id)
+                          }}
+                        >
+                          去看菜
+                        </button>
+                        {inTray ? (
+                          <button
+                            type="button"
+                            className="btn btn-compact btn-primary"
+                            onClick={() => {
+                              setWishOpen(false)
+                              setOrderSheetOpen(true)
+                            }}
+                          >
+                            已加点单 · 去递单
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-compact btn-secondary df-wish-order-btn"
+                            onClick={() => {
+                              if (tray.dishIds.length >= 30) {
+                                pushToast({ kind: 'info', text: '本桌已选满 30 道菜，先去托盘删几道吧' })
+                                return
+                              }
+                              toggleTrayDish(dish.id)
+                              pushToast({ kind: 'success', text: `已将「${dish.title}」加入点单` })
+                            }}
+                          >
+                            加入点单
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="df-wish-match-foot">
+                想吃新做法也可以继续填馋点，照常记进许愿池。
+              </div>
+            </div>
+          )}
           <div className="field">
             <label className="field-label" htmlFor="wish-note-input">
               <span>馋点在哪里 / 参考线索</span>

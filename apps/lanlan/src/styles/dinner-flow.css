@@ -1324,3 +1324,98 @@
     padding: 0 10px;
   }
 }
+
+/* ---------- WishesPage ---------- */
+
+.df-wish-match {
+  margin-bottom: 14px;
+  padding: 12px 12px 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--bg-paper);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--olive);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.df-wish-match-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--olive-ink);
+}
+
+.df-wish-match-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.df-wish-match-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-hairline);
+}
+
+.df-wish-match-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.df-wish-match-dish {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.df-wish-match-thumb {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--radius-media);
+  overflow: hidden;
+}
+
+.df-wish-match-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.df-wish-match-title {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-primary);
+  word-break: break-word;
+}
+
+.df-wish-match-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-tertiary);
+}
+
+.df-wish-match-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.df-wish-order-btn {
+  border-color: rgba(63, 97, 72, 0.45);
+  color: var(--olive-ink);
+}
+
+.df-wish-order-btn:hover:not(:disabled) {
+  background: var(--olive-tint);
+}
+
+.df-wish-match-foot {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
