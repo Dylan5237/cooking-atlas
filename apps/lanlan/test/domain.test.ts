@@ -1107,3 +1107,210 @@ describe('隔离、身份与输入边界', () => {
     expect(localDish.updatedAt).toBe(localDish.createdAt)
   })
 })
+
+describe('确认餐单的做饭副本', () => {
+  const recipeInput: DishInput = {
+    title: '番茄炒蛋',
+    photo: 'photo-a',
+    servings: 2,
+    minutes: 15,
+    ingredients: [
+      { name: '番茄', quantity: 2, unit: '个', note: '切块' },
+      { name: '盐', quantity: null, unit: '适量' },
+    ],
+    steps: ['切番茄', '下锅翻炒'],
+  }
+
+  function editDish(store: Restaurant, dish: Dish, input: DishInput): void {
+    run(store, chef, { type: 'editDish', id: dish.id, version: dish.version, dish: input })
+  }
+
+  it('首次改菜谱前固定旧做饭副本，两次编辑不漂移且不影响其他餐', () => {
+    const store = makeStore()
+    const a = addDish(store, recipeInput)
+    const b = addDish(store, { title: '蒸蛋', servings: 2, minutes: 10, ingredients: [{ name: '鸡蛋', quantity: 2, unit: '个' }], steps: ['打蛋'] })
+    const mealA = confirmMeal(store, [a.id], { date: '2027-02-01', slot: 'dinner' })
+    const mealB = confirmMeal(store, [b.id], { date: '2027-02-02', slot: 'dinner' })
+    const pending = orderMeal(store, [a.id], { date: '2027-02-03', slot: 'dinner' })
+    expect(mealA.snapshots[0].cook).toBeUndefined()
+    const frozen = JSON.parse(JSON.stringify(mealA.snapshots[0]))
+
+    editDish(store, a, {
+      title: '番茄炒蛋',
+      servings: 4,
+      minutes: 25,
+      ingredients: [
+        { name: '番茄', quantity: 3, unit: '个', note: '切块' },
+        { name: '鸡蛋', quantity: 2, unit: '个' },
+      ],
+      steps: ['新步骤一', '新步骤二'],
+    })
+    expect(mealA.snapshots[0].cook).toEqual({
+      servings: 2,
+      minutes: 15,
+      ingredients: [
+        { name: '番茄', quantity: 2, unit: '个', note: '切块' },
+        { name: '盐', quantity: null, unit: '适量' },
+      ],
+      steps: ['切番茄', '下锅翻炒'],
+    })
+    expect(mealA.snapshots[0]).toMatchObject({
+      title: frozen.title,
+      photo: frozen.photo,
+      energy: frozen.energy,
+    })
+    expect(mealA.snapshots[0].cook!.ingredients).not.toBe(a.ingredients)
+    expect(mealA.snapshots[0].cook!.ingredients[0]).not.toBe(a.ingredients[0])
+    expect(mealA.snapshots[0].cook!.steps).not.toBe(a.steps)
+    expect(mealB.snapshots[0].cook).toBeUndefined()
+    expect(pending.snapshots).toEqual([])
+
+    editDish(store, a, {
+      title: '番茄炒蛋',
+      servings: 6,
+      minutes: 40,
+      ingredients: [{ name: '番茄', quantity: 8, unit: '个' }],
+      steps: ['第三次做法'],
+    })
+    expect(mealA.snapshots[0].cook).toEqual({
+      servings: 2,
+      minutes: 15,
+      ingredients: [
+        { name: '番茄', quantity: 2, unit: '个', note: '切块' },
+        { name: '盐', quantity: null, unit: '适量' },
+      ],
+      steps: ['切番茄', '下锅翻炒'],
+    })
+  })
+
+  it('仅换封面、菜名或分类不生成副本，后续改做法才固定编辑前版本', () => {
+    const store = makeStore()
+    const a = addDish(store, recipeInput)
+    const meal = confirmMeal(store, [a.id], { date: '2027-02-04', slot: 'dinner' })
+    const frozen = JSON.parse(JSON.stringify(meal.snapshots[0]))
+
+    editDish(store, a, {
+      title: '新菜名',
+      photo: 'photo-b',
+      category: '素菜',
+      description: '换了介绍',
+    })
+    expect(a).toMatchObject({ title: '新菜名', photo: 'photo-b', category: '素菜', description: '换了介绍' })
+    expect(meal.snapshots[0].cook).toBeUndefined()
+    expect(meal.snapshots[0]).toMatchObject({
+      title: frozen.title,
+      photo: frozen.photo,
+      energy: frozen.energy,
+    })
+
+    editDish(store, a, { title: '新菜名', steps: ['先炒蛋', '再炒番茄'] })
+    expect(meal.snapshots[0].cook).toEqual({
+      servings: 2,
+      minutes: 15,
+      ingredients: [
+        { name: '番茄', quantity: 2, unit: '个', note: '切块' },
+        { name: '盐', quantity: null, unit: '适量' },
+      ],
+      steps: ['切番茄', '下锅翻炒'],
+    })
+    expect(meal.snapshots[0]).toMatchObject({ title: frozen.title, photo: frozen.photo, energy: frozen.energy })
+  })
+
+  it('已确认餐调菜按新菜谱重算采购和热量并清理旧副本', () => {
+    const store = makeStore()
+    const a = addDish(store, recipeInput)
+    const b = addDish(store, { title: '蒸蛋', servings: 2, minutes: 10, ingredients: [{ name: '鸡蛋', quantity: 2, unit: '个' }], steps: ['打蛋'] })
+    const meal = confirmMeal(store, [a.id], { date: '2027-02-05', slot: 'dinner' })
+
+    editDish(store, a, {
+      title: '番茄炒蛋',
+      servings: 4,
+      minutes: 25,
+      ingredients: [{ name: '番茄', quantity: 8, unit: '个' }],
+      steps: ['新做法'],
+    })
+    expect(meal.snapshots[0].cook?.servings).toBe(2)
+
+    run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [a.id, b.id] })
+    expect(meal.snapshots.map(item => item.id)).toEqual([a.id, b.id])
+    expect(meal.snapshots.every(item => item.cook === undefined)).toBe(true)
+    expect(meal.snapshots[0].energy).toEqual(dishEnergy(a, 2))
+    expect(meal.shopping.find(item => item.name === '番茄')?.displayQuantity).toBe('4个 · 用量增加，待核对')
+  })
+
+  it('完成与取消清理做饭副本并保留历史热量、标题和照片', () => {
+    const store = makeStore()
+    const a = addDish(store, recipeInput)
+    const completed = confirmMeal(store, [a.id], { date: '2027-02-06', slot: 'dinner' })
+    const cancelled = confirmMeal(store, [a.id], { date: '2027-02-07', slot: 'dinner' })
+    editDish(store, a, { title: '番茄炒蛋', steps: ['新做法'] })
+    expect(completed.snapshots[0].cook).toBeDefined()
+    expect(cancelled.snapshots[0].cook).toBeDefined()
+    const frozen = JSON.parse(JSON.stringify(completed.snapshots[0]))
+
+    run(store, chef, { type: 'complete', id: completed.id, version: completed.version })
+    expect(completed.snapshots[0]).toMatchObject({
+      title: frozen.title,
+      photo: frozen.photo,
+      energy: frozen.energy,
+    })
+    expect(completed.snapshots[0].cook).toBeUndefined()
+
+    editDish(store, a, { title: '番茄炒蛋', steps: ['完成后又改做法'] })
+    expect(completed.snapshots[0].cook).toBeUndefined()
+
+    run(store, chef, { type: 'cancel', id: cancelled.id, version: cancelled.version })
+    expect(cancelled.snapshots[0]).toMatchObject({
+      title: frozen.title,
+      photo: frozen.photo,
+      energy: frozen.energy,
+    })
+    expect(cancelled.snapshots[0].cook).toBeUndefined()
+  })
+
+  it('旧数据无副本仍可读，首次改菜谱才补齐且不能由客户端注入', () => {
+    const store = makeStore()
+    const a = addDish(store, recipeInput)
+    const meal = confirmMeal(store, [a.id], { date: '2027-02-08', slot: 'dinner' })
+    const snapshot = meal.snapshots[0]
+    expect(Object.prototype.hasOwnProperty.call(snapshot, 'cook')).toBe(false)
+
+    expectFail(
+      () => run(store, chef, {
+        type: 'editDish',
+        id: a.id,
+        version: a.version,
+        dish: { title: '番茄炒蛋', cook: { servings: 1, minutes: 1, ingredients: [], steps: [] } },
+      }),
+      400,
+      'UNKNOWN_FIELD',
+    )
+    expectFail(
+      () => run(store, chef, {
+        type: 'editDish',
+        id: a.id,
+        version: a.version,
+        dish: { title: '番茄炒蛋', snapshots: [] },
+      }),
+      400,
+      'UNKNOWN_FIELD',
+    )
+    expectFail(
+      () => run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [a.id], snapshots: [] }),
+      400,
+      'UNKNOWN_FIELD',
+    )
+    expect(snapshot.cook).toBeUndefined()
+
+    editDish(store, a, { title: '番茄炒蛋', ingredients: [{ name: '番茄', quantity: 5, unit: '个' }] })
+    expect(snapshot.cook).toEqual({
+      servings: 2,
+      minutes: 15,
+      ingredients: [
+        { name: '番茄', quantity: 2, unit: '个', note: '切块' },
+        { name: '盐', quantity: null, unit: '适量' },
+      ],
+      steps: ['切番茄', '下锅翻炒'],
+    })
+  })
+})

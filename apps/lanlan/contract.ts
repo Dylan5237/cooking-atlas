@@ -36,6 +36,12 @@ export type Memory = {
   dishId: string; by: string; note: string; rating: number | null; again: boolean
   photo: string | null; updatedAt: string
 }
+export type CookSnapshot = {
+  servings: number
+  minutes: number | null
+  ingredients: Ingredient[]
+  steps: string[]
+}
 export type Meal = {
   id: string; date: string; slot: 'lunch' | 'dinner'; by: string; note: string
   /** 提前开饭时保留原计划。date 始终用于日记与首做日期。 */
@@ -43,7 +49,7 @@ export type Meal = {
   requestedIds: string[]; dishIds: string[]; reply: string
   status: 'requested' | 'accepted' | 'confirmed' | 'completed' | 'cancelled'
   version: number; createdAt: string; updatedAt: string; completedAt: string | null
-  snapshots: { id: string; title: string; photo: string | null; energy?: Energy }[]
+  snapshots: { id: string; title: string; photo: string | null; energy?: Energy; cook?: CookSnapshot }[]
   shopping: ShoppingItem[]; memories: Memory[]
 }
 export type Restaurant = {

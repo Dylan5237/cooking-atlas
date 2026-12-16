@@ -473,6 +473,43 @@ function reconcileShopping(previous: ShoppingRecord[], fresh: FreshShoppingItem[
   return [...generated, ...remainingManual]
 }
 
+function sameIngredients(a: Ingredient[], b: Ingredient[]): boolean {
+  return a.length === b.length && a.every((item, index) => {
+    const other = b[index]
+    return item.name === other.name
+      && item.quantity === other.quantity
+      && item.unit === other.unit
+      && (item.note ?? '') === (other.note ?? '')
+  })
+}
+
+function changesCookContent(dish: Dish, input: Partial<Required<DishInput>> & { title: string }): boolean {
+  if (input.servings !== undefined && input.servings !== dish.servings) return true
+  if (input.minutes !== undefined && input.minutes !== dish.minutes) return true
+  if (input.steps !== undefined) {
+    if (input.steps.length !== dish.steps.length || input.steps.some((step, index) => step !== dish.steps[index])) {
+      return true
+    }
+  }
+  if (input.ingredients !== undefined && !sameIngredients(input.ingredients, dish.ingredients)) return true
+  return false
+}
+
+function copyCookSnapshot(dish: Dish): NonNullable<Meal['snapshots'][number]['cook']> {
+  return {
+    servings: dish.servings,
+    minutes: dish.minutes,
+    ingredients: dish.ingredients.map(item => ({ ...item })),
+    steps: [...dish.steps],
+  }
+}
+
+function stripCookSnapshots(meal: Meal): void {
+  for (const snapshot of meal.snapshots) {
+    if (snapshot.cook !== undefined) delete snapshot.cook
+  }
+}
+
 function buildSnapshots(dishes: Dish[]): Meal['snapshots'] {
   return dishes.map(dish => ({
     id: dish.id,
@@ -567,6 +604,15 @@ export function applyCommand(
       const dishInput = normalizeDishInput(cmd.dish, ownsPhoto)
       const dish = findDish(store, id)
       requireVersion(dish, version)
+      if (changesCookContent(dish, dishInput)) {
+        for (const meal of store.meals) {
+          if (meal.status !== 'confirmed' || !touchesDish(meal, id)) continue
+          const snapshot = meal.snapshots.find(item => item.id === id)
+          if (snapshot && snapshot.cook === undefined) {
+            snapshot.cook = copyCookSnapshot(dish)
+          }
+        }
+      }
       Object.assign(dish, dishInput, {
         updatedAt: now,
         version: dish.version + 1,
@@ -684,6 +730,7 @@ export function applyCommand(
         if (meal.status !== 'requested') fail(409, 'INVALID_STATE', '主厨已接单，不能撤回点餐')
       }
       meal.status = 'cancelled'
+      stripCookSnapshots(meal)
       meal.updatedAt = now
       meal.version += 1
       break
@@ -743,6 +790,7 @@ export function applyCommand(
       const dates = completionDate(meal, now)
       if (dates) Object.assign(meal, dates)
       meal.status = 'completed'
+      stripCookSnapshots(meal)
       meal.completedAt = now
       meal.updatedAt = now
       meal.version += 1
