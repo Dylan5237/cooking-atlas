@@ -50,7 +50,7 @@ export function useModalFocus(open: boolean, onEscape: () => void) {
     ;(panelRef.current ?? dialog).focus()
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (stack[stack.length - 1]?.id !== entry.id) return
+      if (stack[stack.length - 1]?.id !== entry.id || e.isComposing) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()

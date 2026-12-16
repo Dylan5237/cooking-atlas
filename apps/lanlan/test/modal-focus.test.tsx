@@ -40,11 +40,12 @@ function click(el: HTMLElement) {
   act(() => el.click())
 }
 
-function pressKey(key: string, options: { shiftKey?: boolean } = {}) {
+function pressKey(key: string, options: { shiftKey?: boolean; isComposing?: boolean } = {}) {
   const target = active() ?? document.body
   const event = new KeyboardEvent('keydown', {
     key,
     shiftKey: options.shiftKey ?? false,
+    isComposing: options.isComposing ?? false,
     bubbles: true,
     cancelable: true,
   })
@@ -240,6 +241,18 @@ test('Drawer 打开后焦点落在面板，Tab/Shift+Tab 困在当前对话框�
   expect(app.calls.drawerClose).toBe(1)
   expect(document.body.style.overflow).toBe('auto')
   expect(active()).toBe(trigger)
+})
+
+test('中文输入法选词时 Escape 留给输入法，保留打开的表单', () => {
+  const app = renderApp()
+  click(byLabel(document, '帮我配一桌'))
+  const input = document.querySelector<HTMLInputElement>('[aria-label="搜索菜名"]')!
+  focus(input)
+  expect(pressKey('Escape', { isComposing: true }).defaultPrevented).toBe(false)
+  expect(active()).toBe(input)
+  expect(app.calls.drawerClose).toBe(0)
+  pressKey('Escape')
+  expect(app.calls.drawerClose).toBe(1)
 })
 
 test('重渲染更新内联回调或输入文字时不重置焦点与光标，也不反复切换滚动锁', async () => {

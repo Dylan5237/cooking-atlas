@@ -139,6 +139,15 @@ async function flush() {
   await Promise.resolve()
 }
 
+test('键盘只停在可见的照片按钮，按钮仍能唤起文件选择', () => {
+  const { host } = setup(null)
+  const input = host.querySelector<HTMLInputElement>('input[type=file]')!
+  expect(input.tabIndex).toBe(-1)
+  const select = vi.spyOn(input, 'click').mockImplementation(() => {})
+  host.querySelector('button')!.click()
+  expect(select).toHaveBeenCalledOnce()
+})
+
 test('上传失败保留旧照，不显示未上传预览，并可用原文件重试', async () => {
   const { host, onChangeSpy, getValue, onUploadingChange } = setup('ph-old')
   uploadPhotoMock
