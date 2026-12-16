@@ -24,6 +24,7 @@ type ShoppingRecord = ShoppingItem & {
   quantity?: number | null
   uncertain?: boolean
   note?: string
+  unknownCount?: number
 }
 type FreshShoppingItem = ShoppingRecord & { unit: string; quantity: number | null; uncertain: boolean }
 
@@ -33,6 +34,12 @@ const ACTIVE_MEAL_STATUSES = new Set<Meal['status']>(['requested', 'accepted', '
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 const PHOTO_PATTERN = /^[A-Za-z0-9._-]{1,128}$/
 const TWO_PEOPLE = 2
+const PLACEHOLDER_UNITS = ['待补充', '少许', '适量', '少量', '若干', '待定', '未知']
+const PLACEHOLDER_UNIT_SET = new Set(PLACEHOLDER_UNITS)
+const UNIT_ALIAS_GROUPS: string[][] = [
+  ['g', '克'],
+  ['公斤', 'kg', '千克'],
+]
 
 const DISH_FIELDS = [
   'title', 'category', 'photo', 'description', 'minutes', 'servings',
@@ -336,17 +343,96 @@ function formatItemDisplay(quantity: number | null, unit: string, uncertain: boo
   return uncertain ? `至少 ${text} · 另有用量待核对` : text
 }
 
+function normalizeUnit(unit: string): string {
+  return unit.trim().toLowerCase()
+}
+
+function aliasGroupForUnit(unit: string): string[] | undefined {
+  const normalized = normalizeUnit(unit)
+  return UNIT_ALIAS_GROUPS.find(group => group.includes(normalized))
+}
+
+function canonicalMatchUnit(unit: string): string {
+  const normalized = normalizeUnit(unit)
+  return aliasGroupForUnit(unit)?.[0] ?? normalized
+}
+
+function isPlaceholderUnit(unit: string): boolean {
+  return PLACEHOLDER_UNIT_SET.has(unit.trim())
+}
+
+type RawShoppingGroup = {
+  name: string
+  unit: string
+  quantity: number | null
+  dishIds: string[]
+  notes: string[]
+  unknownCount: number
+  placeholder: boolean
+  order: number
+}
+
+type ShoppingGroup = {
+  name: string
+  unit: string
+  quantity: number | null
+  dishIds: string[]
+  note?: string
+  unknownCount: number
+  order: number
+}
+
+function combineShoppingGroups(groups: RawShoppingGroup[], unit: string): ShoppingGroup {
+  const ordered = [...groups].sort((a, b) => a.order - b.order)
+  const quantities = ordered.flatMap(group => group.quantity === null ? [] : [group.quantity])
+  const dishIds: string[] = []
+  for (const group of ordered) {
+    for (const id of group.dishIds) {
+      if (!dishIds.includes(id)) dishIds.push(id)
+    }
+  }
+  const notes = [...new Set(ordered.flatMap(group => group.notes))].sort()
+  const combined: ShoppingGroup = {
+    name: ordered[0].name,
+    unit,
+    quantity: quantities.length ? quantities.reduce((sum, value) => sum + value, 0) : null,
+    dishIds,
+    unknownCount: ordered.reduce((sum, group) => sum + group.unknownCount, 0),
+    order: ordered[0].order,
+  }
+  if (notes.length) combined.note = notes[0]
+  return combined
+}
+
+function pickMergedUnit(groups: RawShoppingGroup[]): string {
+  if (groups.length === 1) return groups[0].unit
+  const aliasGroup = aliasGroupForUnit(groups[0].unit)
+  if (aliasGroup) {
+    const present = new Set(groups.map(group => normalizeUnit(group.unit)))
+    const alias = aliasGroup.find(unit => present.has(unit))
+    if (alias) return alias
+  }
+  return groups[0].unit
+}
+
+function pickPlaceholderUnit(groups: RawShoppingGroup[]): string {
+  if (groups.length === 1) return groups[0].unit
+  const present = new Set(groups.map(group => normalizeUnit(group.unit)))
+  return PLACEHOLDER_UNITS.find(unit => present.has(unit)) ?? groups[0].unit
+}
+
 function generateShoppingItems(
   store: Restaurant,
   meal: Meal,
   dishes: Dish[],
   now: string,
 ): FreshShoppingItem[] {
-  const unknownKeys = new Set<string>()
+  const unknownCounts = new Map<string, number>()
   for (const dish of dishes) {
     for (const ing of dish.ingredients) {
       if (ing.quantity === null && !isPlainCookingWater(ing.name)) {
-        unknownKeys.add(engineKey(ing.name, ing.unit))
+        const key = engineKey(ing.name, ing.unit)
+        unknownCounts.set(key, (unknownCounts.get(key) ?? 0) + 1)
       }
     }
   }
@@ -369,19 +455,78 @@ function generateShoppingItems(
     confirmedAt: now,
   }, { pantryItems: store.pantry })
 
-  return list.items.map(item => {
-    const uncertain = unknownKeys.has(engineKey(item.name, item.unit))
+  const rawItems: RawShoppingGroup[] = list.items.map((item, index) => ({
+    name: item.name,
+    unit: item.unit,
+    quantity: item.quantity,
+    dishIds: [...item.sourceRecipeIds],
+    notes: item.note ? [item.note] : [],
+    unknownCount: unknownCounts.get(engineKey(item.name, item.unit)) ?? 0,
+    placeholder: item.quantity === null && isPlaceholderUnit(item.unit),
+    order: index,
+  }))
+  const buckets = new Map<string, RawShoppingGroup[]>()
+  for (const raw of rawItems) {
+    const key = normalizeItemKey(raw.name)
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(raw)
+    else buckets.set(key, [raw])
+  }
+
+  const results: (ShoppingGroup & { displayQuantity: string; uncertain: boolean })[] = []
+  const pushGroup = (group: ShoppingGroup, displayQuantity: string, uncertain: boolean) => {
+    results.push({ ...group, displayQuantity, uncertain })
+  }
+  for (const bucket of buckets.values()) {
+    const explicit = bucket.filter(raw => !raw.placeholder)
+    const placeholders = bucket.filter(raw => raw.placeholder)
+    const explicitBuckets = new Map<string, RawShoppingGroup[]>()
+    for (const raw of explicit) {
+      const aliasGroup = aliasGroupForUnit(raw.unit)
+      const unitKey = aliasGroup ? `alias:${aliasGroup[0]}` : `unit:${normalizeUnit(raw.unit)}`
+      const existing = explicitBuckets.get(unitKey)
+      if (existing) existing.push(raw)
+      else explicitBuckets.set(unitKey, [raw])
+    }
+    const explicitGroups = [...explicitBuckets.values()].map(entries => {
+      const unit = pickMergedUnit(entries)
+      return { group: combineShoppingGroups(entries, unit), raw: entries }
+    })
+
+    if (explicitGroups.length === 1 && placeholders.length > 0) {
+      const target = explicitGroups[0]
+      const group = combineShoppingGroups([...target.raw, ...placeholders], target.group.unit)
+      pushGroup(group, formatItemDisplay(group.quantity, group.unit, true), true)
+      continue
+    }
+    for (const entry of explicitGroups) {
+      const group = entry.group
+      const uncertain = group.unknownCount > 0
+      pushGroup(group, formatItemDisplay(group.quantity, group.unit, uncertain), uncertain)
+    }
+    if (placeholders.length > 0) {
+      const unit = pickPlaceholderUnit(placeholders)
+      const group = combineShoppingGroups(placeholders, unit)
+      group.quantity = null
+      const distinctUnits = new Set(placeholders.map(raw => normalizeUnit(raw.unit))).size
+      pushGroup(group, distinctUnits > 1 ? '用量待核对' : formatItemDisplay(null, unit, true), true)
+    }
+  }
+  results.sort((a, b) => a.order - b.order)
+  const dishOrder = new Map(dishes.map((dish, index) => [dish.id, index]))
+  return results.map(group => {
     const generated: FreshShoppingItem = {
       id: uid(),
-      name: item.name,
-      displayQuantity: formatItemDisplay(item.quantity, item.unit, uncertain),
-      status: item.status,
-      dishIds: [...item.sourceRecipeIds],
-      unit: item.unit,
-      quantity: item.quantity,
-      uncertain,
+      name: group.name,
+      displayQuantity: group.displayQuantity,
+      status: 'needed',
+      dishIds: [...group.dishIds].sort((a, b) => (dishOrder.get(a) ?? 0) - (dishOrder.get(b) ?? 0)),
+      unit: group.unit,
+      quantity: group.quantity,
+      uncertain: group.uncertain,
     }
-    if (item.note) generated.note = item.note
+    if (group.unknownCount > 0) generated.unknownCount = group.unknownCount
+    if (group.note) generated.note = group.note
     return generated
   })
 }
@@ -391,16 +536,21 @@ function normalizeItemKey(name: string): string {
 }
 
 function shoppingMatchKey(item: Pick<ShoppingRecord, 'name' | 'unit'>): string {
-  return `${normalizeItemKey(item.name)}|${normalizeItemKey(item.unit ?? '')}`
+  return `${normalizeItemKey(item.name)}|${normalizeItemKey(canonicalMatchUnit(item.unit ?? ''))}`
 }
 
 function needsReview(prev: ShoppingRecord, fresh: FreshShoppingItem): boolean {
   if (prev.quantity === undefined) return prev.displayQuantity !== fresh.displayQuantity
+  const freshUnknown = fresh.unknownCount ?? (fresh.uncertain ? 1 : 0)
+  const unknownIncreased = prev.unknownCount !== undefined && freshUnknown > prev.unknownCount
   if (prev.quantity === null) {
-    return fresh.quantity !== null || Boolean(fresh.uncertain) !== Boolean(prev.uncertain)
+    return fresh.quantity !== null
+      || Boolean(fresh.uncertain) !== Boolean(prev.uncertain)
+      || unknownIncreased
   }
   if (fresh.quantity === null) return true
   if (fresh.uncertain && !prev.uncertain) return true
+  if (unknownIncreased) return true
   return fresh.quantity > prev.quantity
 }
 
@@ -426,6 +576,8 @@ function reuseShoppingItem(prev: ShoppingRecord, fresh: FreshShoppingItem, revie
   const note = prev.note ?? fresh.note
   if (note) next.note = note
   else delete next.note
+  if (fresh.unknownCount !== undefined) next.unknownCount = fresh.unknownCount
+  else delete next.unknownCount
   return next
 }
 
