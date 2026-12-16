@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { photoUrl } from '../lib/api'
+import '../styles/photo-frame.css'
+
+export const PHOTO_SLOW_LOAD_MS = 2500
 
 type Props = {
   photoId: string
@@ -8,6 +11,7 @@ type Props = {
   ratio?: '4x3' | '16x10' | '1x1'
   cornerTag?: string | null
   className?: string
+  priority?: boolean
   onZoom?: (url: string, alt: string) => void
 }
 
@@ -18,24 +22,56 @@ export function PhotoFrame({
   ratio = '4x3',
   cornerTag,
   className = '',
+  priority = false,
   onZoom,
 }: Props) {
-  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading')
-  const [retryTick, setRetryTick] = useState(0)
-
   const baseSrc = photoUrl(photoId, size === 'thumb' ? 'thumb' : undefined)
+  const [retryState, setRetryState] = useState<{ baseSrc: string; tick: number }>({
+    baseSrc,
+    tick: 0,
+  })
+  const retryTick = retryState.baseSrc === baseSrc ? retryState.tick : 0
   const src = retryTick > 0 ? `${baseSrc}${baseSrc.includes('?') ? '&' : '?'}r=${retryTick}` : baseSrc
 
+  const [loadResult, setLoadResult] = useState<{ src: string; status: 'loaded' | 'error' } | null>(
+    null,
+  )
+  const [slowSrc, setSlowSrc] = useState<string | null>(null)
+  const imgRef = useRef<HTMLImageElement | null>(null)
+
+  const status: 'loading' | 'loaded' | 'error' =
+    loadResult && loadResult.src === src ? loadResult.status : 'loading'
+  const isSlow = status === 'loading' && slowSrc === src
+
   useEffect(() => {
-    setStatus('loading')
-  }, [photoId, size])
+    if (status !== 'loading') return
+    const img = imgRef.current
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoadResult({ src, status: 'loaded' })
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setSlowSrc(src)
+    }, PHOTO_SLOW_LOAD_MS)
+    return () => window.clearTimeout(timer)
+  }, [src, status])
+
+  function handleRetry(e: MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation()
+    e.preventDefault()
+    setSlowSrc(null)
+    setRetryState({ baseSrc, tick: retryTick + 1 })
+  }
 
   const ratioClass = ratio === '16x10' ? 'ratio-16x10' : ratio === '1x1' ? 'ratio-1x1' : 'ratio-4x3'
+  const isThumbBox = ratio === '1x1'
   const zoomUrl = photoUrl(photoId)
 
   return (
     <div
       className={`photo-box ${ratioClass} ${className}`}
+      data-photo-status={status}
+      aria-busy={status === 'loading' ? 'true' : undefined}
       onClick={
         onZoom && status === 'loaded'
           ? () => onZoom(zoomUrl, alt)
@@ -44,51 +80,81 @@ export function PhotoFrame({
       style={onZoom && status === 'loaded' ? { cursor: 'zoom-in' } : undefined}
     >
       {status === 'loading' && (
-        <div
-          className="skeleton"
-          style={{ position: 'absolute', inset: 0, borderRadius: 0 }}
-          aria-hidden="true"
-        />
+        <>
+          <div
+            className="skeleton"
+            style={{ position: 'absolute', inset: 0, borderRadius: 0 }}
+            aria-hidden="true"
+          />
+          <div className={`photo-state-overlay is-loading ${isSlow ? 'is-slow' : ''}`}>
+            {isThumbBox ? (
+              <>
+                <span className="photo-spinner" aria-hidden="true" />
+                <span className="sr-only">照片加载中</span>
+              </>
+            ) : (
+              <>
+                <div className="photo-loading-pill">
+                  <span className="photo-spinner" aria-hidden="true" />
+                  <span>
+                    {isSlow
+                      ? size === 'full'
+                        ? '网络较慢，仍在加载原图…'
+                        : '网络较慢，仍在加载…'
+                      : '照片加载中…'}
+                  </span>
+                </div>
+                {isSlow && (
+                  <button
+                    type="button"
+                    className="btn btn-compact btn-secondary photo-state-retry"
+                    onClick={handleRetry}
+                  >
+                    重新加载
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </>
       )}
+
       {status === 'error' ? (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            padding: 8,
-            background: 'var(--bg-subtle)',
-            color: 'var(--ink-tertiary)',
-            fontSize: 12,
-            textAlign: 'center',
-          }}
-        >
-          <span>图片暂未加载</span>
-          <button
-            type="button"
-            className="btn btn-compact btn-secondary"
-            onClick={e => {
-              e.stopPropagation()
-              setStatus('loading')
-              setRetryTick(v => v + 1)
-            }}
-          >
-            重试
-          </button>
+        <div className="photo-state-overlay is-error" role="status">
+          {isThumbBox ? (
+            <button
+              type="button"
+              className="photo-thumb-retry"
+              aria-label={`重试加载 ${alt}`}
+              title="照片加载失败，点击重试"
+              onClick={handleRetry}
+            >
+              重试
+            </button>
+          ) : (
+            <>
+              <span className="photo-state-text">照片加载失败</span>
+              <button
+                type="button"
+                className="btn btn-compact btn-secondary photo-state-retry"
+                onClick={handleRetry}
+              >
+                重试
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <img
+          key={src}
+          ref={imgRef}
           src={src}
           alt={alt}
-          loading="lazy"
+          loading={priority ? 'eager' : 'lazy'}
           decoding="async"
           style={{ opacity: status === 'loaded' ? 1 : 0 }}
-          onLoad={() => setStatus('loaded')}
-          onError={() => setStatus('error')}
+          onLoad={() => setLoadResult({ src, status: 'loaded' })}
+          onError={() => setLoadResult({ src, status: 'error' })}
         />
       )}
       {cornerTag && status !== 'error' && (
