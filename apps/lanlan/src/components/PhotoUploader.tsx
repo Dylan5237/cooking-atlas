@@ -21,37 +21,92 @@ export function PhotoUploader({
 }: Props) {
   const inputId = useId()
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const previewRef = useRef<string | null>(null)
+  const uploadRef = useRef<{ id: number; controller: AbortController } | null>(null)
+  const nextUploadIdRef = useRef(0)
+  const previousValueRef = useRef(value)
+  const onUploadingChangeRef = useRef(onUploadingChange)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [lastFile, setLastFile] = useState<File | null>(null)
 
+  onUploadingChangeRef.current = onUploadingChange
+
   useEffect(() => {
     onUploadingChange?.(uploading)
   }, [uploading, onUploadingChange])
 
+  function revokePreview() {
+    if (previewRef.current) {
+      URL.revokeObjectURL(previewRef.current)
+      previewRef.current = null
+    }
+  }
+
+  function clearPreview() {
+    revokePreview()
+    setPreviewUrl(null)
+  }
+
+  function showPreview(file: File) {
+    revokePreview()
+    const objectUrl = URL.createObjectURL(file)
+    previewRef.current = objectUrl
+    setPreviewUrl(objectUrl)
+  }
+
+  function cancelActiveUpload() {
+    const active = uploadRef.current
+    if (!active) return
+    uploadRef.current = null
+    active.controller.abort()
+  }
+
+  // 卸载后不提交迟到回调，并让父层结束 uploading 状态
   useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl)
+      cancelActiveUpload()
+      revokePreview()
+      onUploadingChangeRef.current?.(false)
     }
-  }, [previewUrl])
+  }, [])
+
+  // 外部已保存照片变化时取消进行中的上传，避免把迟到结果写回新值
+  useEffect(() => {
+    if (previousValueRef.current === value) return
+    previousValueRef.current = value
+    cancelActiveUpload()
+    revokePreview()
+    setPreviewUrl(null)
+    setUploading(false)
+    setLastFile(null)
+    setError(null)
+  }, [value])
 
   async function processFile(file: File) {
+    cancelActiveUpload()
+    const uploadId = ++nextUploadIdRef.current
+    const controller = new AbortController()
+    uploadRef.current = { id: uploadId, controller }
     setLastFile(file)
     setError(null)
-    if (previewUrl) URL.revokeObjectURL(previewUrl)
-    const objectUrl = URL.createObjectURL(file)
-    setPreviewUrl(objectUrl)
+    showPreview(file)
     setUploading(true)
     try {
-      const res = await uploadPhoto(file)
+      const res = await uploadPhoto(file, controller.signal)
+      if (uploadRef.current?.id !== uploadId) return
+      uploadRef.current = null
+      clearPreview()
+      setUploading(false)
       onChange(res.id)
-      setError(null)
     } catch (err) {
+      if (uploadRef.current?.id !== uploadId) return
+      uploadRef.current = null
+      clearPreview()
+      setUploading(false)
       const msg = err instanceof ApiError ? err.message : '图片上传失败，请重试'
       setError(msg)
-    } finally {
-      setUploading(false)
     }
   }
 
@@ -63,10 +118,9 @@ export function PhotoUploader({
   }
 
   function handleClear() {
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl)
-      setPreviewUrl(null)
-    }
+    cancelActiveUpload()
+    clearPreview()
+    setUploading(false)
     setLastFile(null)
     setError(null)
     onChange(null)
@@ -172,7 +226,7 @@ export function PhotoUploader({
             justifyContent: 'space-between',
           }}
         >
-          <span>{error}</span>
+          <span>{value ? `${error}（原照片仍保留）` : error}</span>
           {lastFile && (
             <button
               type="button"

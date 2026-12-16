@@ -304,11 +304,47 @@ async function compressImageIfNeeded(file: File): Promise<Blob> {
   }
 }
 
-export async function uploadPhoto(file: File): Promise<{ id: string }> {
+const UPLOAD_FAILURE_MESSAGES: FailureMessages = {
+  timeout: '照片上传超时，请检查网络后重试',
+  aborted: '已取消上传',
+  network: '照片上传失败，请检查网络后重试',
+}
+
+function uploadCancelledError(): ApiError {
+  return new ApiError(0, 'ABORTED', UPLOAD_FAILURE_MESSAGES.aborted)
+}
+
+function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(uploadCancelledError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(uploadCancelledError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
+}
+
+export async function uploadPhoto(file: File, signal?: AbortSignal): Promise<{ id: string }> {
+  if (signal?.aborted) throw uploadCancelledError()
   if (!isSupportedImageFile(file)) {
     throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', '请选择 JPEG、PNG 或 WebP 格式的照片')
   }
-  const processed = await compressImageIfNeeded(file)
+  // 压缩会 await；在压缩开始前锁定期望成员，期间换号后不得以新身份上传。
+  const expectedMember = expectedMemberId
+  const processed = await abortable(compressImageIfNeeded(file), signal)
+  if (signal?.aborted) throw uploadCancelledError()
+  if (expectedMemberId !== expectedMember) {
+    throw new ApiError(401, 'SESSION_CHANGED', '登录身份已变化，请重新登录')
+  }
   if (processed.size > MAX_UPLOAD_BYTES) {
     throw new ApiError(413, 'PAYLOAD_TOO_LARGE', '照片压缩后仍超过 10 MiB，请换一张小一点的图片')
   }
@@ -316,19 +352,14 @@ export async function uploadPhoto(file: File): Promise<{ id: string }> {
   const ext = processed.type === 'image/png' ? 'png' : processed.type === 'image/webp' ? 'webp' : 'jpg'
   form.append('file', processed, `photo.${ext}`)
 
-  const timeout = createRequestTimeout(undefined, UPLOAD_TIMEOUT_MS)
-  const messages: FailureMessages = {
-    timeout: '照片上传超时，请检查网络后重试',
-    aborted: '已取消上传',
-    network: '照片上传失败，请检查网络后重试',
-  }
+  const timeout = createRequestTimeout(signal, UPLOAD_TIMEOUT_MS)
   try {
     const res = await fetch(`${API_BASE}/photo`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
         'X-Lanlan': '1',
-        ...memberHeaders(`${API_BASE}/photo`),
+        ...(expectedMember ? { [MEMBER_HEADER]: expectedMember } : {}),
       },
       body: form,
       signal: timeout.signal,
@@ -336,9 +367,13 @@ export async function uploadPhoto(file: File): Promise<{ id: string }> {
     if (!res.ok) {
       throw await parseErrorResponse(res)
     }
-    return (await res.json()) as { id: string }
+    const data = (await res.json()) as { id: string }
+    if (expectedMemberId !== expectedMember) {
+      throw new ApiError(401, 'SESSION_CHANGED', '登录身份已变化，请重新登录')
+    }
+    return data
   } catch (err) {
-    throw mapRequestFailure(err, timeout, undefined, messages)
+    throw mapRequestFailure(err, timeout, signal, UPLOAD_FAILURE_MESSAGES)
   } finally {
     timeout.cleanup()
   }
