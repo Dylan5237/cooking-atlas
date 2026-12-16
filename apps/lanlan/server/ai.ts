@@ -1041,6 +1041,7 @@ function solveLocalPlan(
       notes.push('保留项包含已归档或不存在的菜品，已忽略。')
       continue
     }
+    if (kept.length >= 30) fail(400, 'INVALID_INPUT', '一桌最多可保留 30 道菜')
     kept.push(dish)
     if (c.maxMinutes !== null && minutesOf(dish) === null) {
       notes.push(`保留的「${dish.title}」缺少耗时，无法核对整桌 ${c.maxMinutes} 分钟上限，仍保留。`)
@@ -1110,6 +1111,8 @@ function solveLocalPlan(
     .filter((dish): dish is Dish => Boolean(dish))
     .filter(dish => !excluded.has(dish.id) && !pickedIds.has(dish.id) && satisfiesHard(dish, c))
   const remaining = new Map(recommendedDishes.map(dish => [dish.id, dish]))
+  // 换一道时，初选的整桌组合可能没有留下合适的替换项。
+  if (swapOne) for (const dish of ordered) remaining.set(dish.id, dish)
   // 角色搭配可能漏掉只命中“本次文字明确提到食材”的菜，补进候选池后再按多样性取舍。
   for (const entry of mentionedEntries) {
     if ([...remaining.values()].some(dish => dishMatchesPantry(dish, entry))) continue
@@ -1120,10 +1123,10 @@ function solveLocalPlan(
   const blockedByKept = c.maxMinutes !== null && (keptOver || keptHasUnknown)
   if (!blockedByKept) {
     const target = targetDishCount(c.servings)
-    const newLimit = swapOne ? 1 : Number.POSITIVE_INFINITY
+    const newLimit = Math.min(swapOne ? 1 : 30, 30 - kept.length)
     let added = 0
     let nonStapleCount = picked.filter(dish => !isStapleDish(dish)).length
-    while (remaining.size && nonStapleCount < target && added < newLimit) {
+    while (remaining.size && (swapOne || nonStapleCount < target) && added < newLimit) {
       let best: { dish: Dish; score: number } | null = null
       let sawTooLong = false
       for (const dish of remaining.values()) {
@@ -1329,7 +1332,8 @@ async function runRecommend(store: Restaurant, member: Person, raw: Record<strin
 
   const env = readEnv()
   const hasExternal = Boolean(env.url && env.key && env.model)
-  const shouldTryExternal = input.consent && hasExternal && (input.text.length > 0 || plan.candidates.length > 0)
+  const shouldTryExternal = input.consent && hasExternal && plan.kept.length < 30 &&
+    (input.text.length > 0 || plan.candidates.length > 0)
 
   const historyNoteLocal = input.useHistory
     ? historyData.hasData
@@ -1355,6 +1359,7 @@ async function runRecommend(store: Restaurant, member: Person, raw: Record<strin
   }
 
   if (!shouldTryExternal) {
+    if (plan.kept.length === 30) return localResult('已保留整桌 30 道菜，未调用外部模型。')
     if (!input.consent) return localResult('未获得外发授权，已用内置规则配餐。')
     if (!hasExternal) return localResult('未配置外部模型，已用内置规则配餐。')
     return localResult('已用内置规则配餐。')
@@ -1368,7 +1373,7 @@ async function runRecommend(store: Restaurant, member: Person, raw: Record<strin
       ? 1
       : Math.max(
         1,
-        Math.min(6, targetDishCount(c.servings) - keptNonStaple + (keptHasStaple ? 0 : 1)),
+        Math.min(30 - plan.kept.length, 6, targetDishCount(c.servings) - keptNonStaple + (keptHasStaple ? 0 : 1)),
       )
     const messages = buildRecommendMessages(c, input.text, aiCandidates, {
       maxPicks,

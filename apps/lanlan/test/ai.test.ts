@@ -1566,6 +1566,26 @@ describe('换一道 swapOne、手头食材与偏好外发边界', () => {
     expect(recommendPayload(plainFetch).pantry).toBeUndefined()
   })
 
+  it('保留菜已够两人份仍能单换，满 30 道不自动加菜或外发', async () => {
+    configureAi()
+    const dishes = Array.from({ length: 31 }, (_, i) =>
+      makeDish('v-' + i, '炒时蔬' + i, '素菜', 5, [['油麦菜', 100, '克']]))
+    const ids = dishes.map(d => d.id)
+    const store = makeStore({ dishes })
+    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [1] }))
+    const swap = await assist(store, CHEF, {
+      task: 'recommend', text: '两个人', consent: false, swapOne: true,
+      keepIds: ids.slice(0, 3), excludeIds: [ids[3]],
+    }, noPhoto)
+    expect(swap.dishIds).toHaveLength(4)
+    expect(swap.dishIds).not.toContain(ids[3])
+    const full = await assist(store, CHEF, {
+      task: 'recommend', text: '两个人', consent: true, keepIds: ids.slice(0, 30),
+    }, noPhoto)
+    expect(full.dishIds).toEqual(ids.slice(0, 30))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('未勾选 useHistory 时外发不含任何偏好字段或记录', async () => {
     configureAi()
     const meals = [
