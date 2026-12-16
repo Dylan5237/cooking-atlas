@@ -560,6 +560,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   }, [meal?.id, state?.id, state?.me.id])
 
   // 监听同一餐的远端同步变化（例如另一端勾选采购或调菜，本端及时更新提示）
+  const hasShopConflict = Object.values(shopUnsaved).some(notice => notice.mealId === meal?.id)
   useEffect(() => {
     const prev = prevMealRef.current
     prevMealRef.current = meal
@@ -571,6 +572,11 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
       setShopSyncNote(null)
       setShopUndo(current => (current && current.mealId === meal.id ? current : null))
       setShopDiff(current => (current && current.mealId === meal.id ? current : null))
+      return
+    }
+    if (hasShopConflict) {
+      setShopSyncNote(null)
+      selfMutatingShopMealRef.current = null
       return
     }
     if (prev.version !== meal.version) {
@@ -595,7 +601,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
         }
       }
     }
-  }, [meal])
+  }, [meal, hasShopConflict])
 
   useEffect(() => {
     return () => {
@@ -1836,7 +1842,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                   {renderShopUnsavedNotices(meal.id)}
 
                   {/* 跨端同步反馈 */}
-                  {shopSyncNote && (
+                  {shopSyncNote && !hasShopConflict && (
                     <div className="df-inline-banner df-inline-banner-olive" style={{ marginBottom: 10 }}>
                       <div className="df-shop-notice-row">
                         <span className="df-shop-notice-text">{shopSyncNote}</span>

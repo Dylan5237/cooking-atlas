@@ -73,7 +73,7 @@ function itemDivergenceMessage(
 ): string | null {
   const name = base.name
   if (current.status !== base.status) {
-    return `「${name}」未保存：当前状态已是「${shopStatusLabel(current.status)}」，请核对后再操作。`
+    return `「${name}」本次未保存。清单已先更新为「${shopStatusLabel(current.status)}」，请核对后再操作。`
   }
   if (current.name !== base.name) {
     return `「${name}」未保存：当前名称已变化，请核对后再操作。`

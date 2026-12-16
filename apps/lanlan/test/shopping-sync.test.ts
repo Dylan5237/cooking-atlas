@@ -123,6 +123,7 @@ describe('采购版本冲突决策', () => {
     if (decision.kind !== 'blocked') throw new Error('expected blocked')
     expect(decision.message).toContain('空心菜')
     expect(decision.message).toContain('未保存')
+    expect(decision.message).toContain('清单已先更新')
     expect(decision.message).toContain('本顿家有')
     expect(decision.message).toContain('请核对')
   })
