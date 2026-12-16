@@ -135,9 +135,9 @@ export function PhotoUploader({
         id={inputId}
         type="file"
         tabIndex={-1}
+        hidden
         aria-label={label}
         accept="image/jpeg,image/png,image/webp,image/*"
-        className="sr-only"
         onChange={handleSelect}
       />
 

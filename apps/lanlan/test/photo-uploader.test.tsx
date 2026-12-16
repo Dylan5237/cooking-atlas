@@ -143,6 +143,7 @@ test('键盘只停在可见的照片按钮，按钮仍能唤起文件选择', ()
   const { host } = setup(null)
   const input = host.querySelector<HTMLInputElement>('input[type=file]')!
   expect(input.tabIndex).toBe(-1)
+  expect(input.hidden).toBe(true)
   const select = vi.spyOn(input, 'click').mockImplementation(() => {})
   host.querySelector('button')!.click()
   expect(select).toHaveBeenCalledOnce()

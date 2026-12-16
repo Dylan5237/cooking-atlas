@@ -446,6 +446,8 @@ test('食材缺名时明确拦截并保留输入，补名后可正常提交', as
   expect(host.querySelector<HTMLInputElement>('#dish-title-input')!.value).toBe('炒青菜')
 
   await typeInto(rowInput(ingredientRows(host)[0], 'name'), '青菜')
+  expect(row.querySelector('[role=alert]')).toBeNull()
+  expect(host.textContent).not.toContain('尚未填写名称')
   await clickEl(buttonWithText(host, '直接上架'))
 
   expect(executeCommand).toHaveBeenCalledTimes(1)
@@ -471,10 +473,13 @@ test.each(['0', 'abc'])('食材错误用量「%s」明确拦截并保留输入�
 
   expect(executeCommand).not.toHaveBeenCalled()
   expect(row.querySelector('[role=alert]')?.textContent).toContain('用量')
+  expect(host.querySelector('.notice-danger')?.textContent).toContain('第 1 项食材「虾仁」')
   expect(rowInput(ingredientRows(host)[0], 'qty').value).toBe(badQuantity)
   expect(rowInput(ingredientRows(host)[0], 'name').value).toBe('虾仁')
 
   await typeInto(rowInput(ingredientRows(host)[0], 'qty'), '150克')
+  expect(row.querySelector('[role=alert]')).toBeNull()
+  expect(host.querySelector('.notice-danger')).toBeNull()
   await clickEl(buttonWithText(host, '直接上架'))
 
   expect(executeCommand).toHaveBeenCalledTimes(1)

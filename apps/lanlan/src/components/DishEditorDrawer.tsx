@@ -649,6 +649,10 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     return { ok: true, dish }
   }
 
+  // 首次提交后跟随输入重新校验，避免已改正的食材仍挂着原来的错误。
+  const validation = validationAttempted && !formError ? buildValidatedDishInput() : null
+  const currentError = formError ?? (validation && !validation.ok ? validation.message : null)
+
   async function handleSave(overrideVersion?: number) {
     if (saving) return
     setFormError(null)
@@ -671,7 +675,6 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
     const validated = buildValidatedDishInput()
     if (!validated.ok) {
       if (validated.expandDetails) setShowMore(true)
-      setFormError(validated.message)
       return
     }
 
@@ -1780,9 +1783,9 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             </div>
           )}
 
-          {formError && (
+          {currentError && (
             <div className="notice notice-danger" style={{ marginTop: 12 }}>
-              <span>{formError}</span>
+              <span>{currentError}</span>
             </div>
           )}
         </div>
