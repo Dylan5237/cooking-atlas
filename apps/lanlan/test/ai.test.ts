@@ -1349,3 +1349,91 @@ describe('走查回归：本地草稿拆分', () => {
   })
 })
 
+describe('走查回归：配餐真实性与多样性', () => {
+  it('结合本次提到的两种食材配餐，区分常备清单且避免两道相似主料', async () => {
+    const store = makeStore({
+      pantry: ['鸡蛋'],
+      dishes: [
+        makeDish('d-onion-pork', '洋葱炒瘦肉', '荤菜', 15, [['洋葱', 1, '个'], ['瘦肉', 150, '克']]),
+        makeDish('d-onion-egg', '洋葱炒鸡蛋', '家常菜', 12, [['洋葱', 1, '个'], ['鸡蛋', 2, '个']]),
+        makeDish('d-egg-custard', '鸡蛋羹', '汤羹', 12, [['鸡蛋', 2, '个']]),
+        makeDish('d-cucumber', '凉拌黄瓜', '素菜', 5, [['黄瓜', 1, '根'], ['蒜', 2, '瓣']]),
+        makeDish('d-pork', '红烧肉', '荤菜', 60, [['五花肉', 500, '克']]),
+      ],
+    })
+    const before = JSON.stringify(store)
+    const result = await assist(
+      store,
+      CHEF,
+      { task: 'recommend', text: '清淡一点，半小时做完一桌，家里有洋葱、瘦肉', consent: false },
+      noPhoto,
+    )
+    expect(result.source).toBe('local')
+    expect(result.dishIds).toContain('d-onion-pork')
+    expect(result.dishIds).toContain('d-egg-custard')
+    expect(result.dishIds).not.toContain('d-onion-egg')
+    expect(result.dishIds).not.toContain('d-pork')
+    const byId = new Map(store.dishes.map(dish => [dish.id, dish]))
+    const total = result.dishIds!.reduce((sum, id) => sum + byId.get(id)!.minutes!, 0)
+    expect(total).toBeLessThanOrEqual(30)
+    expect(result.message).toContain('本次文字提到：洋葱、瘦肉')
+    expect(result.message).toContain('常备清单匹配：鸡蛋')
+    expect(result.message).toContain('不代表精确库存')
+    expect(JSON.stringify(store)).toBe(before)
+  })
+
+  it('不吃洋葱不当作拥有，忌口仍硬排除且不参与食材清单', async () => {
+    const store = makeStore({
+      pantry: ['鸡蛋'],
+      dishes: [
+        makeDish('d-onion-pork', '洋葱炒瘦肉', '荤菜', 15, [['洋葱', 1, '个'], ['瘦肉', 150, '克']]),
+        makeDish('d-onion-egg', '洋葱炒鸡蛋', '家常菜', 12, [['洋葱', 1, '个'], ['鸡蛋', 2, '个']]),
+        makeDish('d-egg-custard', '鸡蛋羹', '汤羹', 12, [['鸡蛋', 2, '个']]),
+        makeDish('d-cucumber', '凉拌黄瓜', '素菜', 5, [['黄瓜', 1, '根'], ['蒜', 2, '瓣']]),
+      ],
+    })
+    const result = await assist(
+      store,
+      CHEF,
+      { task: 'recommend', text: '半小时内，家里有瘦肉，不吃洋葱', consent: false },
+      noPhoto,
+    )
+    expect(result.dishIds).not.toContain('d-onion-pork')
+    expect(result.dishIds).not.toContain('d-onion-egg')
+    expect(result.message).toContain('避开洋葱')
+    expect(result.message).not.toMatch(/本次文字提到：[^。]*洋葱/)
+    expect(result.message).not.toMatch(/常备清单匹配：[^。]*洋葱/)
+
+    const conflicted = await assist(
+      store,
+      CHEF,
+      { task: 'recommend', text: '半小时内，家里有瘦肉、洋葱，不吃洋葱', consent: false },
+      noPhoto,
+    )
+    expect(conflicted.dishIds).not.toContain('d-onion-pork')
+    expect(conflicted.dishIds).not.toContain('d-onion-egg')
+    expect(conflicted.message).not.toMatch(/本次文字提到：[^。]*洋葱/)
+  })
+
+  it('识别瘦肉与猪瘦肉等别名，未提及的候选菜食材不进入食材清单', async () => {
+    const store = makeStore({
+      pantry: [],
+      dishes: [
+        makeDish('d-lean', '青椒炒猪瘦肉', '荤菜', 12, [['青椒', 1, '个'], ['猪瘦肉', 150, '克']]),
+        makeDish('d-belly', '红烧五花肉', '荤菜', 12, [['五花肉', 300, '克']]),
+        makeDish('d-tomato', '番茄炒蛋', '家常菜', 10, [['番茄', 2, '个'], ['鸡蛋', 3, '个']]),
+      ],
+    })
+    const result = await assist(
+      store,
+      CHEF,
+      { task: 'recommend', text: '半小时内，家里有瘦肉，少油', consent: false },
+      noPhoto,
+    )
+    expect(result.source).toBe('local')
+    expect(result.dishIds).toContain('d-lean')
+    expect(result.message).toContain('本次文字提到：瘦肉')
+    expect(result.message).not.toContain('本次文字提到：鸡蛋')
+    expect(result.message).not.toContain('本次文字提到：番茄')
+  })
+})

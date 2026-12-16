@@ -792,17 +792,20 @@ function parseConstraints(text: string): RecommendConstraints {
 
   let avoidSpicy = /不吃辣|不要辣|不能吃辣|忌辣|少辣|免辣|不辣/.test(working)
   const avoidTerms: string[] = []
-  const avoidPattern = /(?:不吃|不要|不能吃|别放|不放|忌口?)\s*([一-龥A-Za-z]{1,6})/g
+  const avoidPattern = /(?:不吃|不要|不能吃|别放|不放|忌口?)\s*([一-龥A-Za-z]{1,10})/g
   let avoidMatch: RegExpExecArray | null
   while ((avoidMatch = avoidPattern.exec(working))) {
-    let term = avoidMatch[1].trim()
-    if (term.includes('辣')) avoidSpicy = true
-    if (!term || STOP_AVOID_TERMS.has(term)) continue
-    if (/的|了|^太|^多|^什么/.test(term)) continue
-    term = term.replace(/(?:啊|呀|哦)$/g, '')
-    if (!term) continue
-    const normalized = term.normalize('NFKC').toLowerCase()
-    if (!avoidTerms.includes(normalized)) avoidTerms.push(normalized)
+    const raw = avoidMatch[1]
+    const stopIndex = raw.search(/(?:就行|即可|就好|也可以|都行|但是|不过|然后|另外|还有|家里|家中|冰箱|厨房|想|要|吃)/)
+    const head = stopIndex > 0 ? raw.slice(0, stopIndex) : raw
+    for (const piece of head.split(/和|跟|与|及|、/)) {
+      let term = piece.trim().replace(/(?:吧|了|的|啊|呀|哦)$/, '')
+      if (term.includes('辣')) avoidSpicy = true
+      if (!term || STOP_AVOID_TERMS.has(term)) continue
+      if (/的|了|^太|^多|^什么/.test(term)) continue
+      const normalized = term.normalize('NFKC').toLowerCase()
+      if (!avoidTerms.includes(normalized)) avoidTerms.push(normalized)
+    }
   }
 
   return { servings, maxMinutes, tired, noOil, usePantry, avoidSpicy, avoidTerms }
@@ -830,17 +833,28 @@ const HEAVY_COOK_RE = /炸|酥|干锅|干煸|油焖|油泼|煎炸|红烧|糖醋|
 
 const PANTRY_ALIAS_GROUPS: string[][] = [
   ['番茄', '西红柿'],
-  ['土豆', '马铃薯'],
-  ['大蒜', '蒜', '蒜瓣', '蒜末', '蒜蓉', '蒜泥'],
+  ['土豆', '马铃薯', '洋芋'],
+  ['洋葱', '圆葱', '洋葱丝', '洋葱丁'],
+  ['黄瓜', '青瓜'],
+  ['西兰花', '西蓝花'],
+  ['大蒜', '蒜', '蒜瓣', '蒜末', '蒜蓉', '蒜泥', '蒜片'],
   ['生姜', '姜', '姜片', '姜丝', '姜末', '老姜'],
   ['小葱', '葱', '香葱', '葱花', '大葱', '葱段'],
-  ['鸡蛋', '土鸡蛋', '蛋', '蛋液'],
+  ['鸡蛋', '土鸡蛋', '蛋', '蛋液', '鸡蛋液'],
   ['青菜', '油菜', '小白菜', '上海青'],
   ['食用油', '植物油'],
   ['食盐', '盐', '精盐'],
   ['大米', '粳米', '米'],
-  ['猪肉', '瘦肉', '五花肉', '里脊肉', '肉丝', '肉末', '肉片', '肉'],
+  ['猪肉', '瘦肉', '猪瘦肉', '瘦猪肉', '里脊肉', '猪里脊', '猪里脊肉', '肉丝', '肉末', '肉片'],
+  ['五花肉', '猪五花', '猪五花肉'],
+  ['牛肉', '牛里脊', '瘦牛肉', '牛腩'],
+  ['鸡肉', '鸡胸肉', '鸡腿肉'],
+  ['虾仁', '鲜虾仁', '虾'],
 ]
+
+function aliasGroupFor(value: string): string[] | undefined {
+  return PANTRY_ALIAS_GROUPS.find(list => list.some(alias => normalizeName(alias) === value))
+}
 
 function normalizeName(value: string): string {
   return value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '')
@@ -937,18 +951,35 @@ function targetDishCount(servings: number): number {
   return n === 1 ? 1 : n <= 2 ? 3 : n <= 4 ? 4 : n <= 6 ? 5 : 6
 }
 
-type PantryEntry = { original: string; normalized: string }
+type PantryEntry = { original: string; normalized: string; mentioned: boolean; stored: boolean }
 
-const PANTRY_TOKEN_STOP = /什么|怎么|就|做|吃|买|喝/
+const PANTRY_TOKEN_STOP = /什么|怎么|就|做|吃|买|喝|半小时|分钟|一桌|清淡|少油/
+
+/** 把“番茄鸡蛋”这类连写的常见食材拆成已知别名；拆不全就保留原词，不猜。 */
+function splitMentionedToken(token: string): string[] {
+  const normalized = normalizeName(token)
+  const aliases = [...new Set(PANTRY_ALIAS_GROUPS.flat().map(normalizeName))]
+    .filter(alias => alias.length >= 2)
+    .sort((a, b) => b.length - a.length)
+  const pieces: string[] = []
+  let index = 0
+  while (index < normalized.length) {
+    const hit = aliases.find(alias => normalized.startsWith(alias, index))
+    if (!hit) return [token]
+    pieces.push(hit)
+    index += hit.length
+  }
+  return pieces.length > 1 ? pieces : [token]
+}
 
 /** 从「家里还有半颗洋葱和一些瘦肉」这类表达里提取食材名，只用于本次优先加权，不写入库存。 */
-function extractMentionedPantry(text: string): PantryEntry[] {
-  const out: PantryEntry[] = []
+function extractMentionedPantry(text: string, avoidTerms: string[]): Array<{ original: string; normalized: string }> {
+  const out: Array<{ original: string; normalized: string }> = []
   const seen = new Set<string>()
-  const pattern = /(?:家里|家中|冰箱里?|厨房里?)(?:还)?(?:有|剩下?|存着|放着|现有|还剩)\s*([^，。；,.;!?！？\n]+)/g
+  const pattern = /(?:家里|家中|冰箱里?|厨房里?|手头)(?:也|还)?(?:有|剩下?|剩着|存着|放着|现有|还剩)\s*([^，。；,.;!?！？\n]+)/g
   let match: RegExpExecArray | null
   while ((match = pattern.exec(text))) {
-    for (const part of match[1].split(/以及|还有|和|、|与|跟/)) {
+    for (const part of match[1].split(/以及|还有|和|、|与|跟|及|，|,|\s+/)) {
       let token = part.trim().replace(/^(?:还有|还|有|剩下?)\s*/, '')
       for (let i = 0; i < 2; i++) {
         token = token.replace(/^(?:一些|一点|半|几|[一二两三四五六七八九十\d]+)(?:[颗根个块片把碗杯勺斤克条只棵瓣头朵袋包盒瓶罐撮])?/, '')
@@ -956,31 +987,44 @@ function extractMentionedPantry(text: string): PantryEntry[] {
       token = token.replace(/[的了]$/, '').trim()
       if (!token || token.length > 12) continue
       if (!/^[一-龥A-Za-z][一-龥A-Za-z0-9]*$/.test(token) || PANTRY_TOKEN_STOP.test(token)) continue
-      const normalized = normalizeName(token)
-      if (seen.has(normalized)) continue
-      seen.add(normalized)
-      out.push({ original: token, normalized })
-      if (out.length >= 20) return out
+      for (const piece of splitMentionedToken(token)) {
+        const normalized = normalizeName(piece)
+        if (avoidTerms.some(term => normalized === term || normalized.includes(term))) continue
+        if (seen.has(normalized)) continue
+        seen.add(normalized)
+        out.push({ original: piece, normalized })
+        if (out.length >= 20) return out
+      }
     }
   }
   return out
 }
 
-function buildPantry(store: Restaurant, text = ''): PantryEntry[] {
+function buildPantry(store: Restaurant, text = '', avoidTerms: string[] = []): PantryEntry[] {
   const stored = Array.isArray(store.pantry) ? store.pantry : []
   const out: PantryEntry[] = []
-  const seen = new Set<string>()
-  const add = (item: string) => {
+  const byNormalized = new Map<string, PantryEntry>()
+  const add = (item: string, mentioned: boolean) => {
     const original = item.trim()
     const normalized = normalizeName(original)
-    if (!normalized || seen.has(normalized) || out.length >= 50) return
-    seen.add(normalized)
-    out.push({ original, normalized })
+    if (!normalized || out.length >= 50) return
+    const existing = byNormalized.get(normalized)
+    if (existing) {
+      if (mentioned) existing.mentioned = true
+      return
+    }
+    const entry: PantryEntry = { original, normalized, mentioned, stored: !mentioned }
+    byNormalized.set(normalized, entry)
+    out.push(entry)
   }
-  for (const item of stored) if (typeof item === 'string') add(item)
-  for (const entry of extractMentionedPantry(text)) {
-    if (out.some(existing => existing.normalized.length >= 2 && entry.normalized.includes(existing.normalized))) continue
-    add(entry.original)
+  for (const item of stored) if (typeof item === 'string') add(item, false)
+  for (const entry of extractMentionedPantry(text, avoidTerms)) {
+    if (out.some(existing => existing.normalized.length >= 2 && entry.normalized.includes(existing.normalized))) {
+      const existing = out.find(item => item.normalized.length >= 2 && entry.normalized.includes(item.normalized))
+      if (existing) existing.mentioned = true
+      continue
+    }
+    add(entry.original, true)
   }
   return out
 }
@@ -989,7 +1033,9 @@ function pantryMatchesIngredient(pantry: PantryEntry, ingredientName: string): b
   const ing = normalizeName(ingredientName)
   if (!ing) return false
   if (ing === pantry.normalized) return true
-  const group = PANTRY_ALIAS_GROUPS.find(list => list.some(alias => normalizeName(alias) === pantry.normalized))
+  const group = aliasGroupFor(pantry.normalized)
+  const ingGroup = aliasGroupFor(ing)
+  if (group && ingGroup && group === ingGroup) return true
   if (group && group.some(alias => normalizeName(alias) === ing)) return true
   if (pantry.normalized.length >= 2 && ing.includes(pantry.normalized)) return true
   if (ing.length >= 2 && pantry.normalized.includes(ing)) return true
@@ -1079,8 +1125,11 @@ function softScore(dish: Dish, c: RecommendConstraints, pantry: PantryEntry[], h
     else if (LIGHT_COOK_RE.test(title)) score += 2
   }
   if (c.usePantry && pantry.length) {
-    const matched = pantry.filter(entry => dishMatchesPantry(dish, entry)).length
-    if (matched > 0) score += Math.min(6, matched * 3)
+    for (const entry of pantry) {
+      if (!dishMatchesPantry(dish, entry)) continue
+      // 本次文字明确提到的食材优先于店内常备清单，避免常备清单压过当次需求。
+      score += entry.mentioned ? 4 : 1
+    }
   }
   if (history) {
     if (history.favorites.includes(dish.id)) score += 3
@@ -1088,6 +1137,35 @@ function softScore(dish: Dish, c: RecommendConstraints, pantry: PantryEntry[], h
     if (history.disliked.has(dish.id)) score -= 3
   }
   return score
+}
+
+/** 从菜名和用料里找出主要用于区分“相似主料”的食材。 */
+function dishMainIngredients(dish: Dish): string[] {
+  const title = normalizeText(typeof dish.title === 'string' ? dish.title : '')
+  const names = ingredientNames(dish)
+  const mains = new Set<string>()
+  for (const raw of names) {
+    const name = normalizeName(raw)
+    if (!name) continue
+    const group = aliasGroupFor(name)
+    const forms = new Set<string>([name])
+    if (group) {
+      for (const alias of group) {
+        const normalized = normalizeName(alias)
+        if (normalized.length >= 2 || normalized === '蛋') forms.add(normalized)
+      }
+    }
+    if ([...forms].some(form => form && title.includes(form))) {
+      mains.add(group ? normalizeName(group[0]) : name)
+    }
+  }
+  if (!mains.size) {
+    for (const raw of names.slice(0, 2)) {
+      const name = normalizeName(raw)
+      if (name) mains.add(name)
+    }
+  }
+  return [...mains]
 }
 
 type LocalPlan = {
@@ -1144,10 +1222,11 @@ function solveLocalPlan(
     ).length
     if (unknownCount > 0) notes.push(`已排除 ${unknownCount} 道缺少耗时的菜品。`)
   }
-  const ordered = eligible
-    .map((dish, index) => ({ dish, index, score: softScore(dish, c, pantry, history) }))
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map(entry => entry.dish)
+  const baseScores = new Map<string, number>()
+  for (const dish of eligible) baseScores.set(dish.id, softScore(dish, c, pantry, history))
+  const ordered = [...eligible].sort(
+    (a, b) => (baseScores.get(b.id) ?? 0) - (baseScores.get(a.id) ?? 0),
+  )
 
   const recipes = [...kept.map(toRecipe), ...ordered.map(toRecipe)]
   const recommended = recommendMeal({
@@ -1162,37 +1241,96 @@ function solveLocalPlan(
     excludedRecipeIds: [...excluded],
   })
 
-  const softIndex = new Map(ordered.map((dish, index) => [dish.id, index]))
-  const picked = kept.filter(dish => !excluded.has(dish.id))
+  const picked: Dish[] = kept.filter(dish => !excluded.has(dish.id))
   const pickedIds = new Set(picked.map(dish => dish.id))
   let total = keptMinutes
   let hasStaple = kept.some(isStapleDish)
   let trimmed = false
-  const addDish = (dish: Dish) => {
-    const dishMinutes = minutesOf(dish)
-    if (c.maxMinutes !== null) {
-      if (dishMinutes === null || total + dishMinutes > c.maxMinutes) {
-        trimmed = true
-        return
-      }
+  const mainsCache = new Map<string, string[]>()
+  const mainsOf = (dish: Dish) => {
+    let mains = mainsCache.get(dish.id)
+    if (!mains) {
+      mains = dishMainIngredients(dish)
+      mainsCache.set(dish.id, mains)
     }
-    picked.push(dish)
-    pickedIds.add(dish.id)
-    total += dishMinutes ?? 0
-    if (isStapleDish(dish)) hasStaple = true
+    return mains
+  }
+  const pickedMains = new Set<string>()
+  for (const dish of picked) for (const main of mainsOf(dish)) pickedMains.add(main)
+  const mentionedEntries = pantry.filter(entry => entry.mentioned)
+  const coveredMentioned = new Set<string>()
+  for (const dish of picked) {
+    for (const entry of mentionedEntries) {
+      if (dishMatchesPantry(dish, entry)) coveredMentioned.add(entry.normalized)
+    }
   }
   const recommendedDishes = recommended.items
     .map(item => activeById.get(item.recipe.id))
     .filter((dish): dish is Dish => Boolean(dish))
     .filter(dish => !excluded.has(dish.id) && !pickedIds.has(dish.id) && satisfiesHard(dish, c))
-  const bySoftOrder = (a: Dish, b: Dish) =>
-    (softIndex.get(a.id) ?? MAX_AI_CANDIDATES) - (softIndex.get(b.id) ?? MAX_AI_CANDIDATES)
+  const remaining = new Map(recommendedDishes.map(dish => [dish.id, dish]))
+  // 角色搭配可能漏掉只命中“本次文字明确提到食材”的菜，补进候选池后再按多样性取舍。
+  for (const entry of mentionedEntries) {
+    if ([...remaining.values()].some(dish => dishMatchesPantry(dish, entry))) continue
+    const extra = ordered.find(dish => !remaining.has(dish.id) && dishMatchesPantry(dish, entry))
+    if (extra) remaining.set(extra.id, extra)
+  }
+
   const blockedByKept = c.maxMinutes !== null && (keptOver || keptHasUnknown)
   if (!blockedByKept) {
-    for (const dish of recommendedDishes.filter(dish => !isStapleDish(dish)).sort(bySoftOrder)) addDish(dish)
+    const target = targetDishCount(c.servings)
+    let nonStapleCount = picked.filter(dish => !isStapleDish(dish)).length
+    while (remaining.size && nonStapleCount < target) {
+      let best: { dish: Dish; score: number } | null = null
+      let sawTooLong = false
+      for (const dish of remaining.values()) {
+        if (isStapleDish(dish)) continue
+        const dishMinutes = minutesOf(dish)
+        if (c.maxMinutes !== null && (dishMinutes === null || total + dishMinutes > c.maxMinutes)) {
+          if (dishMinutes !== null) sawTooLong = true
+          continue
+        }
+        let score = baseScores.get(dish.id) ?? 0
+        let overlap = 0
+        for (const main of mainsOf(dish)) {
+          if (pickedMains.has(main)) overlap += 1
+        }
+        score -= overlap * 5
+        for (const entry of mentionedEntries) {
+          if (!coveredMentioned.has(entry.normalized) && dishMatchesPantry(dish, entry)) score += 2
+        }
+        if (!best || score > best.score) best = { dish, score }
+      }
+      if (sawTooLong) trimmed = true
+      if (!best) break
+      const dish = best.dish
+      picked.push(dish)
+      pickedIds.add(dish.id)
+      total += minutesOf(dish) ?? 0
+      nonStapleCount += 1
+      if (isStapleDish(dish)) hasStaple = true
+      remaining.delete(dish.id)
+      for (const main of mainsOf(dish)) pickedMains.add(main)
+      for (const entry of mentionedEntries) {
+        if (dishMatchesPantry(dish, entry)) coveredMentioned.add(entry.normalized)
+      }
+    }
     if (!hasStaple) {
-      const staple = recommendedDishes.filter(isStapleDish).sort(bySoftOrder)[0]
-      if (staple) addDish(staple)
+      const staples = [...remaining.values()]
+        .filter(isStapleDish)
+        .sort((a, b) => (baseScores.get(b.id) ?? 0) - (baseScores.get(a.id) ?? 0))
+      for (const dish of staples) {
+        const dishMinutes = minutesOf(dish)
+        if (c.maxMinutes !== null && (dishMinutes === null || total + dishMinutes > c.maxMinutes)) {
+          if (dishMinutes !== null) trimmed = true
+          continue
+        }
+        picked.push(dish)
+        pickedIds.add(dish.id)
+        total += dishMinutes ?? 0
+        hasStaple = true
+        break
+      }
     }
   }
   if (trimmed && c.maxMinutes !== null) notes.push(`已按整桌 ${c.maxMinutes} 分钟上限精简菜品。`)
@@ -1226,11 +1364,31 @@ function describePantryNote(usePantry: boolean, pantry: PantryEntry[], selected:
   if (!usePantry) return []
   if (!pantry.length) return ['家中食材清单为空，不虚构库存。']
   if (!selected.length) return []
-  const matched = pantry.filter(entry => selected.some(dish => dishMatchesPantry(dish, entry)))
-  if (matched.length) {
-    return [`已参考家中食材清单：${matched.map(entry => entry.original).join('、')}（仅按名称匹配）。`]
+  const isMatched = (entry: PantryEntry) => selected.some(dish => dishMatchesPantry(dish, entry))
+  const mentionedEntries = pantry.filter(entry => entry.mentioned)
+  const storedOnlyEntries = pantry.filter(entry => entry.stored && !entry.mentioned)
+  const storedMatched = storedOnlyEntries.filter(isMatched)
+  const segments: string[] = []
+  if (!mentionedEntries.length) {
+    segments.push('本次文字未提到具体食材')
   }
-  return ['所选菜品未命中家中食材清单。']
+  if (mentionedEntries.length) {
+    const used = mentionedEntries.filter(isMatched)
+    const unused = mentionedEntries.filter(entry => !isMatched(entry))
+    let text = `本次文字提到：${mentionedEntries.map(entry => entry.original).join('、')}`
+    if (unused.length) {
+      const usedText = used.length ? `所选菜品用到：${used.map(entry => entry.original).join('、')}；` : ''
+      text += `（${usedText}未用到：${unused.map(entry => entry.original).join('、')}）`
+    }
+    segments.push(text)
+  }
+  if (storedMatched.length) {
+    segments.push(`常备清单匹配：${storedMatched.map(entry => entry.original).join('、')}`)
+  }
+  if (!segments.length) {
+    return ['所选菜品未命中家中食材清单（仅按名称匹配，不代表精确库存）。']
+  }
+  return [`已参考家中食材清单（仅按名称匹配，不代表精确库存）：${segments.join('；')}。`]
 }
 
 // ---------- 外部配餐提示 ----------
@@ -1314,7 +1472,7 @@ async function runRecommend(store: Restaurant, member: Person, raw: Record<strin
     ? deriveHistory(store, member.id)
     : { favorites: [], recent: [], liked: new Set<string>(), disliked: new Set<string>(), categories: [], hasData: false }
 
-  const pantry = buildPantry(store, input.text)
+  const pantry = buildPantry(store, input.text, c.avoidTerms)
   const plan = solveLocalPlan(activeById, pantry, c, excluded, input.keepIds, input.useHistory ? historyData : null)
 
   const env = readEnv()
