@@ -731,6 +731,7 @@ describe('失败保护与资源限制', () => {
   })
 
   it('限制窗口内用量，超出返回 429 且不再调用上游', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
     const stub = await startStub((_req, res) => replyContent(res, '{"ok":true}'))
     const bridge = await startBridge({
       upstreamUrl: stub.url,
@@ -744,7 +745,7 @@ describe('失败保护与资源限制', () => {
     expect(limited.json.error.code).toBe('USAGE_LIMIT')
     expect(stub.calls).toHaveLength(2)
 
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    clock.mockReturnValue(1_800_000_000_030)
     expect((await call(bridge.port, { json: draftPayload() })).status).toBe(200)
     expect(stub.calls).toHaveLength(3)
   })
