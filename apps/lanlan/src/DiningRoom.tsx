@@ -6,7 +6,6 @@ import { OrderSheet } from './components/OrderSheet'
 import { DesktopOrderAside, MobileOrderTray } from './components/OrderTrayBar'
 import { PantryModal } from './components/PantryModal'
 import { PhotoLightbox } from './components/PhotoLightbox'
-import { ToastHost } from './components/ToastHost'
 import type { RouteMatch } from './lib/router'
 import { CookModePage } from './pages/CookModePage'
 import { DishDetailPage } from './pages/DishDetailPage'
@@ -25,8 +24,6 @@ type Props = {
 export default function DiningRoom({ route, navigate }: Props) {
   const {
     state,
-    toasts,
-    dismissToast,
     lightbox,
     closeLightbox,
     orderSheetOpen,
@@ -165,7 +162,6 @@ export default function DiningRoom({ route, navigate }: Props) {
         alt={lightbox?.alt ?? ''}
         onClose={closeLightbox}
       />
-      <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </>
   )
 }

@@ -1,4 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useRef } from 'react'
+import { ToastHost } from './components/ToastHost'
 import { useRouter } from './lib/router'
 import { WelcomePage } from './pages/WelcomePage'
 import { AppProvider, useApp } from './state/AppContext'
@@ -42,7 +43,7 @@ function BootErrorScreen({ message, onRetry }: { message: string; onRetry: () =>
 }
 
 function AppContent() {
-  const { bootStatus, bootError, state, reloadAll, setNavigator } = useApp()
+  const { bootStatus, bootError, state, reloadAll, setNavigator, toasts, dismissToast } = useApp()
   const { route, navigate } = useRouter()
   const prewarmedRef = useRef(false)
 
@@ -78,7 +79,12 @@ function AppContent() {
     )
   }
 
-  return <Fragment key={state?.me.id ?? 'guest'}>{content}</Fragment>
+  return (
+    <Fragment key={state?.me.id ?? 'guest'}>
+      {content}
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+    </Fragment>
+  )
 }
 
 export function App() {

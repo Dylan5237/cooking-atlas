@@ -20,6 +20,8 @@ function makeAppValue(overrides: Record<string, unknown>): AppContextValue {
     authNotice: null,
     loginOrJoin: vi.fn(),
     pushToast: vi.fn(),
+    toasts: [],
+    dismissToast: vi.fn(),
     ...overrides,
   } as unknown as AppContextValue
 }
@@ -48,7 +50,7 @@ afterEach(async () => {
   window.history.replaceState(null, '', '/')
 })
 
-test('首轮读取 state 期间预热 DiningRoom，欢迎页不被阻塞且进入后直接渲染', async () => {
+test('预热不阻塞欢迎页，餐牌加载中能读到入店提示，加载完成后仅显示一次', async () => {
   vi.resetModules()
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -57,9 +59,17 @@ test('首轮读取 state 期间预热 DiningRoom，欢迎页不被阻塞且进�
   const AppProvider = ({ children }: { children: ReactNode }) =>
     React.createElement(React.Fragment, null, children)
   vi.doMock('../src/state/AppContext', () => ({ AppProvider, useApp: useAppMock }))
+  let ready = false
+  let finishLoad!: () => void
+  const pending = new Promise<void>(resolve => { finishLoad = resolve })
   vi.doMock('../src/DiningRoom', () => {
     loads.count += 1
-    return { default: () => React.createElement('div', null, 'DINING_ROOM_READY') }
+    return {
+      default: () => {
+        if (!ready) throw pending
+        return React.createElement('div', null, 'DINING_ROOM_READY')
+      },
+    }
   })
 
   const { App } = await import('../src/App')
@@ -86,11 +96,23 @@ test('首轮读取 state 期间预热 DiningRoom，欢迎页不被阻塞且进�
   expect(host.textContent).not.toContain('正在打开今日餐牌')
 
   useAppMock.mockReturnValue(
-    makeAppValue({ bootStatus: 'ready', state: { me: { id: 'chef_test' } } }),
+    makeAppValue({
+      bootStatus: 'ready',
+      state: { me: { id: 'chef_test' } },
+      toasts: [{ id: 'guest-arrived', kind: 'success', text: '欢迎入座' }],
+    }),
   )
   await render()
+  expect(host.textContent).toContain('正在打开今日餐牌')
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain('欢迎入座')
+  await React.act(async () => {
+    ready = true
+    finishLoad()
+    await pending
+  })
   await flushTasks(React)
   expect(host.textContent).toContain('DINING_ROOM_READY')
+  expect(host.querySelectorAll('.toast-item')).toHaveLength(1)
   expect(loads.count).toBe(1)
 })
 
