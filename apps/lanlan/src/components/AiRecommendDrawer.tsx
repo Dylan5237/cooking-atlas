@@ -1099,7 +1099,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 <span className="rec-consent-scope">仅本次有效，关闭失效</span>
               </div>
               <div className="df-consent-body rec-consent-body">
-                发送本次文字、时限及候选菜的菜名、分类、用时与食材名（提到存菜附常备清单，勾选偏好附汇总分类）；不含账号、照片和评价原文，请勿输入隐私。
+                发送本次文字、时限和候选菜的名称、分类、耗时、食材名。提到家中食材时会附常备清单，勾选偏好时会附分类汇总。自动附带的信息不含账号、照片和评价原文。请勿输入隐私。
               </div>
               <label className="df-consent-check rec-consent-check">
                 <input
@@ -1113,7 +1113,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 <div>
                   <div className="df-consent-check-title">本次同意发送上述配餐信息</div>
                   <div className="df-consent-check-hint">
-                    换菜/换桌同效；不授权可直接用本店规则。
+                    换菜、换一桌也会发送。也可以只用本店规则。
                   </div>
                 </div>
               </label>
