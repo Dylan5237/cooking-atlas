@@ -173,6 +173,27 @@ async function clickButton(host: HTMLElement, text: string) {
 }
 
 describe('AiRecommendDrawer LL-17 预设与冲突展示', () => {
+  test('授权前后说明偏好与常备的发送范围，手动合并待点菜后重算未匹配食材', async () => {
+    vi.mocked(callAi).mockResolvedValue({ source: 'local', message: '按本店规则推荐', dishIds: ['d-soup'] })
+    const { host } = await setupDrawer({ trayIds: ['d-onion-pork'] })
+    await setCheckbox(findSwitchCheckbox(host, '带上待点单'), false)
+    await setTextarea(host, '家里有洋葱和瘦肉')
+    const preview = host.querySelector('.df-rec-preview')!
+    expect(preview.textContent).toContain('店内参考我的偏好，不外发')
+    const consent = host.querySelector<HTMLInputElement>('.df-consent-check input')!
+    await act(async () => consent.click())
+    expect(preview.textContent).toContain('有偏好时附分类汇总 · 附常备食材')
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="参考我的收藏与偏好"]')!.click())
+    expect(preview.textContent).toContain('不附偏好 · 附常备食材')
+    await act(async () => consent.click())
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(host.textContent).toContain('这桌菜谱没列出洋葱、瘦肉')
+    expect(host.querySelector('details')?.textContent).not.toContain('这桌菜谱没列出')
+    await clickButton(host, '和这桌一起保留')
+    expect(host.textContent).not.toContain('这桌菜谱没列出')
+    expect(host.textContent).toContain('瘦肉 · 菜谱里有')
+  })
+
   test('手写食材与忌口后点击预设清淡：保留原文与忌口，预览可见且可切换/取消不叠加', async () => {
     vi.mocked(callAi).mockResolvedValue({
       source: 'local',

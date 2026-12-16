@@ -837,6 +837,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     (tableSummary.unknownCount > 0 || tableSummary.knownMinutes > resultEffectiveMinutes)
 
   const resultMentionedTokens = result ? mentionedIngredients(result.appliedText) : []
+  const unmatched = resultMentionedTokens.filter(token => !proposedDishes.some(d => dishUsesTerm(d, token)))
   const resultUsesPantry = result ? resultConstraints.usePantry : false
   const resultAvoidLabels = result
     ? [
@@ -1071,6 +1072,11 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             <div className="df-rec-preview-text">
               {composedText || '未填具体条件，将按家常口味配一桌'}
             </div>
+            <div className="df-switch-desc">
+              {state.ai.text && consent
+                ? [useHistory ? '有偏好时附分类汇总' : '不附偏好', formConstraints.usePantry && storedPantryList.length ? '附常备食材' : '不附常备清单'].join(' · ')
+                : useHistory ? '店内参考我的偏好，不外发' : '不参考偏好，不外发'}
+            </div>
             {(selectedPreset ||
               formAvoidLabels.length > 0 ||
               formMentionedIngredients.length > 0 ||
@@ -1215,12 +1221,18 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 ))}
                 {result.appliedText && (
                   <span className="rec-result-cond-text" title={result.appliedText}>
-                    按「{result.appliedText}」
+                    你的条件「{result.appliedText}」
                   </span>
                 )}
               </div>
             )}
           </div>
+
+          {proposedDishes.length > 0 && unmatched.length > 0 && (
+            <div className="df-switch-desc" role="status">
+              这桌菜谱没列出{unmatched.slice(0, 3).join('、')}{unmatched.length > 3 ? `等 ${unmatched.length} 样食材` : ''}，可以换一道。
+            </div>
+          )}
 
           {keptConflictNotes.length > 0 && (
             <div className="df-rec-conflict-box rec-conflict-compact" role="alert">
@@ -1460,13 +1472,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                     <span className="ux-rec-audit-label">这次提到的食材（不改常备清单）</span>
                     <div className="ux-rec-token-list">
                       {resultMentionedTokens.map(token => {
-                        const matched = recommendedDishes.some(d => dishUsesTerm(d, token))
+                        const matched = !unmatched.includes(token)
                         return (
                           <span
                             key={token}
                             className={`tag ${matched ? 'tag-olive' : ''}`}
                           >
-                            {token} · {matched ? '菜谱里有' : '本桌未用'}
+                            {token} · {matched ? '菜谱里有' : '菜谱未列出'}
                           </span>
                         )
                       })}
@@ -1487,13 +1499,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                   ) : (
                     <div className="ux-rec-token-list">
                       {storedPantryList.map(item => {
-                        const matched = recommendedDishes.some(d => dishUsesTerm(d, item))
+                        const matched = proposedDishes.some(d => dishUsesTerm(d, item))
                         return (
                           <span
                             key={item}
                             className={`tag ${matched ? 'tag-olive' : ''}`}
                           >
-                            {item} · {matched ? '菜谱里有' : '常备未用'}
+                            {item} · {matched ? '菜谱里有' : '菜谱未列出'}
                           </span>
                         )
                       })}
