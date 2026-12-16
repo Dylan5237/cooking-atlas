@@ -261,6 +261,27 @@ describe('AiRecommendDrawer LL-17 预设与冲突展示', () => {
     })
   })
 
+  test('配餐结果和条件从各自页首开始，来回切换仍保留手写条件与同一弹层', async () => {
+    vi.mocked(callAi).mockResolvedValueOnce({
+      source: 'local',
+      message: '已用内置规则配餐。',
+      dishIds: ['d-onion-pork'],
+    })
+    const { host } = await setupDrawer({ trayIds: ['d-greens'] })
+    const dialog = host.querySelector('[role=dialog]')
+    const body = () => host.querySelector<HTMLElement>('.drawer-body')!
+    await setTextarea(host, '不吃辣，少油')
+    body().scrollTop = 590
+    await clickButton(host, '不用外部 AI，直接按本店规则配一桌')
+    expect(body().scrollTop).toBe(0)
+    body().scrollTop = 230
+    await clickButton(host, '改条件')
+    expect(body().scrollTop).toBe(0)
+    expect(host.querySelector('[role=dialog]')).toBe(dialog)
+    expect(host.querySelector('textarea')?.value).toBe('不吃辣，少油')
+    expect(host.querySelector('input[aria-label^="带上待点单"]')).not.toBeNull()
+  })
+
   test('保留取消请求、关闭撤销同意、模型失败降级和只换一道行为', async () => {
     const pending = deferred<AiResult>()
     vi.mocked(callAi).mockImplementationOnce((_input, signal) => {

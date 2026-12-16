@@ -6,13 +6,14 @@ type Props = {
   open: boolean
   title: string
   subtitle?: string
+  bodyKey?: string
   onClose: () => void
   busy?: boolean
   footer?: ReactNode
   children: ReactNode
 }
 
-export function Drawer({ open, title, subtitle, onClose, busy = false, footer, children }: Props) {
+export function Drawer({ open, title, subtitle, bodyKey, onClose, busy = false, footer, children }: Props) {
   const requestClose = () => {
     if (!busy) onClose()
   }
@@ -70,7 +71,7 @@ export function Drawer({ open, title, subtitle, onClose, busy = false, footer, c
             <CloseIcon size={20} />
           </button>
         </div>
-        <div className="drawer-body">
+        <div key={bodyKey} className="drawer-body">
           {/* 原生禁用容器常驻，busy 切换不重挂载子树；display: contents 不改变普通编辑布局 */}
           <fieldset
             disabled={busy}

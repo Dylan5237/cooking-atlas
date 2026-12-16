@@ -854,6 +854,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       open={open}
       onClose={onClose}
       title="帮我配一桌"
+      bodyKey={result ? 'recommendations' : 'conditions'}
       subtitle="优先从自家菜单挑选，图鉴外灵感另放一栏"
       footer={
         result ? (
@@ -1045,6 +1046,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 className="df-checkbox"
                 disabled={loading}
                 checked={keepTrayDishes}
+                aria-label={`带上待点单里已选的 ${activeTrayIds.length} 道菜`}
                 onChange={e => {
                   setKeepTrayDishes(e.target.checked)
                   if (keptAvoidConflictError) {
@@ -1068,6 +1070,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               className="df-checkbox"
               disabled={loading}
               checked={useHistory}
+              aria-label="参考我的收藏与偏好"
               onChange={e => setUseHistory(e.target.checked)}
             />
           </label>
@@ -1110,6 +1113,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 style={{ marginTop: 2 }}
                 disabled={loading}
                 checked={consent}
+                aria-label="本次同意发送上述配餐信息"
                 onChange={e => setConsent(e.target.checked)}
               />
               <div>
