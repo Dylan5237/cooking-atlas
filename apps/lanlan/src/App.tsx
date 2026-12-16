@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { Fragment, useEffect } from 'react'
 import { AiRecommendDrawer } from './components/AiRecommendDrawer'
 import { AppShell, type ActiveTab } from './components/AppShell'
 import { DishEditorDrawer } from './components/DishEditorDrawer'
@@ -193,7 +193,7 @@ function AppContent() {
   }
 
   return (
-    <>
+    <Fragment key={state?.me.id ?? 'guest'}>
       {content}
       <OrderSheet
         open={orderSheetOpen}
@@ -205,13 +205,15 @@ function AppContent() {
         onClose={() => setAiRecommendOpen(false)}
         onOrderReady={() => setOrderSheetOpen(true)}
       />
-      <DishEditorDrawer
-        target={dishEditor}
-        onClose={() => setDishEditor(null)}
-        onSaved={(dishId, isCreate) => {
-          if (isCreate && dishId) navigate(`/menu/${encodeURIComponent(dishId)}`)
-        }}
-      />
+      {state && dishEditor && (
+        <DishEditorDrawer
+          target={dishEditor}
+          onClose={() => setDishEditor(null)}
+          onSaved={(dishId, isCreate) => {
+            if (isCreate && dishId) navigate(`/menu/${encodeURIComponent(dishId)}`)
+          }}
+        />
+      )}
       <PantryModal open={pantryOpen} onClose={() => setPantryOpen(false)} />
       <MemoryEditorDrawer target={memoryDrawer} onClose={() => setMemoryDrawer(null)} />
       <PhotoLightbox
@@ -220,7 +222,7 @@ function AppContent() {
         onClose={closeLightbox}
       />
       <ToastHost toasts={toasts} onDismiss={dismissToast} />
-    </>
+    </Fragment>
   )
 }
 
