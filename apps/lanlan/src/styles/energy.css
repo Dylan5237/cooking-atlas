@@ -10,11 +10,17 @@
 }
 
 .energy-card.is-partial {
-  border-left: 2.5px solid rgba(125, 80, 18, 0.48);
+  border-left: 3px solid rgba(125, 80, 18, 0.68);
 }
 
 .energy-card.is-unknown {
   background: var(--bg-paper);
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.energy-card.is-zero {
+  border-left: 3px solid rgba(63, 97, 72, 0.55);
 }
 
 .energy-head {
@@ -43,20 +49,18 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  min-height: 32px;
-  padding: 2px 4px;
-  font-size: 12px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ink-secondary);
   border-radius: var(--radius-tag);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 160ms var(--ease-bistro), background-color 160ms var(--ease-bistro);
-}
-
-.energy-toggle::after {
-  content: "";
-  position: absolute;
-  inset: -6px -4px;
 }
 
 .energy-toggle:hover {
@@ -93,8 +97,8 @@
 }
 
 .energy-metric-caption {
-  font-size: 12px;
-  color: var(--ink-tertiary);
+  font-size: 13px;
+  color: var(--ink-secondary);
 }
 
 .energy-metric-value {
@@ -106,9 +110,13 @@
   line-height: 1.25;
 }
 
+.energy-metric-value.is-partial-val {
+  color: var(--amber-ink);
+}
+
 .energy-metric-prefix,
 .energy-metric-unit {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-secondary);
   font-weight: 400;
 }
@@ -129,17 +137,17 @@
   margin-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 }
 
 .energy-unknown-main {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--ink-primary);
 }
 
 .energy-unknown-sub {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-secondary);
   line-height: 1.55;
   word-break: break-word;
@@ -147,12 +155,37 @@
 
 .energy-missing-strip {
   margin-top: 10px;
-  padding: 7px 10px;
+  padding: 9px 11px;
   border-radius: var(--radius-media);
+  border-left: 3px solid rgba(125, 80, 18, 0.55);
   background: var(--amber-tint);
   color: var(--amber-ink);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.55;
+  word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.energy-unknown-body .energy-missing-strip {
+  margin-top: 0;
+}
+
+.energy-missing-warn {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.energy-zero-strip {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: var(--radius-media);
+  border-left: 3px solid rgba(63, 97, 72, 0.5);
+  background: var(--olive-tint);
+  color: var(--olive-ink);
+  font-size: 13px;
+  line-height: 1.55;
   word-break: break-word;
 }
 
@@ -164,13 +197,22 @@
 }
 
 .energy-compact.is-partial {
-  border-left: 2.5px solid rgba(125, 80, 18, 0.48);
+  border-left: 3px solid rgba(125, 80, 18, 0.68);
+}
+
+.energy-compact.is-unknown {
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.energy-compact.is-zero {
+  border-left: 3px solid rgba(63, 97, 72, 0.55);
 }
 
 .energy-compact-trigger {
   width: 100%;
-  min-height: 38px;
-  padding: 7px 10px;
+  min-height: 44px;
+  padding: 10px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -183,14 +225,21 @@
   background: var(--bg-subtle);
 }
 
-.energy-compact-main {
+.energy-compact-content {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.energy-compact-main {
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--ink-secondary);
 }
@@ -200,13 +249,22 @@
   font-weight: 600;
 }
 
+.energy-compact-missing {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--amber-ink);
+  word-break: break-word;
+}
+
 .energy-compact-side {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  color: var(--ink-tertiary);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 .energy-compact-trigger[aria-expanded="true"] .energy-chevron {
@@ -220,15 +278,15 @@
   border-top: 1px solid var(--line-hairline);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--ink-secondary);
 }
 
 .energy-compact .energy-details {
   margin-top: 0;
-  padding: 9px 10px 10px;
+  padding: 10px 12px 12px;
 }
 
 .energy-detail-row {
@@ -236,9 +294,17 @@
   word-break: break-word;
 }
 
+.energy-detail-missing {
+  color: var(--amber-ink);
+}
+
 .energy-detail-row strong {
   color: var(--ink-primary);
   font-weight: 600;
+}
+
+.energy-detail-missing strong {
+  color: var(--amber-ink);
 }
 
 /* 编辑器热量区与明细微注 */
@@ -273,16 +339,16 @@
 }
 
 .energy-field-error {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--danger-ink);
 }
 
 .energy-guidance {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.55;
-  color: var(--ink-tertiary);
+  color: var(--ink-secondary);
 }
 
 .energy-row-meta {
@@ -291,15 +357,15 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 /* 详情页每样食材计入微注 */
 .energy-ing-note {
   margin-top: 3px;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--ink-tertiary);
 }
 
@@ -317,7 +383,7 @@
   border-radius: var(--radius-media);
   background: var(--bg-paper);
   border: 1px solid var(--line-hairline);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--ink-secondary);
 }

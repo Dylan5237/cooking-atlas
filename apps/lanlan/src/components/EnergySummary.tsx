@@ -7,6 +7,7 @@ export type EnergySummaryProps = {
   energy: Energy
   servings: number
   compact?: boolean
+  scopeLabel?: string
 }
 
 function EnergyChevron() {
@@ -36,10 +37,17 @@ function summarizeMissingNames(missing: readonly string[]): string {
 
 function sourceBadge(
   energy: Energy,
+  isUnknown: boolean,
   isPartial: boolean,
+  isTrueZero: boolean,
 ): { label: string; className: string } | null {
-  if (energy.kcal === null) return null
-  if (isPartial) return { label: '仅计入已知食材', className: 'tag tag-amber' }
+  if (isUnknown) return { label: '热量未知', className: 'tag' }
+  if (isPartial) return { label: '仅已知部分 · 非整份总量', className: 'tag tag-amber' }
+  if (isTrueZero) {
+    return energy.source === 'manual'
+      ? { label: '手填 0 千卡', className: 'tag tag-olive' }
+      : { label: '确认 0 千卡', className: 'tag tag-olive' }
+  }
   if (energy.source === 'manual') return { label: '手填总热量', className: 'tag tag-olive' }
   if (energy.source === 'ingredients') return { label: '按食材估算', className: 'tag' }
   return { label: '手填与食材合算', className: 'tag' }
@@ -63,7 +71,12 @@ function formatMetricParts(
   }
 }
 
-export function EnergySummary({ energy, servings, compact = false }: EnergySummaryProps) {
+export function EnergySummary({
+  energy,
+  servings,
+  compact = false,
+  scopeLabel,
+}: EnergySummaryProps) {
   const [expanded, setExpanded] = useState(false)
   const detailsId = useId()
 
@@ -72,28 +85,33 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
   const missing = energy.missing ?? []
   const isUnknown = energy.kcal === null
   const isPartial = !isUnknown && missing.length > 0
+  const isTrueZero = !isUnknown && !isPartial && energy.kcal === 0
   const exactManual = energy.source === 'manual' && missing.length === 0
   const perServingKcal = !isUnknown ? energy.kcal! / safeServings : null
-  const badge = sourceBadge(energy, isPartial)
+  const badge = sourceBadge(energy, isUnknown, isPartial, isTrueZero)
   const missingPreview = summarizeMissingNames(missing)
 
   const totalParts = !isUnknown ? formatMetricParts(energy.kcal!, exactManual) : null
   const perParts = perServingKcal !== null ? formatMetricParts(perServingKcal, exactManual) : null
 
+  const stateClass = `${isPartial ? 'is-partial' : ''} ${isUnknown ? 'is-unknown' : ''} ${isTrueZero ? 'is-zero' : ''}`.trim()
+
   const statusText = (() => {
     if (isUnknown) {
       return missing.length > 0
-        ? '现在还算不出热量。可以补上可食部分的克数，或在菜谱中填写总热量。'
-        : '拍张照也能先存菜，食材和热量以后再补。'
+        ? '当前无法算出热量（不等于 0 千卡）。可以补上可食部分的克重，或在菜谱中手填总热量。'
+        : '当前还没有食材克重或手填热量（不等于 0 千卡），拍张照也能先存菜，以后再补。'
     }
     if (isPartial) {
-      return '这里只统计了有热量数据的部分。'
+      return '当前只统计了有克重且已收录的部分食材，不能当作整道菜或整餐的总摄入。'
+    }
+    if (isTrueZero) {
+      return energy.source === 'manual'
+        ? '已按菜谱手填 0 千卡确认（非缺数据）。改动配料或份数时请记得核对。'
+        : '已记录的全部食材均为零热量用料（如清水、食盐），已全部计入。'
     }
     if (energy.source === 'manual') {
-      return '按菜谱手填的总热量折算。改配方时记得核对这个数。'
-    }
-    if (energy.kcal === 0) {
-      return '已记录的食材都是零热量用料，如清水和食盐。'
+      return '按菜谱手填的总热量折算，已计入全部份量。改配方时记得核对这个数。'
     }
     if (energy.source === 'ingredients') {
       return '按每种食材的可食重量换算，已计入全部记录的食材。'
@@ -104,11 +122,12 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
   const detailsBlock = (
     <div id={detailsId} className="energy-details">
       <p className="energy-detail-row">
-        {statusText}
+        {isPartial ? <strong>{statusText}</strong> : statusText}
       </p>
       {missing.length > 0 && (
-        <p className="energy-detail-row">
-          未计入{missing.join('、')}。没有重量或历史数据、食材未收录时会略过这些项。
+        <p className="energy-detail-row energy-detail-missing">
+          <strong>未计入（共 {missing.length} 项）：</strong>
+          {missing.join('、')}。缺少可食部克重、使用非重量单位（如个、根、适量）或食材表未收录时会略过这些项。
         </p>
       )}
       <p className="energy-detail-row">
@@ -122,9 +141,7 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
 
   if (compact) {
     return (
-      <div
-        className={`energy-compact ${isPartial ? 'is-partial' : ''} ${isUnknown ? 'is-unknown' : ''}`}
-      >
+      <div className={`energy-compact ${stateClass}`}>
         <button
           type="button"
           className="energy-compact-trigger"
@@ -132,27 +149,57 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
           aria-controls={detailsId}
           onClick={() => setExpanded(v => !v)}
         >
-          <span className="energy-compact-main">
+          <span className="energy-compact-content">
             {isUnknown ? (
               <>
-                <span className="energy-compact-figures">热量暂未算出</span>
-                {missingPreview && <span>未计入：{missingPreview}</span>}
+                <span className="energy-compact-main">
+                  {scopeLabel && <span className="tag">{scopeLabel}</span>}
+                  <span className="tag">热量未知</span>
+                  <span className="energy-compact-figures">暂未算出（非 0 千卡）</span>
+                </span>
+                {missingPreview && (
+                  <span className="energy-compact-missing">
+                    未计入（{missing.length} 项）：{missingPreview}
+                  </span>
+                )}
               </>
-            ) : (
+            ) : isPartial ? (
               <>
+                <span className="energy-compact-main">
+                  {scopeLabel && <span className="tag">{scopeLabel}</span>}
+                  <span className="tag tag-amber">仅已知部分</span>
+                  <span className="energy-compact-figures tabular">
+                    已计部分 {safeServings} 人份 {formatApproxKcal(energy.kcal!, exactManual)} · 人均{' '}
+                    {formatApproxKcal(perServingKcal!, exactManual)}
+                  </span>
+                </span>
+                <span className="energy-compact-missing">
+                  未计入（{missing.length} 项）：{missingPreview} · 非完整热量
+                </span>
+              </>
+            ) : isTrueZero ? (
+              <span className="energy-compact-main">
+                {scopeLabel && <span className="tag">{scopeLabel}</span>}
+                <span className="tag tag-olive">
+                  {energy.source === 'manual' ? '手填 0 千卡' : '确认 0 千卡'}
+                </span>
+                <span className="energy-compact-figures tabular">
+                  {safeServings} 人份 0 千卡 · 每人 0 千卡（已全部计入）
+                </span>
+              </span>
+            ) : (
+              <span className="energy-compact-main">
+                {scopeLabel && <span className="tag">{scopeLabel}</span>}
                 <span className="energy-compact-figures tabular">
                   {safeServings} 人份 {formatApproxKcal(energy.kcal!, exactManual)} · 每人{' '}
                   {formatApproxKcal(perServingKcal!, exactManual)}
                 </span>
-                {isPartial && <span className="tag tag-amber">仅计入已知食材</span>}
-                {!isPartial && energy.source === 'manual' && (
-                  <span className="tag tag-olive">手填</span>
-                )}
-              </>
+                {energy.source === 'manual' && <span className="tag tag-olive">手填</span>}
+              </span>
             )}
           </span>
           <span className="energy-compact-side">
-            <span>{expanded ? '收起' : '说明'}</span>
+            <span>{expanded ? '收起' : '怎么算的'}</span>
             <EnergyChevron />
           </span>
         </button>
@@ -162,12 +209,12 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
   }
 
   return (
-    <div
-      className={`energy-card ${isPartial ? 'is-partial' : ''} ${isUnknown ? 'is-unknown' : ''}`}
-    >
+    <div className={`energy-card ${stateClass}`}>
       <div className="energy-head">
         <div className="energy-title-group">
-          <span className="energy-label">热量估算</span>
+          <span className="energy-label">
+            {scopeLabel ? `${scopeLabel} · 热量估算` : '热量估算'}
+          </span>
           {badge && <span className={badge.className}>{badge.label}</span>}
         </div>
         <button
@@ -184,21 +231,26 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
 
       {isUnknown ? (
         <div className="energy-unknown-body">
-          <div className="energy-unknown-main">暂未算出</div>
-          <div className="energy-unknown-sub">
-            {missing.length > 0
-              ? `还缺${missingPreview}的重量或热量数据。`
-              : '可以先存菜，以后再补食材重量或总热量。'}
-          </div>
+          <div className="energy-unknown-main">暂未算出（不等于 0 千卡）</div>
+          {missing.length > 0 ? (
+            <div className="energy-missing-strip">
+              <strong>未计入（{missing.length} 项）：</strong>
+              {missingPreview}。缺少可食部克重或热量数据，补全重量或手填总热量后即可估算。
+            </div>
+          ) : (
+            <div className="energy-unknown-sub">
+              还没有填写带克重的食材或总热量，可以先存菜，以后随时补充。
+            </div>
+          )}
         </div>
       ) : (
         <>
           <div className="energy-metrics">
             <div className="energy-metric">
               <span className="energy-metric-caption tabular">
-                {isPartial ? `${safeServings} 人份已知合计` : `${safeServings} 人份合计`}
+                {isPartial ? `已计入部分（${safeServings} 人份）` : `${safeServings} 人份合计`}
               </span>
-              <div className="energy-metric-value">
+              <div className={`energy-metric-value ${isPartial ? 'is-partial-val' : ''}`}>
                 {totalParts?.prefix && (
                   <span className="energy-metric-prefix">{totalParts.prefix}</span>
                 )}
@@ -208,8 +260,10 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
             </div>
 
             <div className="energy-metric">
-              <span className="energy-metric-caption">每人平均</span>
-              <div className="energy-metric-value">
+              <span className="energy-metric-caption">
+                {isPartial ? '已计入人均' : '每人平均'}
+              </span>
+              <div className={`energy-metric-value ${isPartial ? 'is-partial-val' : ''}`}>
                 {perParts?.prefix && (
                   <span className="energy-metric-prefix">{perParts.prefix}</span>
                 )}
@@ -220,8 +274,22 @@ export function EnergySummary({ energy, servings, compact = false }: EnergySumma
           </div>
 
           {isPartial && (
-            <div className="energy-missing-strip">
-              还没算上{missingPreview}。
+            <div className="energy-missing-strip" role="note">
+              <div>
+                <strong>未计入（{missing.length} 项）：</strong>
+                {missingPreview}。
+              </div>
+              <div className="energy-missing-warn">
+                以上仅统计了已称重且表中收录的部分食材，不能当作整道菜或整餐实际摄入。
+              </div>
+            </div>
+          )}
+
+          {isTrueZero && (
+            <div className="energy-zero-strip" role="note">
+              {energy.source === 'manual'
+                ? '已按手填 0 千卡确认（非缺数据）。'
+                : '已记录的全部食材均为零热量用料（如清水、食盐），已全部计入。'}
             </div>
           )}
         </>
