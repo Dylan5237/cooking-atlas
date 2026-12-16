@@ -32,6 +32,12 @@ import {
   verifyPassword,
 } from './auth'
 import { MAX_IMAGE_BYTES, processImage } from './media'
+import {
+  isHashedEntryAssetPath,
+  loadPrecompressedAssets,
+  negotiateEncoding,
+  type PrecompressedAsset,
+} from './static-assets'
 
 type RestaurantRow = {
   id: string
@@ -354,6 +360,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       reply.header('Cache-Control', 'private, no-store')
     } else if (isApiPath(pathname)) {
       reply.header('Cache-Control', 'no-store')
+    } else if (reply.statusCode === 200) {
+      if (isHashedEntryAssetPath(pathname)) {
+        reply.header('Cache-Control', 'public, max-age=31536000, immutable')
+      } else if (String(reply.getHeader('content-type') || '').toLowerCase().startsWith('text/html')) {
+        reply.header('Cache-Control', 'no-cache')
+      }
     }
     return payload
   })
@@ -956,6 +968,24 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   const distAbsolute = options.distDir ? path.resolve(options.distDir) : undefined
   const distReady = Boolean(distAbsolute && fs.existsSync(distAbsolute) && fs.statSync(distAbsolute).isDirectory())
+  const precompressedAssets: Map<string, PrecompressedAsset> =
+    distReady && distAbsolute ? loadPrecompressedAssets(distAbsolute) : new Map()
+  if (precompressedAssets.size > 0) {
+    // 仅接管启动时已预压缩的入口哈希资源；其余静态文件仍由 @fastify/static 处理。
+    app.addHook('onRequest', async (req, reply) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return
+      const asset = precompressedAssets.get(pathnameOf(req.url))
+      if (!asset) return
+      const encoding = negotiateEncoding(req.headers['accept-encoding'])
+      const body = encoding === 'br' ? asset.br : encoding === 'gzip' ? asset.gzip : asset.raw
+      reply.header('Content-Type', asset.contentType)
+      reply.header('Vary', 'Accept-Encoding')
+      reply.header('Content-Length', String(body.length))
+      if (encoding) reply.header('Content-Encoding', encoding)
+      if (req.method === 'HEAD') return reply.code(200).send()
+      return reply.code(200).send(body)
+    })
+  }
   if (distReady && distAbsolute) {
     await app.register(fastifyStatic, {
       root: distAbsolute,
