@@ -271,6 +271,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     db.close()
   })
 
+  const findSession = db.prepare(
+    'SELECT s.user_id, s.expires_at, u.restaurant_id FROM sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
+  )
+  const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?')
+
   // 所有写路径依赖自定义头挡跨站请求；Origin / Sec-Fetch-Site 也可拒绝跨站读取。
   app.addHook('onRequest', async (req) => {
     const pathname = pathnameOf(req.url)
@@ -305,6 +310,28 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         }
       } else if (!contentType.startsWith('application/json')) {
         throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', '请求格式不支持')
+      }
+    }
+    // 页面装入 state 后会声明期望成员；Cookie 已换成别的登录身份时一律 401，不执行任何业务操作。
+    const memberHeader = req.headers['x-lanlan-member']
+    if (memberHeader !== undefined) {
+      const expectedMember = typeof memberHeader === 'string' ? memberHeader : ''
+      const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE]
+      const tokenHash = cookieToken ? hashSessionToken(cookieToken) : ''
+      const session = tokenHash
+        ? (findSession.get(tokenHash) as
+            | { user_id: string; expires_at: number; restaurant_id: string | null }
+            | undefined)
+        : undefined
+      if (!session) {
+        throw new HttpError(401, 'SESSION_CHANGED', '登录身份已变化，请重新登录')
+      }
+      if (Number(session.expires_at) <= Date.now()) {
+        deleteSession.run(tokenHash)
+        throw new HttpError(401, 'SESSION_CHANGED', '登录身份已变化，请重新登录')
+      }
+      if (!expectedMember || !session.restaurant_id || session.user_id !== expectedMember) {
+        throw new HttpError(401, 'SESSION_CHANGED', '登录身份已变化，请重新登录')
       }
     }
   })
@@ -393,10 +420,6 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   })
 
-  const findSession = db.prepare(
-    'SELECT s.user_id, s.expires_at, u.restaurant_id FROM sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
-  )
-  const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?')
   const findMemberRevision = db.prepare(
     "SELECT r.revision FROM restaurants r WHERE r.id = ? AND json_type(r.doc, '$.members') = 'array' AND EXISTS (SELECT 1 FROM json_each(r.doc, '$.members') m WHERE json_extract(m.value, '$.id') = ?)",
   )

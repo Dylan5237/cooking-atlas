@@ -21,6 +21,7 @@ import {
   isCurrentSession,
   logout as apiLogout,
   sendCommand,
+  setExpectedMemberId,
   shouldRunCommandRetry,
   type SessionToken,
 } from '../lib/api'
@@ -239,6 +240,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [state, identityKey])
 
   const resetTransientClientState = useCallback(() => {
+    setExpectedMemberId(null)
     lockTokensRef.current.clear()
     setBusyLocks({})
     syncInFlightRef.current = null
@@ -264,6 +266,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const prev = stateRef.current
       if (!shouldAcceptSyncedState(prev, next)) return false
 
+      setExpectedMemberId(next.me.id)
       stateRef.current = next
       setState(next)
       setAuthNotice(null)

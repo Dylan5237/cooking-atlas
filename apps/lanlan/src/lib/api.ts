@@ -25,6 +25,19 @@ export const AI_API_TIMEOUT_MS = 65_000
 export const UPLOAD_TIMEOUT_MS = 60_000
 export const EXPORT_TIMEOUT_MS = 60_000
 
+const MEMBER_HEADER = 'X-Lanlan-Member'
+let expectedMemberId: string | null = null
+
+/** 成功装入 state 后绑定当前成员；后续请求携带期望成员，供服务端识别跨标签换号。 */
+export function setExpectedMemberId(memberId: string | null): void {
+  expectedMemberId = memberId
+}
+
+function memberHeaders(path: string): Record<string, string> {
+  if (!expectedMemberId || path === '/api/auth' || path === '/api/config') return {}
+  return { [MEMBER_HEADER]: expectedMemberId }
+}
+
 export type SessionToken = {
   epoch: number
   identityKey: string
@@ -181,7 +194,7 @@ async function requestJson<T>(
     timeoutMs?: number
   },
 ): Promise<T> {
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...memberHeaders(path) }
   if (options.method === 'POST') {
     headers['X-Lanlan'] = '1'
     headers['Content-Type'] = 'application/json'
@@ -312,6 +325,7 @@ export async function uploadPhoto(file: File): Promise<{ id: string }> {
       credentials: 'same-origin',
       headers: {
         'X-Lanlan': '1',
+        ...memberHeaders('/api/photo'),
       },
       body: form,
       signal: timeout.signal,
@@ -339,6 +353,7 @@ export async function exportRestaurantJson(filenamePrefix: string): Promise<void
     const res = await fetch('/api/export', {
       method: 'GET',
       credentials: 'same-origin',
+      headers: memberHeaders('/api/export'),
       signal: timeout.signal,
     })
     if (!res.ok) {
