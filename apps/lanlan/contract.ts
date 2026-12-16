@@ -2,6 +2,12 @@
 export type Role = 'chef' | 'taster'
 export type Person = { id: string; role: Role; name: string; avatar: string | null }
 export type Ingredient = { name: string; quantity: number | null; unit: string; note?: string }
+/** kcal 是所选份数合计。缺数为 null，部分可算时 missing 标明尚未计入的食材或菜。 */
+export type Energy = {
+  kcal: number | null
+  missing: string[]
+  source: 'manual' | 'ingredients' | 'unknown' | 'mixed'
+}
 export type DishInput = {
   title: string
   category?: string
@@ -9,11 +15,13 @@ export type DishInput = {
   description?: string
   minutes?: number | null
   servings?: number
+  /** 可选。原菜谱全部份数合计的千卡，null 表示恢复食材估算。 */
+  manualKcal?: number | null
   ingredients?: Ingredient[]
   steps?: string[]
   signature?: boolean
 }
-export type Dish = Required<DishInput> & {
+export type Dish = Required<Omit<DishInput, 'manualKcal'>> & Pick<DishInput, 'manualKcal'> & {
   id: string; createdAt: string; updatedAt: string; version: number; archived: boolean
 }
 export type Wish = {
@@ -33,7 +41,7 @@ export type Meal = {
   requestedIds: string[]; dishIds: string[]; reply: string
   status: 'requested' | 'accepted' | 'confirmed' | 'completed' | 'cancelled'
   version: number; createdAt: string; updatedAt: string; completedAt: string | null
-  snapshots: { id: string; title: string; photo: string | null }[]
+  snapshots: { id: string; title: string; photo: string | null; energy?: Energy }[]
   shopping: ShoppingItem[]; memories: Memory[]
 }
 export type Restaurant = {
