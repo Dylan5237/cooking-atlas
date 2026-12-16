@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PANTRY_POSSIBLE_NOTE } from '@cooking-atlas/shopping-engine'
 import type { Dish, DishInput, Meal, Person, Restaurant } from '../contract'
+import { dishEnergy } from '../shared/energy'
 import { applyCommand } from '../server/domain'
 
 const chef: Person = { id: 'p-chef', role: 'chef', name: '森几', avatar: null }
@@ -514,8 +515,8 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
     const meal = confirmMeal(store, [a.id, b.id], { date: '2026-12-24', slot: 'dinner' })
 
     expect(meal.snapshots).toEqual([
-      { id: a.id, title: '番茄炒蛋', photo: 'photo-a' },
-      { id: b.id, title: '炖排骨', photo: null },
+      { id: a.id, title: '番茄炒蛋', photo: 'photo-a', energy: dishEnergy(a, 2) },
+      { id: b.id, title: '炖排骨', photo: null, energy: dishEnergy(b, 2) },
     ])
     expect(meal.shopping).toHaveLength(4)
     const byName = (name: string) => meal.shopping.find(item => item.name === name)

@@ -14,6 +14,7 @@ import {
   formatShoppingQuantity,
   isPlainCookingWater,
 } from '@cooking-atlas/shopping-engine'
+import { dishEnergy } from '../shared/energy'
 
 type ErrorStatus = 400 | 403 | 404 | 409
 type Obj = Record<string, unknown>
@@ -34,7 +35,7 @@ const TWO_PEOPLE = 2
 
 const DISH_FIELDS = [
   'title', 'category', 'photo', 'description', 'minutes', 'servings',
-  'ingredients', 'steps', 'signature',
+  'manualKcal', 'ingredients', 'steps', 'signature',
 ] as const
 const INGREDIENT_FIELDS = ['name', 'quantity', 'unit', 'note'] as const
 
@@ -281,6 +282,16 @@ function normalizeDishInput(
     }
     input.servings = raw.servings
   }
+  if (hasValue(raw, 'manualKcal')) {
+    if (raw.manualKcal === null) {
+      input.manualKcal = null
+    } else {
+      if (typeof raw.manualKcal !== 'number' || !Number.isFinite(raw.manualKcal) || raw.manualKcal < 0 || raw.manualKcal > 100000) {
+        fail(400, 'INVALID_INPUT', '手填热量必须为 0–100000 的千卡数或 null')
+      }
+      input.manualKcal = raw.manualKcal
+    }
+  }
   if (hasValue(raw, 'ingredients')) {
     input.ingredients = readArray(raw.ingredients, '食材列表', 100).map((item, index) => normalizeIngredient(item, index))
   }
@@ -307,6 +318,7 @@ function completeDishInput(input: Partial<Required<DishInput>> & { title: string
     description: input.description ?? '',
     minutes: input.minutes ?? null,
     servings: input.servings ?? 2,
+    manualKcal: input.manualKcal ?? null,
     ingredients: input.ingredients ?? [],
     steps: input.steps ?? [],
     signature: input.signature ?? false,
@@ -461,7 +473,12 @@ function reconcileShopping(previous: ShoppingRecord[], fresh: FreshShoppingItem[
 }
 
 function buildSnapshots(dishes: Dish[]): Meal['snapshots'] {
-  return dishes.map(dish => ({ id: dish.id, title: dish.title, photo: dish.photo }))
+  return dishes.map(dish => ({
+    id: dish.id,
+    title: dish.title,
+    photo: dish.photo,
+    energy: dishEnergy(dish, TWO_PEOPLE),
+  }))
 }
 
 function touchesDish(meal: Meal, dishId: string): boolean {
