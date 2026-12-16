@@ -1,5 +1,6 @@
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -8,20 +9,30 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { AuthInput, Command, Meal, State } from '../../contract'
+import type { AuthInput, Command, Meal, Mutation, State } from '../../contract'
 import {
   ApiError,
   authenticate,
+  buildCommandMutation,
   createRequestId,
   fetchRevision,
   fetchState,
   getConfig,
+  isCurrentSession,
   logout as apiLogout,
   sendCommand,
+  shouldRunCommandRetry,
+  type SessionToken,
 } from '../lib/api'
 import { chinaToday } from '../lib/date'
 import { computeAllDishStats, detectStateChanges, type DishStats } from '../lib/domainView'
-import { readStorageJson, writeStorageJson } from '../lib/storage'
+import {
+  clearIdentityStorage,
+  readScopedJson,
+  storageIdentityOf,
+  writeScopedJson,
+  type StorageIdentity,
+} from '../lib/storage'
 import type { ToastMessage } from '../components/ToastHost'
 
 export type OrderTray = {
@@ -86,18 +97,40 @@ type AppContextValue = {
   setNavigator: (fn: (to: string) => void) => void
 }
 
-const TRAY_STORAGE_KEY = 'lanlan:tray:v1'
-
+const TRAY_STORAGE_SUFFIX = 'tray'
 const AppContext = createContext<AppContextValue | null>(null)
 
-function createInitialTray(): OrderTray {
-  const saved = readStorageJson<Partial<OrderTray>>(TRAY_STORAGE_KEY, {})
+export function sessionIdentityKey(state: Pick<State, 'id' | 'me'>): string {
+  return JSON.stringify([state.id, state.me.id])
+}
+
+/** 同一身份的旧 revision（迟到同步/命令响应）不能覆盖已应用的新值；跨身份状态一律拒绝。 */
+export function shouldAcceptSyncedState(current: State | null, next: State): boolean {
+  if (!current) return true
+  if (current.id !== next.id || current.me.id !== next.me.id) return false
+  return next.revision >= current.revision
+}
+
+function createEmptyTray(): OrderTray {
+  return {
+    dishIds: [],
+    date: chinaToday(),
+    slot: 'dinner',
+    note: '',
+  }
+}
+
+function loadTrayForState(state: State, identity: StorageIdentity): OrderTray {
+  const saved = readScopedJson<Partial<OrderTray>>(identity, TRAY_STORAGE_SUFFIX, {})
   const today = chinaToday()
   const savedDate = typeof saved.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.date)
     ? saved.date >= today ? saved.date : today
     : today
+  const activeIds = new Set(state.dishes.filter(d => !d.archived).map(d => d.id))
   return {
-    dishIds: Array.isArray(saved.dishIds) ? saved.dishIds.filter((v): v is string => typeof v === 'string') : [],
+    dishIds: Array.isArray(saved.dishIds)
+      ? saved.dishIds.filter((v): v is string => typeof v === 'string' && activeIds.has(v))
+      : [],
     date: savedDate,
     slot: saved.slot === 'lunch' ? 'lunch' : 'dinner',
     note: typeof saved.note === 'string' ? saved.note : '',
@@ -118,21 +151,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
   )
   const [busyLocks, setBusyLocks] = useState<Record<string, boolean>>({})
   const [toasts, setToasts] = useState<ToastMessage[]>([])
-  const [tray, setTray] = useState<OrderTray>(createInitialTray)
+  const [trayState, setTrayState] = useState<{ ownerKey: string | null; tray: OrderTray }>(() => ({
+    ownerKey: null,
+    tray: createEmptyTray(),
+  }))
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null)
   const [orderSheetOpen, setOrderSheetOpen] = useState(false)
   const [aiRecommendOpen, setAiRecommendOpen] = useState(false)
   const [pantryOpen, setPantryOpen] = useState(false)
   const [dishEditor, setDishEditor] = useState<DishEditorTarget>(null)
   const [memoryDrawer, setMemoryDrawer] = useState<{ mealId: string; dishId?: string } | null>(null)
+  const [clientResetKey, setClientResetKey] = useState(0)
 
+  const identityKey = state ? sessionIdentityKey(state) : null
+  const identityKeyRef = useRef<string | null>(null)
+  identityKeyRef.current = identityKey
+  const storageIdentity = state ? storageIdentityOf(state) : null
+  const storageIdentityRef = useRef<StorageIdentity | null>(null)
+  storageIdentityRef.current = storageIdentity
+
+  const isOnlineRef = useRef(typeof navigator === 'undefined' ? true : navigator.onLine)
   const stateRef = useRef<State | null>(null)
   stateRef.current = state
+  const sessionEpochRef = useRef(0)
+  const sessionIdentityRef = useRef<string | null>(null)
 
-  const inFlightSetRef = useRef<Set<string>>(new Set())
+  const lockTokensRef = useRef<Map<string, symbol>>(new Map())
   const syncInFlightRef = useRef<Promise<State | null> | null>(null)
   const failCountRef = useRef(0)
   const navRef = useRef<(to: string) => void>(() => {})
+
+  const fallbackTray = useMemo(() => createEmptyTray(), [])
+  const tray =
+    identityKey !== null && trayState.ownerKey === identityKey ? trayState.tray : fallbackTray
 
   const setNavigator = useCallback((fn: (to: string) => void) => {
     navRef.current = fn
@@ -155,40 +206,69 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  // 登录身份变化时按 restaurant + member 读取各自托盘；未登录/切换身份时不展示上一身份数据
   useEffect(() => {
-    writeStorageJson(TRAY_STORAGE_KEY, tray)
-  }, [tray])
+    if (!state || !identityKey) {
+      setTrayState(prev => (prev.ownerKey === null ? prev : { ownerKey: null, tray: createEmptyTray() }))
+      return
+    }
+    setTrayState(prev => {
+      if (prev.ownerKey === identityKey) return prev
+      return { ownerKey: identityKey, tray: loadTrayForState(state, storageIdentityOf(state)) }
+    })
+  }, [identityKey, state])
+
+  // 仅在托盘确实属于当前身份时写回该身份作用域
+  useEffect(() => {
+    if (!identityKey || trayState.ownerKey !== identityKey) return
+    const owner = storageIdentityRef.current
+    if (!owner) return
+    writeScopedJson(owner, TRAY_STORAGE_SUFFIX, trayState.tray)
+  }, [trayState, identityKey])
 
   // 当菜单变化（如菜品被归档）时自动剔除托盘中不可点菜品
   useEffect(() => {
-    if (!state) return
+    if (!state || !identityKey) return
     const activeIds = new Set(state.dishes.filter(d => !d.archived).map(d => d.id))
-    setTray(prev => {
-      const filtered = prev.dishIds.filter(id => activeIds.has(id))
-      if (filtered.length === prev.dishIds.length) return prev
-      return { ...prev, dishIds: filtered }
+    setTrayState(prev => {
+      if (prev.ownerKey !== identityKey) return prev
+      const filtered = prev.tray.dishIds.filter(id => activeIds.has(id))
+      if (filtered.length === prev.tray.dishIds.length) return prev
+      return { ...prev, tray: { ...prev.tray, dishIds: filtered } }
     })
-  }, [state])
+  }, [state, identityKey])
 
-  const handleUnauthorized = useCallback(async (notice?: string) => {
-    setState(null)
-    setAuthNotice(notice ?? '登录状态已失效，请重新登录（已填写内容会为你保留）')
-    setBootStatus('unauthenticated')
-    try {
-      const cfg = await getConfig()
-      setSetupRequired(cfg.setupRequired)
-    } catch {
-      // ignore config error on fallback
-    }
+  const resetTransientClientState = useCallback(() => {
+    lockTokensRef.current.clear()
+    setBusyLocks({})
+    syncInFlightRef.current = null
+    setToasts([])
+    failCountRef.current = 0
+    setTrayState({ ownerKey: null, tray: createEmptyTray() })
+    setLightbox(null)
+    setOrderSheetOpen(false)
+    setAiRecommendOpen(false)
+    setPantryOpen(false)
+    setDishEditor(null)
+    setMemoryDrawer(null)
+    // 会话结束时重挂载子树，清空抽屉/弹窗里未持久化的组件局部输入
+    setClientResetKey(key => key + 1)
   }, [])
 
   const applySyncedState = useCallback(
-    (next: State, emitChangeToast: boolean) => {
+    (next: State, emitChangeToast: boolean, expected: SessionToken): boolean => {
+      const nextIdentity = sessionIdentityKey(next)
+      if (expected.identityKey !== nextIdentity) return false
+      const live = { epoch: sessionEpochRef.current, identityKey: sessionIdentityRef.current }
+      if (!isCurrentSession(expected, live)) return false
       const prev = stateRef.current
+      if (!shouldAcceptSyncedState(prev, next)) return false
+
+      stateRef.current = next
       setState(next)
       setAuthNotice(null)
       setBootStatus('ready')
-      setSyncIssue(isOnline ? 'none' : 'offline')
+      setSyncIssue(isOnlineRef.current ? 'none' : 'offline')
       failCountRef.current = 0
       if (emitChangeToast && prev && next.revision !== prev.revision) {
         const notice = detectStateChanges(prev, next)
@@ -201,18 +281,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
           })
         }
       }
+      return true
     },
-    [isOnline, pushToast],
+    [pushToast],
+  )
+
+  const handleUnauthorized = useCallback(
+    async (notice?: string) => {
+      sessionEpochRef.current += 1
+      sessionIdentityRef.current = null
+      stateRef.current = null
+      resetTransientClientState()
+      setState(null)
+      setAuthNotice(notice ?? '登录状态已失效，请重新登录')
+      setBootStatus('unauthenticated')
+      const epoch = sessionEpochRef.current
+      try {
+        const cfg = await getConfig()
+        if (sessionEpochRef.current === epoch) setSetupRequired(cfg.setupRequired)
+      } catch {
+        // ignore config error on fallback
+      }
+    },
+    [resetTransientClientState],
   )
 
   const reloadAll = useCallback(async () => {
+    const startedEpoch = sessionEpochRef.current
     setBootStatus('loading')
     setBootError(null)
     try {
       const next = await fetchState()
-      applySyncedState(next, false)
+      if (sessionEpochRef.current !== startedEpoch) return
+      const nextIdentity = sessionIdentityKey(next)
+      if (sessionIdentityRef.current === null) {
+        const epoch = sessionEpochRef.current + 1
+        sessionEpochRef.current = epoch
+        sessionIdentityRef.current = nextIdentity
+        applySyncedState(next, false, { epoch, identityKey: nextIdentity })
+      } else if (sessionIdentityRef.current === nextIdentity) {
+        applySyncedState(next, false, { epoch: startedEpoch, identityKey: nextIdentity })
+      }
     } catch (err) {
+      if (sessionEpochRef.current !== startedEpoch) return
       if (err instanceof ApiError && err.status === 401) {
+        sessionEpochRef.current += 1
+        sessionIdentityRef.current = null
+        stateRef.current = null
+        resetTransientClientState()
         setState(null)
         setBootStatus('unauthenticated')
         try {
@@ -227,35 +343,49 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setBootError(msg)
       setBootStatus('error')
     }
-  }, [applySyncedState])
+  }, [applySyncedState, resetTransientClientState])
 
   useEffect(() => {
     void reloadAll()
   }, [reloadAll])
 
   const syncNow = useCallback(async (): Promise<State | null> => {
-    if (!stateRef.current) return null
+    const snapshot = stateRef.current
+    if (!snapshot) return null
     if (syncInFlightRef.current) return syncInFlightRef.current
+    const snapshotIdentity = sessionIdentityKey(snapshot)
+    if (sessionIdentityRef.current !== snapshotIdentity) return null
+    const session: SessionToken = {
+      epoch: sessionEpochRef.current,
+      identityKey: snapshotIdentity,
+    }
+    const currentSession = () => ({
+      epoch: sessionEpochRef.current,
+      identityKey: sessionIdentityRef.current,
+    })
 
-    const promise = (async () => {
+    let promise: Promise<State | null> | null = null
+    promise = (async () => {
       try {
         const next = await fetchState()
-        applySyncedState(next, true)
-        return next
+        if (!isCurrentSession(session, currentSession())) return null
+        const applied = applySyncedState(next, true, session)
+        return applied ? next : null
       } catch (err) {
+        if (!isCurrentSession(session, currentSession())) return null
         if (err instanceof ApiError && err.status === 401) {
           await handleUnauthorized('会话已过期，请登录后继续')
           return null
         }
         failCountRef.current += 1
-        if (!navigator.onLine) {
+        if (!isOnlineRef.current) {
           setSyncIssue('offline')
         } else if (failCountRef.current >= 2) {
           setSyncIssue('slow')
         }
         return null
       } finally {
-        syncInFlightRef.current = null
+        if (syncInFlightRef.current === promise) syncInFlightRef.current = null
       }
     })()
 
@@ -268,27 +398,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (bootStatus !== 'ready') return
 
     let disposed = false
+    const currentSession = () => ({
+      epoch: sessionEpochRef.current,
+      identityKey: sessionIdentityRef.current,
+    })
 
     const pollRevision = async () => {
-      if (disposed || document.visibilityState !== 'visible' || !navigator.onLine) return
+      if (disposed || document.visibilityState !== 'visible' || !isOnlineRef.current) return
       const current = stateRef.current
       if (!current) return
+      const identity = sessionIdentityKey(current)
+      if (sessionIdentityRef.current !== identity) return
+      const session: SessionToken = { epoch: sessionEpochRef.current, identityKey: identity }
       try {
         const { revision } = await fetchRevision()
-        if (disposed) return
+        if (disposed || !isCurrentSession(session, currentSession())) return
+        const latest = stateRef.current
+        if (!latest) return
         failCountRef.current = 0
-        setSyncIssue('none')
-        if (revision !== current.revision) {
+        setSyncIssue(isOnlineRef.current ? 'none' : 'offline')
+        if (revision !== latest.revision) {
           await syncNow()
         }
       } catch (err) {
-        if (disposed) return
+        if (disposed || !isCurrentSession(session, currentSession())) return
         if (err instanceof ApiError && err.status === 401) {
           await handleUnauthorized('会话已过期，请重新登录')
           return
         }
         failCountRef.current += 1
-        if (!navigator.onLine) setSyncIssue('offline')
+        if (!isOnlineRef.current) setSyncIssue('offline')
         else if (failCountRef.current >= 2) setSyncIssue('slow')
       }
     }
@@ -304,12 +443,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const onOnline = () => {
+      isOnlineRef.current = true
       setIsOnline(true)
       setSyncIssue('none')
       void syncNow()
     }
 
     const onOffline = () => {
+      isOnlineRef.current = false
       setIsOnline(false)
       setSyncIssue('offline')
     }
@@ -330,39 +471,79 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const loginOrJoin = useCallback(
     async (input: AuthInput): Promise<State> => {
       const next = await authenticate(input)
-      applySyncedState(next, false)
+      const epoch = sessionEpochRef.current + 1
+      sessionEpochRef.current = epoch
+      const nextIdentity = sessionIdentityKey(next)
+      sessionIdentityRef.current = nextIdentity
+      lockTokensRef.current.clear()
+      setBusyLocks({})
+      syncInFlightRef.current = null
+      failCountRef.current = 0
+      setToasts([])
+      stateRef.current = null
+      if (!applySyncedState(next, false, { epoch, identityKey: nextIdentity })) {
+        throw new ApiError(0, 'UNKNOWN_ERROR', '登录状态异常，请重试')
+      }
       return next
     },
     [applySyncedState],
   )
 
   const signOut = useCallback(async () => {
+    const current = stateRef.current
+    if (!current) return
+    const identity = storageIdentityOf(current)
+    const identityKeyBefore = sessionIdentityKey(current)
+    const startedEpoch = sessionEpochRef.current
     try {
       await apiLogout()
-    } catch {
-      // even if network fails, clear client view cleanly
+    } catch (err) {
+      // 会话已失效按退出成功处理；网络/超时失败必须如实提示，不能假装已退出
+      if (!(err instanceof ApiError && err.status === 401)) {
+        const msg = err instanceof ApiError ? err.message : '网络连接不畅，请检查网络后重试'
+        pushToast({ kind: 'error', text: `退出失败：${msg}` }, 4200)
+        return
+      }
     }
-    setState(null)
-    setAuthNotice(null)
-    setOrderSheetOpen(false)
-    setAiRecommendOpen(false)
-    setDishEditor(null)
-    setMemoryDrawer(null)
-    setPantryOpen(false)
-    setBootStatus('unauthenticated')
+    if (sessionEpochRef.current === startedEpoch) {
+      sessionEpochRef.current += 1
+      sessionIdentityRef.current = null
+      stateRef.current = null
+      resetTransientClientState()
+      clearIdentityStorage(identity)
+      setState(null)
+      setAuthNotice(null)
+      setSyncIssue(isOnlineRef.current ? 'none' : 'offline')
+      setBootStatus('unauthenticated')
+    } else if (sessionIdentityRef.current !== identityKeyBefore) {
+      // 等待退出响应期间会话已被并发失效/切换：只清理原身份个人记录，不干扰新会话
+      clearIdentityStorage(identity)
+      return
+    } else {
+      return
+    }
+    const epoch = sessionEpochRef.current
     try {
       const cfg = await getConfig()
-      setSetupRequired(cfg.setupRequired)
+      if (sessionEpochRef.current === epoch) setSetupRequired(cfg.setupRequired)
     } catch {
       // ignore
     }
+  }, [pushToast, resetTransientClientState])
+
+  const acquireLock = useCallback((lockKey: string): symbol | null => {
+    if (lockTokensRef.current.has(lockKey)) return null
+    const token = Symbol(lockKey)
+    lockTokensRef.current.set(lockKey, token)
+    setBusyLocks(prev => ({ ...prev, [lockKey]: true }))
+    return token
   }, [])
 
-  const setLock = useCallback((lockKey: string, busy: boolean) => {
-    if (busy) inFlightSetRef.current.add(lockKey)
-    else inFlightSetRef.current.delete(lockKey)
+  const releaseLock = useCallback((lockKey: string, token: symbol) => {
+    if (lockTokensRef.current.get(lockKey) !== token) return
+    lockTokensRef.current.delete(lockKey)
     setBusyLocks(prev => {
-      if (busy) return { ...prev, [lockKey]: true }
+      if (!prev[lockKey]) return prev
       const next = { ...prev }
       delete next[lockKey]
       return next
@@ -374,27 +555,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [busyLocks],
   )
 
-  const executeCommand = useCallback(
-    async (command: Command, options: CommandOptions = {}): Promise<CommandOutcome> => {
-      const current = stateRef.current
-      if (!current) {
-        const err = new ApiError(401, 'UNAUTHORIZED', '尚未登录')
-        return { ok: false, error: err }
+  const runMutation = useCallback(
+    async (
+      mutation: Mutation,
+      lockKey: string,
+      options: CommandOptions,
+      session: SessionToken,
+    ): Promise<CommandOutcome> => {
+      const currentSession = () => ({
+        epoch: sessionEpochRef.current,
+        identityKey: sessionIdentityRef.current,
+      })
+      if (!isCurrentSession(session, currentSession())) {
+        return {
+          ok: false,
+          error: new ApiError(401, 'SESSION_CHANGED', '登录状态已变化，请重新登录'),
+        }
       }
-      const lockKey = options.lockKey ?? command.type
-      if (inFlightSetRef.current.has(lockKey)) {
+      const token = acquireLock(lockKey)
+      if (!token) {
         return {
           ok: false,
           error: new ApiError(429, 'IN_FLIGHT', '正在处理刚才的操作，请稍等'),
         }
       }
-
-      const requestId = options.requestId ?? createRequestId()
-      const revision = current.revision
-      setLock(lockKey, true)
       try {
-        const next = await sendCommand({ requestId, revision, command })
-        applySyncedState(next, false)
+        const next = await sendCommand(mutation)
+        if (!isCurrentSession(session, currentSession())) {
+          return {
+            ok: false,
+            error: new ApiError(401, 'SESSION_CHANGED', '登录状态已变化，请重新登录'),
+          }
+        }
+        applySyncedState(next, false, session)
         if (options.successText) {
           pushToast({ kind: 'success', text: options.successText })
         }
@@ -405,6 +598,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ? err
             : new ApiError(0, 'UNKNOWN_ERROR', '请求未能完成，请稍后重试')
 
+        if (!isCurrentSession(session, currentSession())) {
+          return { ok: false, error: apiErr }
+        }
+
         if (apiErr.status === 401) {
           await handleUnauthorized('登录状态已失效，请重新登录后再试')
           return { ok: false, error: apiErr }
@@ -413,10 +610,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (apiErr.status === 409) {
           let latestState: State | undefined
           try {
-            latestState = await fetchState()
-            applySyncedState(latestState, false)
+            const fetched = await fetchState()
+            if (isCurrentSession(session, currentSession())) {
+              latestState = fetched
+              applySyncedState(fetched, false, session)
+            }
           } catch {
             // keep latest undefined
+          }
+          if (!isCurrentSession(session, currentSession())) {
+            return { ok: false, error: apiErr }
           }
           if (!options.silentError) {
             pushToast({ kind: 'error', text: apiErr.message }, 4200)
@@ -426,30 +629,65 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         if (!options.silentError) {
           const retryable = apiErr.status === 0 || apiErr.status >= 500
+          const onAction = retryable
+            ? () => {
+                if (!shouldRunCommandRetry({ session, mutation }, currentSession())) return
+                void runMutation(mutation, lockKey, options, session)
+              }
+            : undefined
           pushToast(
             {
               kind: 'error',
               text: apiErr.message,
-              actionLabel: retryable ? '重试' : undefined,
-              onAction: retryable
-                ? () => {
-                    void executeCommand(command, { ...options, requestId })
-                  }
-                : undefined,
+              actionLabel: onAction ? '重试' : undefined,
+              onAction,
             },
-            retryable ? 6000 : 4000,
+            onAction ? 6000 : 4000,
           )
         }
         return { ok: false, error: apiErr }
       } finally {
-        setLock(lockKey, false)
+        releaseLock(lockKey, token)
       }
     },
-    [applySyncedState, handleUnauthorized, pushToast, setLock],
+    [acquireLock, releaseLock, applySyncedState, handleUnauthorized, pushToast],
   )
 
+  const executeCommand = useCallback(
+    async (command: Command, options: CommandOptions = {}): Promise<CommandOutcome> => {
+      const current = stateRef.current
+      if (!current) {
+        const err = new ApiError(401, 'UNAUTHORIZED', '尚未登录')
+        return { ok: false, error: err }
+      }
+      const identity = sessionIdentityKey(current)
+      if (sessionIdentityRef.current !== identity) {
+        return {
+          ok: false,
+          error: new ApiError(401, 'SESSION_CHANGED', '登录状态已变化，请重新登录'),
+        }
+      }
+      const lockKey = options.lockKey ?? command.type
+      const requestId = options.requestId ?? createRequestId()
+      const mutation = buildCommandMutation(requestId, current.revision, command)
+      const session: SessionToken = { epoch: sessionEpochRef.current, identityKey: identity }
+      return runMutation(mutation, lockKey, options, session)
+    },
+    [runMutation],
+  )
+
+  const updateTray = useCallback((updater: (prev: OrderTray) => OrderTray) => {
+    setTrayState(prev => {
+      const currentKey = identityKeyRef.current
+      if (!currentKey || prev.ownerKey !== currentKey) return prev
+      const nextTray = updater(prev.tray)
+      if (nextTray === prev.tray) return prev
+      return { ...prev, tray: nextTray }
+    })
+  }, [])
+
   const toggleTrayDish = useCallback((dishId: string) => {
-    setTray(prev => {
+    updateTray(prev => {
       const exists = prev.dishIds.includes(dishId)
       return {
         ...prev,
@@ -458,22 +696,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : [...prev.dishIds, dishId],
       }
     })
-  }, [])
+  }, [updateTray])
 
   const setTrayDishes = useCallback((dishIds: string[]) => {
-    setTray(prev => ({
+    updateTray(prev => ({
       ...prev,
       dishIds: [...new Set(dishIds)].slice(0, 30),
     }))
-  }, [])
+  }, [updateTray])
 
   const updateTrayMeta = useCallback((patch: Partial<Pick<OrderTray, 'date' | 'slot' | 'note'>>) => {
-    setTray(prev => ({ ...prev, ...patch }))
-  }, [])
+    updateTray(prev => ({ ...prev, ...patch }))
+  }, [updateTray])
 
   const clearTray = useCallback(() => {
-    setTray(prev => ({ ...prev, dishIds: [], note: '' }))
-  }, [])
+    updateTray(prev => ({ ...prev, dishIds: [], note: '' }))
+  }, [updateTray])
 
   const openLightbox = useCallback((src: string, alt: string) => {
     setLightbox({ src, alt })
@@ -527,7 +765,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setNavigator,
   }
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  return (
+    <AppContext.Provider value={value}>
+      <Fragment key={clientResetKey}>{children}</Fragment>
+    </AppContext.Provider>
+  )
 }
 
 export function useApp(): AppContextValue {

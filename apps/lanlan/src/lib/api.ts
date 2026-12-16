@@ -3,6 +3,7 @@ import type {
   AiResult,
   ApiFailure,
   AuthInput,
+  Command,
   Mutation,
   State,
 } from '../../contract'
@@ -17,6 +18,103 @@ export class ApiError extends Error {
     this.status = status
     this.code = code
   }
+}
+
+export const REQUEST_TIMEOUT_MS = 15_000
+export const AI_API_TIMEOUT_MS = 65_000
+export const UPLOAD_TIMEOUT_MS = 60_000
+export const EXPORT_TIMEOUT_MS = 60_000
+
+export type SessionToken = {
+  epoch: number
+  identityKey: string
+}
+
+export type LiveSession = {
+  epoch: number
+  identityKey: string | null
+}
+
+/** 迟到的同步/命令/401 响应只有仍属于发起时那个登录会话才能生效。 */
+export function isCurrentSession(expected: SessionToken, current: LiveSession): boolean {
+  return expected.epoch === current.epoch && expected.identityKey === current.identityKey
+}
+
+/** 一次命令只构造一个原始包（requestId + revision + command）；重试必须原样复用。 */
+export function buildCommandMutation(requestId: string, revision: number, command: Command): Mutation {
+  return { requestId, revision, command }
+}
+
+/** 重试回调绑定发起时的会话；登出/换号/重新登录后旧回调不可跨账号重放。 */
+export function shouldRunCommandRetry(
+  retry: { session: SessionToken; mutation: Mutation },
+  current: LiveSession,
+): boolean {
+  return isCurrentSession(retry.session, current)
+}
+
+type RequestTimeout = {
+  signal: AbortSignal
+  timedOut: () => boolean
+  cleanup: () => void
+}
+
+function createRequestTimeout(external: AbortSignal | undefined, timeoutMs: number): RequestTimeout {
+  const controller = new AbortController()
+  let timedOut = false
+  const onExternalAbort = () => controller.abort()
+  if (external) {
+    if (external.aborted) controller.abort()
+    else external.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer)
+      external?.removeEventListener('abort', onExternalAbort)
+    },
+  }
+}
+
+function errorName(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'name' in err) {
+    return String((err as { name?: unknown }).name ?? '')
+  }
+  return ''
+}
+
+type FailureMessages = {
+  timeout: string
+  aborted: string
+  network: string
+}
+
+function mapRequestFailure(
+  err: unknown,
+  timeout: RequestTimeout,
+  external: AbortSignal | undefined,
+  messages: FailureMessages,
+): ApiError {
+  if (err instanceof ApiError) return err
+  if (timeout.timedOut()) return new ApiError(0, 'TIMEOUT', messages.timeout)
+  if (external?.aborted || errorName(err) === 'AbortError') {
+    return new ApiError(0, 'ABORTED', messages.aborted)
+  }
+  if (err instanceof SyntaxError) {
+    return new ApiError(0, 'INVALID_RESPONSE', '服务返回的数据无法解析，请稍后重试')
+  }
+  return new ApiError(0, 'NETWORK_ERROR', messages.network)
+}
+
+const JSON_FAILURE_MESSAGES: FailureMessages = {
+  timeout: '请求超时，请检查网络后重试',
+  aborted: '已取消本次请求',
+  network: '网络连接不畅，请检查网络后重试',
 }
 
 export function createRequestId(): string {
@@ -80,6 +178,7 @@ async function requestJson<T>(
     method: 'GET' | 'POST'
     body?: unknown
     signal?: AbortSignal
+    timeoutMs?: number
   },
 ): Promise<T> {
   const headers: Record<string, string> = {}
@@ -87,25 +186,24 @@ async function requestJson<T>(
     headers['X-Lanlan'] = '1'
     headers['Content-Type'] = 'application/json'
   }
-  let res: Response
+  const timeout = createRequestTimeout(options.signal, options.timeoutMs ?? REQUEST_TIMEOUT_MS)
   try {
-    res = await fetch(path, {
+    const res = await fetch(path, {
       method: options.method,
       credentials: 'same-origin',
       headers,
       body: options.method === 'POST' ? JSON.stringify(options.body ?? {}) : undefined,
-      signal: options.signal,
+      signal: timeout.signal,
     })
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError(0, 'ABORTED', '已取消本次请求')
+    if (!res.ok) {
+      throw await parseErrorResponse(res)
     }
-    throw new ApiError(0, 'NETWORK_ERROR', '网络连接不畅，请检查网络后重试')
+    return (await res.json()) as T
+  } catch (err) {
+    throw mapRequestFailure(err, timeout, options.signal, JSON_FAILURE_MESSAGES)
+  } finally {
+    timeout.cleanup()
   }
-  if (!res.ok) {
-    throw await parseErrorResponse(res)
-  }
-  return (await res.json()) as T
 }
 
 export async function getConfig(): Promise<{ setupRequired: boolean }> {
@@ -133,7 +231,12 @@ export async function sendCommand(mutation: Mutation): Promise<State> {
 }
 
 export async function callAi(input: AiInput, signal?: AbortSignal): Promise<AiResult> {
-  return requestJson<AiResult>('/api/ai', { method: 'POST', body: input, signal })
+  return requestJson<AiResult>('/api/ai', {
+    method: 'POST',
+    body: input,
+    signal,
+    timeoutMs: AI_API_TIMEOUT_MS,
+  })
 }
 
 const ACCEPTED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp'])
@@ -197,39 +300,56 @@ export async function uploadPhoto(file: File): Promise<{ id: string }> {
   const ext = processed.type === 'image/png' ? 'png' : processed.type === 'image/webp' ? 'webp' : 'jpg'
   form.append('file', processed, `photo.${ext}`)
 
-  let res: Response
+  const timeout = createRequestTimeout(undefined, UPLOAD_TIMEOUT_MS)
+  const messages: FailureMessages = {
+    timeout: '照片上传超时，请检查网络后重试',
+    aborted: '已取消上传',
+    network: '照片上传失败，请检查网络后重试',
+  }
   try {
-    res = await fetch('/api/photo', {
+    const res = await fetch('/api/photo', {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
         'X-Lanlan': '1',
       },
       body: form,
+      signal: timeout.signal,
     })
-  } catch {
-    throw new ApiError(0, 'NETWORK_ERROR', '照片上传失败，请检查网络后重试')
+    if (!res.ok) {
+      throw await parseErrorResponse(res)
+    }
+    return (await res.json()) as { id: string }
+  } catch (err) {
+    throw mapRequestFailure(err, timeout, undefined, messages)
+  } finally {
+    timeout.cleanup()
   }
-  if (!res.ok) {
-    throw await parseErrorResponse(res)
-  }
-  return (await res.json()) as { id: string }
 }
 
 export async function exportRestaurantJson(filenamePrefix: string): Promise<void> {
-  let res: Response
+  const timeout = createRequestTimeout(undefined, EXPORT_TIMEOUT_MS)
+  const messages: FailureMessages = {
+    timeout: '导出超时，请检查网络后重试',
+    aborted: '已取消导出',
+    network: '导出连接失败，请检查网络后重试',
+  }
+  let blob: Blob
   try {
-    res = await fetch('/api/export', {
+    const res = await fetch('/api/export', {
       method: 'GET',
       credentials: 'same-origin',
+      signal: timeout.signal,
     })
-  } catch {
-    throw new ApiError(0, 'NETWORK_ERROR', '导出连接失败，请检查网络后重试')
+    if (!res.ok) {
+      throw await parseErrorResponse(res)
+    }
+    blob = await res.blob()
+  } catch (err) {
+    throw mapRequestFailure(err, timeout, undefined, messages)
+  } finally {
+    timeout.cleanup()
   }
-  if (!res.ok) {
-    throw await parseErrorResponse(res)
-  }
-  const blob = await res.blob()
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
