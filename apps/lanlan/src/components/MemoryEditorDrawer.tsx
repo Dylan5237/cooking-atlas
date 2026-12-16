@@ -8,6 +8,16 @@ import {
   isChef,
 } from '../lib/domainView'
 import {
+  captureMemoryBaseline,
+  decideMemoryConflictResubmit,
+  isExplicitMemoryVersionConflict,
+  MAX_MEMORY_CONFLICT_RETRIES,
+  parseMemoryBaseline,
+  resolveAdvancedBaseVersionAfterSave,
+  type MemoryBaseline,
+  type MemoryIdentity,
+} from '../lib/memorySync'
+import {
   decideScopedDraftWrite,
   emptyDraftWriteGuard,
   readScopedJson,
@@ -37,13 +47,14 @@ type DishMemoryDraft = {
   note: string
   photo: string | null
   baseVersion: number
+  baseline: MemoryBaseline
 }
 
 function readServerMemory(
   meal: Meal,
   memberId: string,
   dishId: string,
-): Omit<DishMemoryDraft, 'baseVersion'> {
+): Omit<DishMemoryDraft, 'baseVersion' | 'baseline'> {
   const mine = meal.memories.find(m => m.by === memberId && m.dishId === dishId)
   return {
     rating: mine?.rating ?? null,
@@ -99,6 +110,7 @@ function parseStoredMemoryDrafts(raw: unknown): Record<string, DishMemoryDraft> 
       note: obj.note as string,
       photo: obj.photo as string | null,
       baseVersion: obj.baseVersion as number,
+      baseline: parseMemoryBaseline(obj.baseline),
     }
   }
   return out
@@ -268,7 +280,13 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   const activeDraft: DishMemoryDraft =
     currentId && draftsByDish[currentId]
       ? draftsByDish[currentId]
-      : { ...currentServer, baseVersion: meal.version }
+      : {
+          ...currentServer,
+          baseVersion: meal.version,
+          baseline: currentId
+            ? captureMemoryBaseline(meal, state.me.id, currentId)
+            : { kind: 'unknown' },
+        }
 
   const { rating, again, note, photo } = activeDraft
   const currentIsDirty = currentId ? dirtyDishIds.includes(currentId) : false
@@ -278,7 +296,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   )
   const busy = isCommandBusy(`memory:${meal.id}`) || savingAll
 
-  function patchCurrentDraft(patch: Partial<Omit<DishMemoryDraft, 'baseVersion'>>) {
+  function patchCurrentDraft(patch: Partial<Omit<DishMemoryDraft, 'baseVersion' | 'baseline'>>) {
     if (!currentId || !meal || !state) return
     setSavedBanner(null)
     setFormError(null)
@@ -286,6 +304,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
       const existing = prev[currentId] ?? {
         ...readServerMemory(meal, state.me.id, currentId),
         baseVersion: meal.version,
+        baseline: captureMemoryBaseline(meal, state.me.id, currentId),
       }
       const nextDraft: DishMemoryDraft = { ...existing, ...patch }
       if (!isDraftDirtyForMeal(nextDraft, meal, state.me.id, currentId)) {
@@ -319,6 +338,9 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   ): Promise<{ ok: boolean; conflict?: boolean; sentVersion?: number; nextVersion?: number }> {
     const liveState = latestStateRef.current
     const liveMeal = liveState?.meals.find(m => m.id === meal!.id) ?? meal!
+    const editorIdentity: MemoryIdentity = liveState
+      ? { restaurantId: liveState.id, memberId: liveState.me.id }
+      : { restaurantId: state!.id, memberId: state!.me.id }
     const dishTitle = mealDishes.find(d => d.id === dishId)?.title ?? '这道菜'
 
     if (draftToSave.note.trim().length > 1000) {
@@ -327,70 +349,117 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
       return { ok: false }
     }
 
-    const sentVersion = draftToSave.baseVersion
-    const res = await executeCommand(
-      {
-        type: 'memory',
-        id: liveMeal.id,
-        version: sentVersion,
-        dishId,
-        note: draftToSave.note.trim(),
-        rating: draftToSave.rating,
-        again: draftToSave.again,
-        photo: draftToSave.photo,
-      },
-      {
-        lockKey: `memory:${liveMeal.id}`,
-        silentError: true,
-        successText: options.showSuccessBanner
-          ? `已记下「${dishTitle}」的餐后记忆`
-          : undefined,
-      },
-    )
-
-    if (res.ok) {
-      latestStateRef.current = res.state
-      const updatedMeal = res.state.meals.find(m => m.id === liveMeal.id)
-      const nextVersion = updatedMeal?.version ?? sentVersion + 1
-
-      // 本人连续保存多道菜时，将自己推进的版本号同步给其余未冲突草稿，避免自己打自己 409
-      setDraftsByDish(prev => {
-        const nextMap: Record<string, DishMemoryDraft> = {}
-        for (const [id, d] of Object.entries(prev)) {
-          if (id === dishId) continue
-          nextMap[id] = d.baseVersion === sentVersion ? { ...d, baseVersion: nextVersion } : d
-        }
-        return nextMap
-      })
-
-      const liveDish = res.state.dishes.find(d => d.id === dishId)
-      if (chef && draftToSave.photo && liveDish && !liveDish.photo) {
-        setCoverCandidate({ dishId: liveDish.id, photoId: draftToSave.photo })
-      }
-      if (options.showSuccessBanner) {
-        setSavedBanner({ dishId, title: dishTitle })
-      }
-      return { ok: true, sentVersion, nextVersion }
-    }
-
-    if (res.conflict) {
-      if (res.latestState) latestStateRef.current = res.latestState
-      const refreshedMeal = res.latestState?.meals.find(m => m.id === liveMeal.id)
-      const latestVersion = refreshedMeal?.version ?? sentVersion
-      setActiveDishId(dishId)
-      setDraftsByDish(prev => ({
-        ...prev,
-        [dishId]: { ...draftToSave, baseVersion: latestVersion },
-      }))
-      setConflictNotice(
-        '餐后记录刚刚在另一端更新过，已保留你所有尚未保存的文字和照片；核对后可再点一次保存写入。',
+    let draft = draftToSave
+    let retriesUsed = 0
+    for (;;) {
+      const sentVersion = draft.baseVersion
+      const res = await executeCommand(
+        {
+          type: 'memory',
+          id: liveMeal.id,
+          version: sentVersion,
+          dishId,
+          note: draft.note.trim(),
+          rating: draft.rating,
+          again: draft.again,
+          photo: draft.photo,
+        },
+        {
+          lockKey: `memory:${liveMeal.id}`,
+          silentError: true,
+          successText: options.showSuccessBanner
+            ? `已记下「${dishTitle}」的餐后记忆`
+            : undefined,
+        },
       )
-      return { ok: false, conflict: true }
-    }
 
-    setActiveDishId(dishId)
-    setFormError(res.error.message)
-    return { ok: false }
+      if (res.ok) {
+        latestStateRef.current = res.state
+        const updatedMeal = res.state.meals.find(m => m.id === liveMeal.id)
+        const nextVersion = updatedMeal?.version ?? sentVersion + 1
+
+        // 只有本人该菜原记录仍与基线一致时，才把自己推进的版本号同步给其余草稿
+        setDraftsByDish(prev => {
+          const nextMap: Record<string, DishMemoryDraft> = {}
+          for (const [id, d] of Object.entries(prev)) {
+            if (id === dishId) continue
+            const baseVersion = resolveAdvancedBaseVersionAfterSave({
+              draftBaseVersion: d.baseVersion,
+              draftBaseline: d.baseline,
+              mealId: liveMeal.id,
+              dishId: id,
+              sentVersion,
+              nextVersion,
+              latestState: res.state,
+              identity: editorIdentity,
+            })
+            nextMap[id] = baseVersion === d.baseVersion ? d : { ...d, baseVersion }
+          }
+          return nextMap
+        })
+
+        const liveDish = res.state.dishes.find(d => d.id === dishId)
+        if (chef && draft.photo && liveDish && !liveDish.photo) {
+          setCoverCandidate({ dishId: liveDish.id, photoId: draft.photo })
+        }
+        if (options.showSuccessBanner) {
+          setSavedBanner({ dishId, title: dishTitle })
+        }
+        return { ok: true, sentVersion, nextVersion }
+      }
+
+      if (res.conflict) {
+        const liveBeforeResponse = latestStateRef.current
+        const stillBound = Boolean(
+          liveBeforeResponse &&
+            liveBeforeResponse.id === editorIdentity.restaurantId &&
+            liveBeforeResponse.me.id === editorIdentity.memberId,
+        )
+        const trustedReadback = Boolean(
+          res.latestState &&
+            res.latestState.id === editorIdentity.restaurantId &&
+            res.latestState.me.id === editorIdentity.memberId,
+        )
+        if (res.latestState && trustedReadback) latestStateRef.current = res.latestState
+
+        if (isExplicitMemoryVersionConflict(res.error) && stillBound) {
+          const decision = decideMemoryConflictResubmit({
+            base: {
+              ...editorIdentity,
+              mealId: liveMeal.id,
+              dishId,
+              baseline: draftToSave.baseline,
+            },
+            latestState: res.latestState,
+            retriesUsed,
+            maxRetries: MAX_MEMORY_CONFLICT_RETRIES,
+          })
+          if (decision.kind === 'resubmit') {
+            retriesUsed += 1
+            draft = { ...draftToSave, baseVersion: decision.version }
+            continue
+          }
+        }
+
+        const refreshedMeal = trustedReadback
+          ? res.latestState?.meals.find(m => m.id === liveMeal.id)
+          : undefined
+        const latestVersion = refreshedMeal?.version ?? sentVersion
+        setActiveDishId(dishId)
+        setDraftsByDish(prev => ({
+          ...prev,
+          [dishId]: { ...draftToSave, baseVersion: latestVersion },
+        }))
+        setConflictNotice(
+          '餐后记录刚刚在另一端更新过，已保留你所有尚未保存的文字和照片；核对后可再点一次保存写入。',
+        )
+        return { ok: false, conflict: true }
+      }
+
+      setActiveDishId(dishId)
+      setFormError(res.error.message)
+      return { ok: false }
+    }
   }
 
   async function handleSaveCurrent() {
@@ -432,12 +501,29 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
     const versionRemap = new Map<number, number>()
     try {
       for (const dishId of targets) {
-        const liveMeal = latestStateRef.current?.meals.find(m => m.id === meal.id) ?? meal
-        const liveMeId = latestStateRef.current?.me.id ?? state.me.id
+        const liveState = latestStateRef.current
+        const liveMeal = liveState?.meals.find(m => m.id === meal.id) ?? meal
+        const liveMeId = liveState?.me.id ?? state.me.id
         const draft = draftsByDish[dishId]
         if (!draft || !isDraftDirtyForMeal(draft, liveMeal, liveMeId, dishId)) continue
 
-        const effectiveBase = versionRemap.get(draft.baseVersion) ?? draft.baseVersion
+        const remapped = versionRemap.get(draft.baseVersion)
+        const effectiveBase =
+          remapped === undefined
+            ? draft.baseVersion
+            : resolveAdvancedBaseVersionAfterSave({
+                draftBaseVersion: draft.baseVersion,
+                draftBaseline: draft.baseline,
+                mealId: meal.id,
+                dishId,
+                sentVersion: draft.baseVersion,
+                nextVersion: remapped,
+                latestState: liveState,
+                identity: {
+                  restaurantId: liveState?.id ?? state.id,
+                  memberId: liveMeId,
+                },
+              })
         const res = await saveSingleDishDraft(dishId, { ...draft, baseVersion: effectiveBase })
         if (!res.ok) {
           setCloseGuardOpen(false)
