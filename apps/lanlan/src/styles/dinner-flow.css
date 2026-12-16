@@ -1271,6 +1271,54 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.df-journal-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+}
+
+.df-journal-chip {
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.df-journal-tablemates {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-media);
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.df-journal-tablemates-text {
+  min-width: 0;
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.df-journal-orig-btn {
+  flex-shrink: 0;
+  color: var(--accent-ink);
+  font-weight: 500;
+}
+
+.df-journal-meal-focused {
+  border-color: rgba(179, 63, 42, 0.42);
+  box-shadow: 0 0 0 1px rgba(179, 63, 42, 0.16);
+}
+
 .df-journal-dish {
   padding-top: 12px;
   border-top: 1px solid var(--line-hairline);
@@ -1281,22 +1329,33 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .df-journal-dish-title-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   flex-wrap: wrap;
+  flex: 1;
   min-width: 0;
 }
 
 .df-journal-dish-title {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 6px 2px;
   font-family: var(--font-serif);
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.35;
   text-align: left;
   color: var(--ink-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .df-journal-dish-title.clickable {

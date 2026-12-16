@@ -22,6 +22,7 @@ type JournalViewSnapshot = {
   visibleCount: number
   scrollY: number
   anchorMealId: string | null
+  highlightAnchor?: boolean
   savedAt: number
 }
 
@@ -46,7 +47,8 @@ function readSavedJournalView(key: string): JournalViewSnapshot | null {
       ? raw.scrollY
       : 0
   const anchorMealId = typeof raw.anchorMealId === 'string' ? raw.anchorMealId : null
-  return { filterMode, visibleCount, scrollY, anchorMealId, savedAt: raw.savedAt }
+  const highlightAnchor = raw.highlightAnchor === true
+  return { filterMode, visibleCount, scrollY, anchorMealId, highlightAnchor, savedAt: raw.savedAt }
 }
 
 function mealDishIdList(meal: Meal): string[] {
@@ -122,7 +124,21 @@ export function JournalPage({
   const [saved] = useState(() => posKey ? readSavedJournalView(posKey) : null)
   const [filterMode, setFilterMode] = useState<FilterMode>(saved?.filterMode ?? 'all')
   const [visibleCount, setVisibleCount] = useState(saved?.visibleCount ?? JOURNAL_PAGE_SIZE)
+  const [highlightedMealId, setHighlightedMealId] = useState<string | null>(
+    saved?.highlightAnchor ? saved.anchorMealId : null,
+  )
   const pendingRestoreRef = useRef(saved)
+  const lastPosKeyRef = useRef<string | null>(posKey)
+
+  useEffect(() => {
+    if (lastPosKeyRef.current === posKey) return
+    lastPosKeyRef.current = posKey
+    const nextSaved = posKey ? readSavedJournalView(posKey) : null
+    pendingRestoreRef.current = nextSaved
+    setFilterMode(nextSaved?.filterMode ?? 'all')
+    setVisibleCount(nextSaved?.visibleCount ?? JOURNAL_PAGE_SIZE)
+    setHighlightedMealId(nextSaved?.highlightAnchor ? nextSaved.anchorMealId : null)
+  }, [posKey])
 
   const savePosition = useCallback((anchorMealId: string | null = null) => {
     if (!posKey || window.location.pathname !== '/journal') return
@@ -243,8 +259,10 @@ export function JournalPage({
           for (const el of cards) {
             if (el.dataset.mealId === target.anchorMealId) {
               const rect = el.getBoundingClientRect()
-              if (rect.bottom < 0 || rect.top > window.innerHeight) {
-                el.scrollIntoView({ block: 'center', behavior: 'auto' })
+              if (target.highlightAnchor || rect.bottom < 0 || rect.top > window.innerHeight) {
+                if (typeof el.scrollIntoView === 'function') {
+                  el.scrollIntoView({ block: 'center', behavior: 'auto' })
+                }
               }
               break
             }
@@ -274,12 +292,31 @@ export function JournalPage({
     setVisibleCount(JOURNAL_PAGE_SIZE)
   }
 
-
   function handleOpenDishFromMeal(dishId: string, mealId: string) {
     savePosition(mealId)
     onOpenDish(dishId)
   }
 
+  function handleViewOriginalMeal(mealId: string) {
+    if (state) {
+      const mealIndex = completedMealsDesc.findIndex(m => m.id === mealId)
+      const requiredVisible =
+        mealIndex >= 0
+          ? Math.max(JOURNAL_PAGE_SIZE, Math.ceil((mealIndex + 1) / JOURNAL_PAGE_SIZE) * JOURNAL_PAGE_SIZE)
+          : JOURNAL_PAGE_SIZE
+      writeSessionJson(journalPosKey(state, null), {
+        filterMode: 'all',
+        visibleCount: requiredVisible,
+        scrollY: 0,
+        anchorMealId: mealId,
+        highlightAnchor: true,
+        savedAt: Date.now(),
+      } satisfies JournalViewSnapshot)
+    }
+    onClearDishFilter()
+  }
+
+  const countUnit = filterDishId ? '次' : '顿'
   const remainingMeals = Math.max(0, filteredMeals.length - visibleMeals.length)
   const nextBatchSize = Math.min(JOURNAL_PAGE_SIZE, remainingMeals)
 
@@ -328,32 +365,40 @@ export function JournalPage({
           </div>
         </div>
 
-        {/* 筛选条（所有计数基于完整历史，不受分页截断影响） */}
+        {/* 筛选条（区分全餐按顿 / 单菜按次，所有计数基于完整历史） */}
         {completedMealsDesc.length > 0 && (
           <div className="df-chip-row" style={{ alignItems: 'center' }}>
             {(
-              [
-                { key: 'all', label: '全部记录', count: filterCounts.all },
-                { key: 'again', label: '下次还想吃', count: filterCounts.again },
-                { key: 'photo', label: '有成品照片', count: filterCounts.photo },
-              ] as const
+              filterDishId
+                ? ([
+                    { key: 'all', label: '本菜全部', count: filterCounts.all },
+                    { key: 'again', label: '下次还想吃', count: filterCounts.again },
+                    { key: 'photo', label: '本菜实拍', count: filterCounts.photo },
+                  ] as const)
+                : ([
+                    { key: 'all', label: '全部餐次', count: filterCounts.all },
+                    { key: 'again', label: '下次还想吃', count: filterCounts.again },
+                    { key: 'photo', label: '有成品照片', count: filterCounts.photo },
+                  ] as const)
             ).map(item => (
               <button
                 key={item.key}
                 type="button"
-                className={`ux-journal-filter-chip ${filterMode === item.key ? 'active' : ''}`}
+                className={`ux-journal-filter-chip df-journal-chip ${filterMode === item.key ? 'active' : ''}`}
                 aria-pressed={filterMode === item.key}
                 onClick={() => handleSelectFilterMode(item.key)}
               >
                 <span>{item.label}</span>
-                <span className="ux-chip-count tabular">{item.count}</span>
+                <span className="ux-chip-count tabular">
+                  {item.count} {countUnit}
+                </span>
               </button>
             ))}
 
             {filteredDishTitle && (
               <button
                 type="button"
-                className="ux-journal-dish-pill"
+                className="ux-journal-dish-pill df-journal-chip"
                 onClick={onClearDishFilter}
               >
                 <span>仅看：{filteredDishTitle}</span>
@@ -367,7 +412,7 @@ export function JournalPage({
         {filteredDishTitle && (
           <div className="ux-journal-scope-bar">
             <span>
-              「<strong>{filteredDishTitle}</strong>」共做过 <strong className="tabular">{filterCounts.all}</strong> 次。这里只看这道菜的照片、热量和评价。
+              「<strong>{filteredDishTitle}</strong>」共做过 <strong className="tabular">{filterCounts.all}</strong> 次（以下按次计数，仅展示这道菜的照片、热量和评价）
             </span>
             <button
               type="button"
@@ -406,7 +451,9 @@ export function JournalPage({
                   className="btn btn-secondary btn-sm"
                   onClick={() => handleSelectFilterMode('all')}
                 >
-                  {filteredDishTitle ? `看「${filteredDishTitle}」全部 ${filterCounts.all} 条` : '查看全部记录'}
+                  {filterDishId
+                    ? `看「${filteredDishTitle}」全部 ${filterCounts.all} 次`
+                    : `查看全部 ${filterCounts.all} 顿`}
                 </button>
               )}
               {filteredDishTitle && (
@@ -468,12 +515,24 @@ export function JournalPage({
 
                   const reqSet = new Set(meal.requestedIds)
                   const curSet = new Set(meal.dishIds)
+                  const addedCount = meal.dishIds.filter(id => !reqSet.has(id)).length
+                  const removedCount = meal.requestedIds.filter(id => !curSet.has(id)).length
                   const menuAdjusted =
-                    meal.requestedIds.length > 0 &&
-                    (meal.requestedIds.some(id => !curSet.has(id)) ||
-                      meal.dishIds.some(id => !reqSet.has(id)))
+                    meal.requestedIds.length > 0 && (addedCount > 0 || removedCount > 0)
+                  const ordererName = getMemberName(state, meal.by)
 
                   const myWrittenScoped = scopedMemories.some(m => m.by === state.me.id)
+                  const myWrittenDishCount = dishEntries.filter(d =>
+                    d.memories.some(m => m.by === state.me.id),
+                  ).length
+                  const firstUnwrittenEntry = dishEntries.find(
+                    d => !d.memories.some(m => m.by === state.me.id),
+                  )
+                  const tablemateEntries = filterDishId
+                    ? dishEntries.filter(d => d.id !== filterDishId)
+                    : []
+                  const isHighlighted = !filterDishId && highlightedMealId === meal.id
+
                   const hasAnySnapshotEnergy = meal.snapshots.some(dish => Boolean(dish.energy))
                   const displayEnergy = filterDishId
                     ? singleDishSnapshotEnergy(
@@ -484,17 +543,13 @@ export function JournalPage({
                     : mealEnergy(meal, state.dishes)
 
                   return (
-                    <article key={meal.id} data-meal-id={meal.id} className="paper-block">
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 8,
-                          marginBottom: 12,
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
+                    <article
+                      key={meal.id}
+                      data-meal-id={meal.id}
+                      className={`paper-block ${isHighlighted ? 'df-journal-meal-focused' : ''}`}
+                    >
+                      <div className="df-journal-card-head">
+                        <div style={{ minWidth: 0, flex: '1 1 180px' }}>
                           <div className="tabular" style={{ fontSize: 16, fontWeight: 600 }}>
                             {formatChinaDateLabel(meal.date)} · {meal.slot === 'lunch' ? '午餐' : '晚餐'}
                           </div>
@@ -503,32 +558,59 @@ export function JournalPage({
                           )}
                           <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
                             {filterDishId && dishEntries.length > 1
-                              ? `${getMemberName(state, meal.by)}点单 · 同桌共 ${dishEntries.length} 道（本卡仅看此菜）`
+                              ? `${ordererName}点单 · 同桌共 ${dishEntries.length} 道（本卡仅看此菜）`
                               : menuAdjusted
-                                ? `${getMemberName(state, meal.by)}原点 ${meal.requestedIds.length} 道 · 上桌 ${dishEntries.length} 道`
-                                : `${getMemberName(state, meal.by)}点单 · 共 ${dishEntries.length} 道菜`}
+                                ? addedCount > 0 && removedCount === 0
+                                  ? `${ordererName}点了 ${meal.requestedIds.length} 道，主厨加了 ${addedCount} 道，实际上了 ${dishEntries.length} 道`
+                                  : removedCount > 0 && addedCount === 0
+                                    ? `${ordererName}点了 ${meal.requestedIds.length} 道，主厨撤了 ${removedCount} 道，实际上了 ${dishEntries.length} 道`
+                                    : `${ordererName}点了 ${meal.requestedIds.length} 道，调整后实际上了 ${dishEntries.length} 道`
+                                : `${ordererName}点了 ${dishEntries.length} 道菜`}
                           </div>
                         </div>
                         <button
                           type="button"
                           className="btn btn-compact btn-secondary"
+                          style={{ flexShrink: 0 }}
                           onClick={() =>
                             setMemoryDrawer(
                               filterDishId
                                 ? { mealId: meal.id, dishId: filterDishId }
-                                : { mealId: meal.id },
+                                : myWrittenDishCount > 0 && myWrittenDishCount < dishEntries.length && firstUnwrittenEntry
+                                  ? { mealId: meal.id, dishId: firstUnwrittenEntry.id }
+                                  : { mealId: meal.id },
                             )
                           }
                         >
                           {filterDishId
                             ? myWrittenScoped
-                              ? '写 / 改这道评价'
+                              ? '改我的记录'
                               : '写这道记忆'
-                            : myWrittenScoped
-                              ? '写 / 改评价'
-                              : '写这顿记忆'}
+                            : myWrittenDishCount === 0
+                              ? '写这顿记忆'
+                              : myWrittenDishCount < dishEntries.length
+                                ? '继续写记忆'
+                                : '改我的评价'}
                         </button>
                       </div>
+
+                      {filterDishId && (
+                        <div className="df-journal-tablemates">
+                          <span className="df-journal-tablemates-text">
+                            {tablemateEntries.length > 0
+                              ? `同桌还有：${tablemateEntries.map(d => d.title).join('、')}`
+                              : '这顿只做了这一道菜'}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-compact btn-ghost df-journal-orig-btn"
+                            aria-label={`查看 ${formatChinaDateLabel(meal.date)} 原餐全部菜品`}
+                            onClick={() => handleViewOriginalMeal(meal.id)}
+                          >
+                            查看原餐
+                          </button>
+                        </div>
+                      )}
 
                       {hasAnySnapshotEnergy && (
                         <EnergySummary
@@ -565,6 +647,7 @@ export function JournalPage({
                           const fallbackSnapPhoto = !photoDishSet.has(entry.id)
                             ? entry.photo
                             : null
+                          const myWrittenEntry = entry.memories.some(m => m.by === state.me.id)
                           return (
                             <div key={entry.id} className="df-journal-dish">
                               <div className="df-journal-dish-head">
@@ -581,13 +664,17 @@ export function JournalPage({
                                     </div>
                                   )}
                                   <div className="df-journal-dish-title-wrap">
-                                    <button
-                                      type="button"
-                                      className={`df-journal-dish-title ${entry.live ? 'clickable' : ''}`}
-                                      onClick={() => entry.live && handleOpenDishFromMeal(entry.id, meal.id)}
-                                    >
-                                      {entry.title}
-                                    </button>
+                                    {entry.live ? (
+                                      <button
+                                        type="button"
+                                        className="df-journal-dish-title clickable"
+                                        onClick={() => handleOpenDishFromMeal(entry.id, meal.id)}
+                                      >
+                                        {entry.title}
+                                      </button>
+                                    ) : (
+                                      <span className="df-journal-dish-title">{entry.title}</span>
+                                    )}
                                     <span className="df-journal-count tabular">
                                       {entry.orderIndex === 1 ? '第一次做' : `第 ${entry.orderIndex} 次做`}
                                     </span>
@@ -597,9 +684,15 @@ export function JournalPage({
                                 <button
                                   type="button"
                                   className="btn btn-compact btn-ghost"
+                                  style={{ flexShrink: 0 }}
+                                  aria-label={
+                                    myWrittenEntry
+                                      ? `修改「${entry.title}」的我的记录`
+                                      : `记一道「${entry.title}」`
+                                  }
                                   onClick={() => setMemoryDrawer({ mealId: meal.id, dishId: entry.id })}
                                 >
-                                  记这道
+                                  {myWrittenEntry ? '改记录' : '记这道'}
                                 </button>
                               </div>
 
@@ -647,8 +740,8 @@ export function JournalPage({
             {/* 渐进加载更多（长列表防过长） */}
             <div className="ux-journal-more">
               <div className="ux-journal-more-meta tabular">
-                {filteredDishTitle ? `「${filteredDishTitle}」` : '当前列表'}
-                已展示 {visibleMeals.length} / {filteredMeals.length} 条记录
+                {filteredDishTitle ? `「${filteredDishTitle}」` : '全餐日记'}
+                已展示 {visibleMeals.length} / {filteredMeals.length} {countUnit}
               </div>
               {remainingMeals > 0 && (
                 <div className="ux-journal-more-actions">
@@ -657,7 +750,7 @@ export function JournalPage({
                     className="btn btn-secondary"
                     onClick={() => setVisibleCount(count => count + JOURNAL_PAGE_SIZE)}
                   >
-                    再看 {nextBatchSize} 条（还有 {remainingMeals} 条）
+                    再看 {nextBatchSize} {countUnit}（还有 {remainingMeals} {countUnit}）
                   </button>
                   {remainingMeals > nextBatchSize && (
                     <button
@@ -665,7 +758,7 @@ export function JournalPage({
                       className="btn btn-ghost"
                       onClick={() => setVisibleCount(filteredMeals.length)}
                     >
-                      展开全部 {filteredMeals.length} 条
+                      展开全部 {filteredMeals.length} {countUnit}
                     </button>
                   )}
                 </div>
