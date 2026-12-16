@@ -537,6 +537,31 @@
   color: var(--accent-ink);
 }
 
+.dish-energy-summary-wrap {
+  margin-bottom: 12px;
+}
+
+.dish-servings-note,
+.dish-energy-summary-wrap {
+  overflow-anchor: none;
+}
+
+.dish-ingredients-head,
+.dish-servings-note,
+.dish-energy-summary-wrap {
+  scroll-margin-top: 76px;
+  scroll-margin-bottom: calc(136px + var(--safe-bottom));
+}
+
+@media (min-width: 960px) {
+  .dish-ingredients-head,
+  .dish-servings-note,
+  .dish-energy-summary-wrap {
+    scroll-margin-top: 16px;
+    scroll-margin-bottom: 24px;
+  }
+}
+
 /* 菜谱编辑器窄屏自适应：允许标题与摘要折行，防止 320/390 撑宽抽屉 */
 .dish-editor-body {
   min-width: 0;

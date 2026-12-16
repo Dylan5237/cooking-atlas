@@ -395,3 +395,376 @@ test('MenuPage 空菜单明示菜名即可上架且不强迫拍照，未分类�
   })
   expect(host.querySelector('.dish-list-sub')?.textContent).toContain('未分类')
 })
+
+function createViewportScrollHarness(spec: {
+  width: number
+  height: number
+  topbarBottom?: number
+  dockTop?: number
+  bottomNavTop?: number
+  scrollHeight?: number
+  initialScrollY?: number
+  docLayout: {
+    stepperTop: number
+    stepperHeight: number
+    captionHeight: number
+    previewHeight: number
+    energyNormalHeight: number
+    energyPartialHeight: number
+    energyDetailsExtraHeight: number
+  }
+}) {
+  const scrollState = { y: spec.initialScrollY ?? 0 }
+  const scrollCalls: { top: number; behavior: ScrollBehavior | undefined }[] = []
+
+  const origInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
+  const origInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight')
+  const origScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY')
+  const origScrollHeight = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight')
+
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: spec.width })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: spec.height })
+  Object.defineProperty(window, 'scrollY', {
+    configurable: true,
+    get: () => scrollState.y,
+  })
+  Object.defineProperty(document.documentElement, 'scrollHeight', {
+    configurable: true,
+    get: () => spec.scrollHeight ?? 1600,
+  })
+
+  window.scrollTo = vi.fn((arg: ScrollToOptions | number, yArg?: number) => {
+    const nextTop = typeof arg === 'number' ? (yArg ?? 0) : (arg.top ?? scrollState.y)
+    const behavior = typeof arg === 'number' ? undefined : arg.behavior
+    scrollCalls.push({ top: nextTop, behavior })
+    scrollState.y = nextTop
+  }) as unknown as typeof window.scrollTo
+
+  const makeRect = (top: number, bottom: number, width = spec.width): DOMRect => {
+    const h = Math.max(0, bottom - top)
+    return {
+      top,
+      bottom,
+      left: 0,
+      right: width,
+      width,
+      height: h,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    } as DOMRect
+  }
+
+  const getLayoutCoords = (el: Element) => {
+    const page = el.closest('.dish-detail-page') ?? document
+    const isPreview = Boolean(page.querySelector('.dish-servings-note.is-preview'))
+    const noteHeight = isPreview ? spec.docLayout.previewHeight : spec.docLayout.captionHeight
+    const stepperTop = spec.docLayout.stepperTop - scrollState.y
+    const stepperBottom = stepperTop + spec.docLayout.stepperHeight
+    const noteTop = stepperBottom + 8
+    const noteBottom = noteTop + noteHeight
+    const energyTop = noteBottom + 12
+    return { stepperTop, stepperBottom, noteTop, noteBottom, energyTop }
+  }
+
+  const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const isMobile = spec.width < 960
+    if (this.classList.contains('page-topbar')) {
+      return isMobile
+        ? makeRect(0, spec.topbarBottom ?? 65)
+        : makeRect(0 - scrollState.y, 56 - scrollState.y)
+    }
+    if (this.classList.contains('dish-detail-dock')) {
+      return isMobile
+        ? makeRect(spec.dockTop ?? spec.height - 118, spec.bottomNavTop ?? spec.height - 57)
+        : makeRect(320 - scrollState.y, 364 - scrollState.y)
+    }
+    if (this.classList.contains('bottom-nav')) {
+      return isMobile ? makeRect(spec.bottomNavTop ?? spec.height - 57, spec.height) : makeRect(0, 0, 0)
+    }
+    if (this.classList.contains('dish-ingredients-head')) {
+      const { stepperTop, stepperBottom } = getLayoutCoords(this)
+      return makeRect(stepperTop, stepperBottom)
+    }
+    if (this.classList.contains('dish-servings-note') || this.classList.contains('dish-servings-caption')) {
+      const { noteTop, noteBottom } = getLayoutCoords(this)
+      return makeRect(noteTop, noteBottom)
+    }
+    if (this.classList.contains('dish-servings-reset')) {
+      const { noteTop, noteBottom } = getLayoutCoords(this)
+      return makeRect(noteTop + 10, Math.min(noteBottom - 10, noteTop + 54), 104)
+    }
+    if (this.classList.contains('energy-card')) {
+      const { energyTop } = getLayoutCoords(this)
+      const baseHeight = this.classList.contains('is-partial')
+        ? spec.docLayout.energyPartialHeight
+        : spec.docLayout.energyNormalHeight
+      const hasDetails = Boolean(this.querySelector('.energy-details'))
+      const totalHeight = baseHeight + (hasDetails ? spec.docLayout.energyDetailsExtraHeight : 0)
+      return makeRect(energyTop, energyTop + totalHeight)
+    }
+    if (this.nextElementSibling?.classList.contains('energy-details')) {
+      const card = this.closest('.energy-card')
+      const { energyTop } = getLayoutCoords(this)
+      const baseHeight = card?.classList.contains('is-partial')
+        ? spec.docLayout.energyPartialHeight
+        : spec.docLayout.energyNormalHeight
+      return makeRect(energyTop + 36, energyTop + baseHeight - 12)
+    }
+    return makeRect(0, 0, 0)
+  })
+
+  return {
+    scrollState,
+    scrollCalls,
+    cleanup: () => {
+      rectSpy.mockRestore()
+      if (origInnerWidth) Object.defineProperty(window, 'innerWidth', origInnerWidth)
+      if (origInnerHeight) Object.defineProperty(window, 'innerHeight', origInnerHeight)
+      if (origScrollY) Object.defineProperty(window, 'scrollY', origScrollY)
+      if (origScrollHeight) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeight)
+    },
+  }
+}
+
+test('DishDetailPage 320x690 步进器刚露出调至 3 人份后按需最小滚动，连点不抖动且保留头图底栏（E1）', async () => {
+  const dish = makeDish({
+    id: 'dish-fish-e1',
+    title: '清蒸鲈鱼',
+    category: '水产',
+    photo: 'photo-fish',
+    minutes: 18,
+    ingredients: [
+      { name: '鸡蛋', quantity: 100, unit: '克' },
+      { name: '姜片', quantity: null, unit: '适量' },
+    ],
+    steps: ['大火蒸 8 分钟'],
+  })
+  const state = makeState({ dishes: [dish] })
+  mockApp(state, [dish.id])
+  const harness = createViewportScrollHarness({
+    width: 320,
+    height: 690,
+    topbarBottom: 65,
+    dockTop: 572,
+    bottomNavTop: 633,
+    initialScrollY: 100,
+    docLayout: {
+      stepperTop: 620,
+      stepperHeight: 44,
+      captionHeight: 24,
+      previewHeight: 68,
+      energyNormalHeight: 120,
+      energyPartialHeight: 176,
+      energyDetailsExtraHeight: 160,
+    },
+  })
+
+  try {
+    const { host, render } = setupMount()
+    await render(
+      <AppShell
+        detailDishId={dish.id}
+        activeTab="menu"
+        onNavigate={vi.fn()}
+        floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
+      >
+        <DishDetailPage
+          dishId={dish.id}
+          onBack={vi.fn()}
+          onOpenJournalForDish={vi.fn()}
+          onOpenTonight={vi.fn()}
+        />
+      </AppShell>,
+    )
+
+    // 初次挂载不劫持正常浏览
+    expect(harness.scrollCalls).toHaveLength(0)
+
+    const incBtn = host.querySelector<HTMLButtonElement>('button[aria-label="增加份数"]')!
+    await act(async () => {
+      incBtn.click()
+    })
+
+    expect(harness.scrollCalls).toHaveLength(1)
+    expect(harness.scrollCalls[0]).toEqual({ top: 372, behavior: 'auto' })
+    expect(harness.scrollState.y).toBe(372)
+
+    // 步进器、预览提示、切回按钮和热量未算全卡均在 [65, 572] 可用视野内
+    const stepperRect = host.querySelector('.dish-ingredients-head')!.getBoundingClientRect()
+    const previewRect = host.querySelector('.dish-servings-note.is-preview')!.getBoundingClientRect()
+    const resetRect = buttonWithText(host, '切回 2 人份').getBoundingClientRect()
+    const energyCard = host.querySelector('.energy-card.is-partial')!
+    const energyRect = energyCard.getBoundingClientRect()
+
+    for (const r of [stepperRect, previewRect, resetRect, energyRect]) {
+      expect(r.top).toBeGreaterThanOrEqual(65)
+      expect(r.bottom).toBeLessThanOrEqual(572)
+    }
+    expect(energyCard.textContent).toContain('热量未算全，请勿当作整份')
+    expect(energyCard.textContent).toContain('已知小计')
+
+    // 头图、底部操作条和单一去点单入口保持完整
+    expect(host.querySelector('.dish-hero-photo')).not.toBeNull()
+    expect(host.querySelector('.dish-detail-dock')).not.toBeNull()
+    expect(host.querySelectorAll('.dish-detail-order-checkout')).toHaveLength(1)
+
+    // 连续点按 + / - 与切回 2 人份时均在安全区内，不再重复触发滚动
+    await act(async () => {
+      incBtn.click()
+    })
+    await act(async () => {
+      incBtn.click()
+    })
+    const decBtn = host.querySelector<HTMLButtonElement>('button[aria-label="减少份数"]')!
+    await act(async () => {
+      decBtn.click()
+    })
+    await act(async () => {
+      buttonWithText(host, '切回 2 人份').click()
+    })
+    expect(harness.scrollCalls).toHaveLength(1)
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test('DishDetailPage 430x900 热量遮挡时最小滚动、非份数操作与切菜不触发、桌面端不误滚动（E3）', async () => {
+  const partialDish = makeDish({
+    id: 'dish-e3',
+    title: '葱油鸡',
+    category: '荤菜',
+    photo: 'photo-chicken',
+    ingredients: [
+      { name: '鸡蛋', quantity: 100, unit: '克' },
+      { name: '葱丝', quantity: null, unit: '少许' },
+    ],
+    steps: ['淋热油'],
+  })
+  const otherDish = makeDish({
+    id: 'dish-e3-2',
+    title: '蒜蓉青菜',
+    category: '素菜',
+    ingredients: [{ name: '洋葱', quantity: 150, unit: '克' }],
+    steps: ['清炒'],
+  })
+  const state = makeState({ dishes: [partialDish, otherDish] })
+  mockApp(state, [partialDish.id])
+
+  const mobileHarness = createViewportScrollHarness({
+    width: 430,
+    height: 900,
+    topbarBottom: 65,
+    dockTop: 782,
+    bottomNavTop: 843,
+    initialScrollY: 0,
+    docLayout: {
+      stepperTop: 558,
+      stepperHeight: 44,
+      captionHeight: 24,
+      previewHeight: 68,
+      energyNormalHeight: 120,
+      energyPartialHeight: 196,
+      energyDetailsExtraHeight: 160,
+    },
+  })
+
+  try {
+    const { host, render } = setupMount()
+    await render(
+      <AppShell
+        detailDishId={partialDish.id}
+        activeTab="menu"
+        onNavigate={vi.fn()}
+        floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
+      >
+        <DishDetailPage
+          dishId={partialDish.id}
+          onBack={vi.fn()}
+          onOpenJournalForDish={vi.fn()}
+          onOpenTonight={vi.fn()}
+        />
+      </AppShell>,
+    )
+
+    expect(mobileHarness.scrollCalls).toHaveLength(0)
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="增加份数"]')!.click()
+    })
+
+    expect(mobileHarness.scrollCalls).toHaveLength(1)
+    expect(mobileHarness.scrollCalls[0]).toEqual({ top: 120, behavior: 'auto' })
+    const stepperRect = host.querySelector('.dish-ingredients-head')!.getBoundingClientRect()
+    const energyRect = host.querySelector('.energy-card.is-partial')!.getBoundingClientRect()
+    expect(stepperRect.top).toBeGreaterThanOrEqual(65)
+    expect(energyRect.bottom).toBeLessThanOrEqual(782)
+
+    // 展开「怎么算的」说明不劫持滚动
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.energy-toggle')!.click()
+    })
+    expect(mobileHarness.scrollCalls).toHaveLength(1)
+
+    // 切换菜品不触发滚动
+    await render(
+      <AppShell
+        detailDishId={otherDish.id}
+        activeTab="menu"
+        onNavigate={vi.fn()}
+        floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
+      >
+        <DishDetailPage
+          dishId={otherDish.id}
+          onBack={vi.fn()}
+          onOpenJournalForDish={vi.fn()}
+          onOpenTonight={vi.fn()}
+        />
+      </AppShell>,
+    )
+    expect(mobileHarness.scrollCalls).toHaveLength(1)
+  } finally {
+    mobileHarness.cleanup()
+  }
+
+  // 桌面端（>= 960）无吸顶/吸底遮挡且区域已在视口内时保持静止
+  const desktopHarness = createViewportScrollHarness({
+    width: 1280,
+    height: 900,
+    initialScrollY: 0,
+    docLayout: {
+      stepperTop: 480,
+      stepperHeight: 44,
+      captionHeight: 24,
+      previewHeight: 68,
+      energyNormalHeight: 120,
+      energyPartialHeight: 196,
+      energyDetailsExtraHeight: 160,
+    },
+  })
+
+  try {
+    const { host, render } = setupMount()
+    await render(
+      <AppShell
+        detailDishId={partialDish.id}
+        activeTab="menu"
+        onNavigate={vi.fn()}
+        floatingTray={<MobileOrderTray onOpenOrderSheet={vi.fn()} />}
+      >
+        <DishDetailPage
+          dishId={partialDish.id}
+          onBack={vi.fn()}
+          onOpenJournalForDish={vi.fn()}
+          onOpenTonight={vi.fn()}
+        />
+      </AppShell>,
+    )
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="增加份数"]')!.click()
+    })
+    expect(desktopHarness.scrollCalls).toHaveLength(0)
+  } finally {
+    desktopHarness.cleanup()
+  }
+})

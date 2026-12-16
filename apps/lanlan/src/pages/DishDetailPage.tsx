@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { dishEnergy } from '../../shared/energy'
 import { formatShortChinaDate } from '../lib/date'
+import {
+  computeSafeViewportBounds,
+  computeServingsRevealScrollDelta,
+  type ViewportRect,
+} from '../lib/servingsViewport'
 import {
   buildDishDetailMeta,
   DETAIL_HISTORY_INITIAL,
@@ -44,6 +49,32 @@ type Props = {
   onOpenTonight: () => void
 }
 
+function isActiveViewportOverlay(el: Element, viewportWidth: number): boolean {
+  const style = window.getComputedStyle(el)
+  if (style.display === 'none' || style.visibility === 'hidden') return false
+  if (style.position === 'fixed' || style.position === 'sticky') return true
+  if (style.position !== '') return false
+  return viewportWidth < 960
+}
+
+function measurePrimaryEnergyBottom(container: HTMLElement | null): number | null {
+  if (!container) return null
+  const card = container.querySelector<HTMLElement>('.energy-card') ?? container
+  const cardRect = card.getBoundingClientRect()
+  if (cardRect.height <= 0) return null
+
+  const details = card.querySelector<HTMLElement>('.energy-details')
+  if (details && details.previousElementSibling) {
+    const prevRect = details.previousElementSibling.getBoundingClientRect()
+    if (prevRect.height > 0) {
+      const paddingBottom = Number.parseFloat(window.getComputedStyle(card).paddingBottom) || 12
+      return Math.min(cardRect.bottom, prevRect.bottom + paddingBottom)
+    }
+  }
+
+  return cardRect.bottom
+}
+
 function formatChinaYmd(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
@@ -81,8 +112,16 @@ export function DishDetailPage({
   const [servings, setServings] = useState<number>(() => dish?.servings ?? 2)
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false)
   const [historyVisible, setHistoryVisible] = useState(DETAIL_HISTORY_INITIAL)
+  const [servingsAdjustSeq, setServingsAdjustSeq] = useState(0)
+
+  const pageRef = useRef<HTMLDivElement>(null)
+  const servingsHeadRef = useRef<HTMLDivElement>(null)
+  const servingsNoteRef = useRef<HTMLElement | null>(null)
+  const energySummaryRef = useRef<HTMLDivElement>(null)
+  const pendingServingsRevealRef = useRef(false)
 
   useEffect(() => {
+    pendingServingsRevealRef.current = false
     setServings(dish?.servings ?? 2)
     setArchiveConfirmOpen(false)
     setHistoryVisible(DETAIL_HISTORY_INITIAL)
@@ -96,6 +135,63 @@ export function DishDetailPage({
     () => new Set((state?.dishes ?? []).filter(d => !d.archived).map(d => d.id)),
     [state?.dishes],
   )
+
+  useLayoutEffect(() => {
+    if (servingsAdjustSeq === 0 || !pendingServingsRevealRef.current) return
+    pendingServingsRevealRef.current = false
+
+    if (typeof window === 'undefined' || !servingsHeadRef.current) return
+    const headRect = servingsHeadRef.current.getBoundingClientRect()
+    if (headRect.height <= 0) return
+
+    const noteRect = servingsNoteRef.current?.getBoundingClientRect() ?? null
+    const energyBottom = measurePrimaryEnergyBottom(energySummaryRef.current)
+    const targetBottom = Math.max(
+      headRect.bottom,
+      noteRect && noteRect.height > 0 ? noteRect.bottom : -Infinity,
+      energyBottom ?? -Infinity,
+    )
+
+    const pageRoot = pageRef.current
+    const shellRoot = pageRoot?.closest('.app-shell') ?? document
+    const topObstacles: ViewportRect[] = [
+      pageRoot?.querySelector('.page-topbar'),
+      shellRoot.querySelector('.sync-banner'),
+    ]
+      .filter((el): el is Element => el != null && isActiveViewportOverlay(el, window.innerWidth))
+      .map(el => el.getBoundingClientRect())
+
+    const bottomObstacles: ViewportRect[] = [
+      pageRoot?.querySelector('.dish-detail-dock'),
+      shellRoot.querySelector('.bottom-nav'),
+      shellRoot.querySelector('.floating-tray'),
+    ]
+      .filter((el): el is Element => el != null && isActiveViewportOverlay(el, window.innerWidth))
+      .map(el => el.getBoundingClientRect())
+
+    const { safeTop, safeBottom } = computeSafeViewportBounds(
+      window.innerHeight,
+      topObstacles,
+      bottomObstacles,
+    )
+    const delta = computeServingsRevealScrollDelta({
+      stepperTop: headRect.top,
+      targetBottom,
+      safeTop,
+      safeBottom,
+    })
+    if (delta === 0) return
+
+    const currentScrollY = window.scrollY ?? 0
+    let nextScrollY = Math.max(0, currentScrollY + delta)
+    const scrollHeight = document.documentElement?.scrollHeight ?? 0
+    if (scrollHeight > window.innerHeight) {
+      nextScrollY = Math.min(nextScrollY, scrollHeight - window.innerHeight)
+    }
+    if (Math.abs(nextScrollY - currentScrollY) < 1) return
+
+    window.scrollTo({ top: nextScrollY, behavior: 'auto' })
+  }, [servingsAdjustSeq])
 
   if (!state) return null
 
@@ -158,6 +254,14 @@ export function DishDetailPage({
 
   const hasManualKcal = typeof dish.manualKcal === 'number' && Number.isFinite(dish.manualKcal)
   const maxServings = Math.max(20, dish.servings)
+
+  function handleAdjustServings(nextServings: number) {
+    const clamped = Math.max(1, Math.min(maxServings, nextServings))
+    if (clamped === servings) return
+    pendingServingsRevealRef.current = true
+    setServings(clamped)
+    setServingsAdjustSeq(seq => seq + 1)
+  }
   const rawEnergy = dishEnergy(dish, servings)
   const displayEnergy =
     dish.ingredients.length === 0 && !hasManualKcal
@@ -184,7 +288,7 @@ export function DishDetailPage({
   const historySlice = sliceDishHistory(stats?.history ?? [], historyVisible)
 
   return (
-    <div className="dish-detail-page">
+    <div ref={pageRef} className="dish-detail-page">
       <header className="page-topbar">
         <div className="topbar-row">
           <button
@@ -363,7 +467,7 @@ export function DishDetailPage({
           <>
             {/* 食材表、热量估算与份数换算 */}
             <div>
-              <div className="dish-ingredients-head">
+              <div ref={servingsHeadRef} className="dish-ingredients-head">
                 <h2 className="section-heading" style={{ margin: 0 }}>
                   食材用料
                 </h2>
@@ -378,11 +482,11 @@ export function DishDetailPage({
                       className="btn btn-compact btn-secondary"
                       aria-label="减少份数"
                       disabled={servings <= 1}
-                      onClick={() => setServings(s => Math.max(1, s - 1))}
+                      onClick={() => handleAdjustServings(servings - 1)}
                     >
                       −
                     </button>
-                    <span className="tabular" style={{ fontSize: 14, fontWeight: 600, minWidth: 48, textAlign: 'center' }}>
+                    <span className="tabular" style={{ fontSize: 14, fontWeight: 600, minWidth: 52, textAlign: 'center' }}>
                       {servings} 人份
                     </span>
                     <button
@@ -390,7 +494,7 @@ export function DishDetailPage({
                       className="btn btn-compact btn-secondary"
                       aria-label="增加份数"
                       disabled={servings >= maxServings}
-                      onClick={() => setServings(s => Math.min(maxServings, s + 1))}
+                      onClick={() => handleAdjustServings(servings + 1)}
                     >
                       +
                     </button>
@@ -400,7 +504,13 @@ export function DishDetailPage({
 
               {(dish.ingredients.length > 0 || hasManualKcal) && (
                 servings !== 2 ? (
-                  <div className="dish-servings-note is-preview tabular" role="status">
+                  <div
+                    ref={el => {
+                      servingsNoteRef.current = el
+                    }}
+                    className="dish-servings-note is-preview tabular"
+                    role="status"
+                  >
                     <div className="dish-servings-note-copy">
                       <strong className="dish-servings-note-title">当前按 {servings} 人份预览</strong>
                       <span>点单与采购仍固定按 2 人份</span>
@@ -408,13 +518,18 @@ export function DishDetailPage({
                     <button
                       type="button"
                       className="btn btn-compact btn-secondary dish-servings-reset"
-                      onClick={() => setServings(2)}
+                      onClick={() => handleAdjustServings(2)}
                     >
                       切回 2 人份
                     </button>
                   </div>
                 ) : (
-                  <p className="dish-servings-caption tabular">
+                  <p
+                    ref={el => {
+                      servingsNoteRef.current = el
+                    }}
+                    className="dish-servings-caption tabular"
+                  >
                     仅预览换算，点单与采购固定按 2 人份
                   </p>
                 )
@@ -422,7 +537,7 @@ export function DishDetailPage({
 
               {(dish.ingredients.length > 0 || hasManualKcal) ? (
                 <>
-                  <div style={{ marginBottom: 12 }}>
+                  <div ref={energySummaryRef} className="dish-energy-summary-wrap">
                     <EnergySummary energy={displayEnergy} servings={servings} />
                   </div>
 
