@@ -3,7 +3,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Dish, Meal, State } from '../contract'
-import { CookModePage } from '../src/pages/CookModePage'
+import { CookModePage, formatCookPrepDisplay } from '../src/pages/CookModePage'
 import { useApp } from '../src/state/AppContext'
 
 vi.mock('../src/state/AppContext', () => ({ useApp: vi.fn() }))
@@ -124,4 +124,92 @@ test('做饭模式优先使用确认时的做饭副本，缺副本的旧数据�
   expect(host.textContent).toContain('新步骤一')
   expect(host.textContent).toContain('约 40 分钟')
   expect(host.textContent).not.toContain('旧食材')
+})
+
+test('备料展示真实 ingredient.note，不把只有少许的盐写成待补充或虚构数量', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+  expect(formatCookPrepDisplay({ name: '盐', quantity: null, unit: '待补充', note: '少许' }, 2)).toEqual({
+    amountText: '少许',
+    noteText: null,
+  })
+  expect(formatCookPrepDisplay({ name: '洋葱', quantity: 300, unit: '克', note: '切细丝' }, 4)).toEqual({
+    amountText: '150克',
+    noteText: '切细丝',
+  })
+  expect(formatCookPrepDisplay({ name: '白胡椒', quantity: null, unit: '适量', note: '起锅前撒' }, 2)).toEqual({
+    amountText: '适量',
+    noteText: '起锅前撒',
+  })
+  expect(formatCookPrepDisplay({ name: '花椒', quantity: null, unit: '少许', note: '少许' }, 2)).toEqual({
+    amountText: '少许',
+    noteText: null,
+  })
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  mounted = { root, host }
+
+  const dishWithNotes: Dish = {
+    ...liveDish,
+    servings: 4,
+    ingredients: [
+      { name: '盐', quantity: null, unit: '待补充', note: '少许' },
+      { name: '洋葱', quantity: 300, unit: '克', note: '切细丝' },
+      { name: '白胡椒', quantity: null, unit: '适量', note: '起锅前撒' },
+      { name: '花椒', quantity: null, unit: '少许', note: '少许' },
+    ],
+  }
+
+  const renderWithState = async (meal: Meal, dishes: Dish[]) => {
+    vi.mocked(useApp).mockReturnValue({
+      state: { ...makeState(meal), dishes },
+      dishStats: new Map(),
+      executeCommand: vi.fn(),
+      isCommandBusy: () => false,
+      pushToast: vi.fn(),
+    } as unknown as ReturnType<typeof useApp>)
+    await act(async () => {
+      root.render(createElement(CookModePage, { mealId: meal.id, onBack: vi.fn(), onCompleted: vi.fn() }))
+    })
+  }
+
+  // 1. 确认快照路径
+  await renderWithState(
+    makeMeal({
+      servings: 4,
+      minutes: 15,
+      ingredients: [
+        { name: '盐', quantity: null, unit: '待补充', note: '少许' },
+        { name: '洋葱', quantity: 300, unit: '克', note: '切细丝' },
+        { name: '白胡椒', quantity: null, unit: '适量', note: '起锅前撒' },
+        { name: '花椒', quantity: null, unit: '少许', note: '少许' },
+      ],
+      steps: ['翻炒出锅'],
+    }),
+    [liveDish],
+  )
+  let prepButtons = [...host.querySelectorAll<HTMLButtonElement>('.df-cook-prep-item')]
+  expect(prepButtons).toHaveLength(4)
+  expect(prepButtons[0].textContent).toContain('盐')
+  expect(prepButtons[0].textContent).toContain('少许')
+  expect(prepButtons[0].textContent).not.toContain('待补充')
+  expect(prepButtons[0].textContent).not.toMatch(/\d/)
+  expect(prepButtons[1].textContent).toContain('洋葱')
+  expect(prepButtons[1].textContent).toContain('切细丝')
+  expect(prepButtons[1].textContent).toContain('150克')
+  expect(prepButtons[2].textContent).toContain('白胡椒')
+  expect(prepButtons[2].textContent).toContain('起锅前撒')
+  expect(prepButtons[2].textContent).toContain('适量')
+  expect(prepButtons[3].textContent?.match(/少许/g)).toHaveLength(1)
+
+  // 2. 无快照回退实时菜谱路径
+  await renderWithState(makeMeal(undefined), [dishWithNotes])
+  prepButtons = [...host.querySelectorAll<HTMLButtonElement>('.df-cook-prep-item')]
+  expect(prepButtons[0].textContent).toContain('盐')
+  expect(prepButtons[0].textContent).toContain('少许')
+  expect(prepButtons[0].textContent).not.toContain('待补充')
+  expect(prepButtons[1].textContent).toContain('切细丝')
+  expect(prepButtons[1].textContent).toContain('150克')
 })

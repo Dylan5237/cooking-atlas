@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Ingredient } from '../../contract'
 import { chinaDateOffset, chinaToday, formatShortYmd, formatMealDaySlot, formatMealFullLabel } from '../lib/date'
 import {
   formatIngredientAmount,
@@ -69,6 +70,36 @@ function normalizeCookProgress(raw: unknown): CookProgress {
     ? [...new Set(obj.doneDishes.filter((v): v is string => typeof v === 'string'))]
     : []
   return { doneSteps, doneIngredients, doneDishes }
+}
+
+const UNSPECIFIED_UNITS = new Set(['', '待补充', '待定', '未知'])
+
+export function formatCookPrepDisplay(
+  item: Ingredient,
+  baseServings: number,
+): { amountText: string; noteText: string | null } {
+  const note = (item.note ?? '').trim()
+  const unit = (item.unit ?? '').trim()
+
+  if (item.quantity !== null) {
+    return {
+      amountText: formatIngredientAmount(item, baseServings, 2),
+      noteText: note || null,
+    }
+  }
+
+  if (UNSPECIFIED_UNITS.has(unit) && note) {
+    return {
+      amountText: note,
+      noteText: null,
+    }
+  }
+
+  const amountText = formatIngredientAmount(item, baseServings, 2)
+  return {
+    amountText,
+    noteText: note && note !== amountText ? note : null,
+  }
 }
 
 export function CookModePage({ mealId, onBack, onCompleted }: Props) {
@@ -505,17 +536,20 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
             <div className="df-cook-prep-grid">
               {dish.ingredients.map((item, idx) => {
                 const prepped = doneIngSet.has(idx)
+                const { amountText, noteText } = formatCookPrepDisplay(item, dish.servings)
                 return (
                   <button
                     key={`${item.name}-${idx}`}
                     type="button"
+                    aria-pressed={prepped}
                     className={`df-cook-prep-item ${prepped ? 'done' : ''}`}
                     onClick={() => toggleIngredient(idx)}
                   >
-                    <span>{item.name}</span>
-                    <span className="tabular" style={{ color: 'var(--ink-secondary)' }}>
-                      {formatIngredientAmount(item, dish.servings, 2)}
+                    <span className="df-cook-prep-main">
+                      <span>{item.name}</span>
+                      {noteText && <span className="df-cook-prep-note">{noteText}</span>}
                     </span>
+                    <span className="df-cook-prep-amount tabular">{amountText}</span>
                   </button>
                 )
               })}
