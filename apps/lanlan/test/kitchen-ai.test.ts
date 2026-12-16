@@ -82,6 +82,19 @@ function closeServer(server: http.Server): Promise<void> {
   return new Promise((resolve) => server.close(() => resolve()))
 }
 
+// 本机动态端口范围从 1024 开始。用 0 监听时偶尔得到 fetch 拒绝的端口，
+// 导致请求还没到桥接服务就报 bad port。只在测试内选择高端口并直接绑定。
+async function onTestPort<T>(listen: (port: number) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await listen(20000 + Math.floor(Math.random() * 20000))
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (attempt >= 8 || (code !== 'EADDRINUSE' && code !== 'EACCES')) throw err
+    }
+  }
+}
+
 async function startStub(handler: StubHandler): Promise<Stub> {
   const calls: StubRequest[] = []
   const server = http.createServer((req, res) => {
@@ -110,10 +123,13 @@ async function startStub(handler: StubHandler): Promise<Stub> {
       }
     })
   })
-  await new Promise<void>((resolve, reject) => {
+  await onTestPort(port => new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve())
-  })
+    server.listen(port, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  }))
   const port = (server.address() as AddressInfo).port
   const stub: Stub = {
     port,
@@ -129,12 +145,12 @@ async function startStub(handler: StubHandler): Promise<Stub> {
 type BridgeOverrides = Partial<Omit<StartKitchenAiOptions, 'linkKey' | 'localKey'>>
 
 async function startBridge(overrides: BridgeOverrides = {}): Promise<RunningKitchenAi> {
-  const bridge = await startKitchenAiServer({
+  const bridge = await onTestPort(port => startKitchenAiServer({
     linkKey: LINK_KEY,
     localKey: LOCAL_KEY,
-    port: 0,
+    port,
     ...overrides,
-  })
+  }))
   cleanups.push(() => bridge.close())
   return bridge
 }
