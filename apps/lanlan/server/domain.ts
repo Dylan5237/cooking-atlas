@@ -34,8 +34,7 @@ const ACTIVE_MEAL_STATUSES = new Set<Meal['status']>(['requested', 'accepted', '
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 const PHOTO_PATTERN = /^[A-Za-z0-9._-]{1,128}$/
 const TWO_PEOPLE = 2
-const PLACEHOLDER_UNITS = ['待补充', '少许', '适量', '少量', '若干', '待定', '未知']
-const PLACEHOLDER_UNIT_SET = new Set(PLACEHOLDER_UNITS)
+const PLACEHOLDER_UNITS = new Set(['待补充', '少许', '适量', '少量', '若干', '待定', '未知'])
 const UNIT_ALIAS_GROUPS: string[][] = [
   ['g', '克'],
   ['公斤', 'kg', '千克'],
@@ -343,82 +342,37 @@ function formatItemDisplay(quantity: number | null, unit: string, uncertain: boo
   return uncertain ? `至少 ${text} · 另有用量待核对` : text
 }
 
-function normalizeUnit(unit: string): string {
-  return unit.trim().toLowerCase()
+function canonicalMatchUnit(value: string): string {
+  const unit = value.trim().toLowerCase()
+  return UNIT_ALIAS_GROUPS.find(group => group.includes(unit))?.[0] ?? unit
 }
 
-function aliasGroupForUnit(unit: string): string[] | undefined {
-  const normalized = normalizeUnit(unit)
-  return UNIT_ALIAS_GROUPS.find(group => group.includes(normalized))
-}
-
-function canonicalMatchUnit(unit: string): string {
-  const normalized = normalizeUnit(unit)
-  return aliasGroupForUnit(unit)?.[0] ?? normalized
-}
-
-function isPlaceholderUnit(unit: string): boolean {
-  return PLACEHOLDER_UNIT_SET.has(unit.trim())
-}
-
-type RawShoppingGroup = {
-  name: string
-  unit: string
-  quantity: number | null
-  dishIds: string[]
-  notes: string[]
-  unknownCount: number
-  placeholder: boolean
-  order: number
-}
-
-type ShoppingGroup = {
-  name: string
-  unit: string
-  quantity: number | null
-  dishIds: string[]
-  note?: string
-  unknownCount: number
-  order: number
-}
-
-function combineShoppingGroups(groups: RawShoppingGroup[], unit: string): ShoppingGroup {
-  const ordered = [...groups].sort((a, b) => a.order - b.order)
-  const quantities = ordered.flatMap(group => group.quantity === null ? [] : [group.quantity])
-  const dishIds: string[] = []
-  for (const group of ordered) {
-    for (const id of group.dishIds) {
-      if (!dishIds.includes(id)) dishIds.push(id)
+// 只调整传给采购引擎的单位。份数换算、加总、来源顺序、常备提示仍由共用引擎处理。
+function shoppingUnitResolver(dishes: Dish[]) {
+  const units = new Map<string, { explicit: Map<string, string>; unknown: Set<string> }>()
+  const isPlaceholder = (ing: Ingredient) =>
+    ing.quantity === null && PLACEHOLDER_UNITS.has(ing.unit)
+  for (const dish of dishes) {
+    for (const ing of dish.ingredients) {
+      const name = ing.name.trim().toLowerCase()
+      if (!units.has(name)) units.set(name, { explicit: new Map(), unknown: new Set() })
+      const group = units.get(name)!
+      if (isPlaceholder(ing)) {
+        group.unknown.add(ing.unit)
+      } else {
+        const key = canonicalMatchUnit(ing.unit)
+        const existing = group.explicit.get(key)
+        group.explicit.set(key, existing && existing !== ing.unit ? key : ing.unit)
+      }
     }
   }
-  const notes = [...new Set(ordered.flatMap(group => group.notes))].sort()
-  const combined: ShoppingGroup = {
-    name: ordered[0].name,
-    unit,
-    quantity: quantities.length ? quantities.reduce((sum, value) => sum + value, 0) : null,
-    dishIds,
-    unknownCount: ordered.reduce((sum, group) => sum + group.unknownCount, 0),
-    order: ordered[0].order,
+  return (ing: Ingredient): string => {
+    const group = units.get(ing.name.trim().toLowerCase())!
+    if (!isPlaceholder(ing)) return group.explicit.get(canonicalMatchUnit(ing.unit))!
+    // 只有一种明确单位时才合并未知用量。克与个并存时，保留独立的待核对项。
+    if (group.explicit.size === 1) return [...group.explicit.values()][0]
+    return group.unknown.size > 1 ? '待补充' : ing.unit
   }
-  if (notes.length) combined.note = notes[0]
-  return combined
-}
-
-function pickMergedUnit(groups: RawShoppingGroup[]): string {
-  if (groups.length === 1) return groups[0].unit
-  const aliasGroup = aliasGroupForUnit(groups[0].unit)
-  if (aliasGroup) {
-    const present = new Set(groups.map(group => normalizeUnit(group.unit)))
-    const alias = aliasGroup.find(unit => present.has(unit))
-    if (alias) return alias
-  }
-  return groups[0].unit
-}
-
-function pickPlaceholderUnit(groups: RawShoppingGroup[]): string {
-  if (groups.length === 1) return groups[0].unit
-  const present = new Set(groups.map(group => normalizeUnit(group.unit)))
-  return PLACEHOLDER_UNITS.find(unit => present.has(unit)) ?? groups[0].unit
 }
 
 function generateShoppingItems(
@@ -427,14 +381,15 @@ function generateShoppingItems(
   dishes: Dish[],
   now: string,
 ): FreshShoppingItem[] {
+  const unitFor = shoppingUnitResolver(dishes)
   const unknownCounts = new Map<string, number>()
-  for (const dish of dishes) {
-    for (const ing of dish.ingredients) {
-      if (ing.quantity === null && !isPlainCookingWater(ing.name)) {
-        const key = engineKey(ing.name, ing.unit)
-        unknownCounts.set(key, (unknownCounts.get(key) ?? 0) + 1)
-      }
-    }
+  const notes = new Map<string, string>()
+  const prepare = (ing: Ingredient) => {
+    const unit = unitFor(ing)
+    const key = engineKey(ing.name, unit)
+    if (ing.quantity === null) unknownCounts.set(key, (unknownCounts.get(key) ?? 0) + 1)
+    if (ing.note && !notes.has(key)) notes.set(key, ing.note)
+    return unit === ing.unit ? ing : { ...ing, unit }
   }
   const list = buildShoppingList({
     id: meal.id,
@@ -449,84 +404,29 @@ function generateShoppingItems(
       servings: dish.servings,
       plannedServings: TWO_PEOPLE,
       source: 'library' as const,
-      snapshotIngredients: dish.ingredients,
+      snapshotIngredients: dish.ingredients.map(prepare),
     })),
     createdAt: meal.createdAt,
     confirmedAt: now,
   }, { pantryItems: store.pantry })
 
-  const rawItems: RawShoppingGroup[] = list.items.map((item, index) => ({
-    name: item.name,
-    unit: item.unit,
-    quantity: item.quantity,
-    dishIds: [...item.sourceRecipeIds],
-    notes: item.note ? [item.note] : [],
-    unknownCount: unknownCounts.get(engineKey(item.name, item.unit)) ?? 0,
-    placeholder: item.quantity === null && isPlaceholderUnit(item.unit),
-    order: index,
-  }))
-  const buckets = new Map<string, RawShoppingGroup[]>()
-  for (const raw of rawItems) {
-    const key = normalizeItemKey(raw.name)
-    const bucket = buckets.get(key)
-    if (bucket) bucket.push(raw)
-    else buckets.set(key, [raw])
-  }
-
-  const results: (ShoppingGroup & { displayQuantity: string; uncertain: boolean })[] = []
-  const pushGroup = (group: ShoppingGroup, displayQuantity: string, uncertain: boolean) => {
-    results.push({ ...group, displayQuantity, uncertain })
-  }
-  for (const bucket of buckets.values()) {
-    const explicit = bucket.filter(raw => !raw.placeholder)
-    const placeholders = bucket.filter(raw => raw.placeholder)
-    const explicitBuckets = new Map<string, RawShoppingGroup[]>()
-    for (const raw of explicit) {
-      const aliasGroup = aliasGroupForUnit(raw.unit)
-      const unitKey = aliasGroup ? `alias:${aliasGroup[0]}` : `unit:${normalizeUnit(raw.unit)}`
-      const existing = explicitBuckets.get(unitKey)
-      if (existing) existing.push(raw)
-      else explicitBuckets.set(unitKey, [raw])
-    }
-    const explicitGroups = [...explicitBuckets.values()].map(entries => {
-      const unit = pickMergedUnit(entries)
-      return { group: combineShoppingGroups(entries, unit), raw: entries }
-    })
-
-    if (explicitGroups.length === 1 && placeholders.length > 0) {
-      const target = explicitGroups[0]
-      const group = combineShoppingGroups([...target.raw, ...placeholders], target.group.unit)
-      pushGroup(group, formatItemDisplay(group.quantity, group.unit, true), true)
-      continue
-    }
-    for (const entry of explicitGroups) {
-      const group = entry.group
-      const uncertain = group.unknownCount > 0
-      pushGroup(group, formatItemDisplay(group.quantity, group.unit, uncertain), uncertain)
-    }
-    if (placeholders.length > 0) {
-      const unit = pickPlaceholderUnit(placeholders)
-      const group = combineShoppingGroups(placeholders, unit)
-      group.quantity = null
-      const distinctUnits = new Set(placeholders.map(raw => normalizeUnit(raw.unit))).size
-      pushGroup(group, distinctUnits > 1 ? '用量待核对' : formatItemDisplay(null, unit, true), true)
-    }
-  }
-  results.sort((a, b) => a.order - b.order)
-  const dishOrder = new Map(dishes.map((dish, index) => [dish.id, index]))
-  return results.map(group => {
+  return list.items.map(item => {
+    const key = engineKey(item.name, item.unit)
+    const unknownCount = unknownCounts.get(key) ?? 0
+    const uncertain = unknownCount > 0
     const generated: FreshShoppingItem = {
       id: uid(),
-      name: group.name,
-      displayQuantity: group.displayQuantity,
-      status: 'needed',
-      dishIds: [...group.dishIds].sort((a, b) => (dishOrder.get(a) ?? 0) - (dishOrder.get(b) ?? 0)),
-      unit: group.unit,
-      quantity: group.quantity,
-      uncertain: group.uncertain,
+      name: item.name,
+      displayQuantity: formatItemDisplay(item.quantity, item.unit, uncertain),
+      status: item.status,
+      dishIds: [...item.sourceRecipeIds],
+      unit: item.unit,
+      quantity: item.quantity,
+      uncertain,
     }
-    if (group.unknownCount > 0) generated.unknownCount = group.unknownCount
-    if (group.note) generated.note = group.note
+    if (unknownCount) generated.unknownCount = unknownCount
+    const note = item.note ?? notes.get(key)
+    if (note) generated.note = note
     return generated
   })
 }
