@@ -94,6 +94,18 @@ function expectDomainFail(fn: () => void, statusCode: number, code: string): voi
 }
 
 describe('食材热量：质量单位、零热量与不可推断项', () => {
+  it('只按明确的鱼肉净重计入，不将整鱼当成去骨肉', () => {
+    expect(foodEnergy['大葱']).toEqual({ fdcId: 170007, kcal: 34 })
+    expect(foodEnergy['淡水鲈鱼肉']).toEqual({ fdcId: 174184, kcal: 114 })
+    const fish = { name: '鲈鱼', quantity: 360, unit: '克' }
+    const onion = { name: '大葱', quantity: 15, unit: '克' }
+    const partial = dishEnergy({ title: '清蒸鲈鱼', ingredients: [fish, onion] })
+    expect(partial.missing).toEqual(['鲈鱼'])
+    expect(partial.kcal).toBeCloseTo(5.1)
+    expect(ingredientEnergy({ ...fish, name: '淡水鲈鱼肉', quantity: 200 })).toBe(228)
+    expect(ingredientEnergy({ ...fish, name: '海鲈鱼肉', quantity: 200 })).toBe(194)
+  })
+
   it('只按已知质量单位换算，去空格并完全匹配', () => {
     const onion = kcalOf('洋葱')
     const cases: [number, string, number][] = [
