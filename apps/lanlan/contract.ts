@@ -81,7 +81,7 @@ export type Mutation = { requestId: string; revision: number; command: Command }
 export type AiInput =
   | { task: 'draft'; text?: string; photo?: string; consent: boolean }
   | { task: 'recommend'; text: string; maxMinutes?: number; excludeIds?: string[];
-      keepIds?: string[]; consent: boolean; useHistory?: boolean }
+      keepIds?: string[]; consent: boolean; useHistory?: boolean; swapOne?: boolean }
 export type AiResult = {
   source: 'ai' | 'local'
   message: string

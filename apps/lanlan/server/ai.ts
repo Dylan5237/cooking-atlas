@@ -267,6 +267,9 @@ function parseRecommendInput(raw: Record<string, unknown>) {
   if (raw.useHistory !== undefined && typeof raw.useHistory !== 'boolean') {
     fail(400, 'INVALID_INPUT', 'useHistory 必须是布尔值')
   }
+  if (raw.swapOne !== undefined && typeof raw.swapOne !== 'boolean') {
+    fail(400, 'INVALID_INPUT', 'swapOne 必须是布尔值')
+  }
   return {
     consent,
     text,
@@ -274,6 +277,7 @@ function parseRecommendInput(raw: Record<string, unknown>) {
     excludeIds: readIdList(raw.excludeIds, 'excludeIds'),
     keepIds: readIdList(raw.keepIds, 'keepIds'),
     useHistory: raw.useHistory === true,
+    swapOne: raw.swapOne === true,
   }
 }
 
@@ -1020,6 +1024,7 @@ function solveLocalPlan(
   excluded: Set<string>,
   keepIds: string[],
   history: HistoryData | null,
+  swapOne = false,
 ): LocalPlan {
   const notes: string[] = []
   const kept: Dish[] = []
@@ -1115,8 +1120,10 @@ function solveLocalPlan(
   const blockedByKept = c.maxMinutes !== null && (keptOver || keptHasUnknown)
   if (!blockedByKept) {
     const target = targetDishCount(c.servings)
+    const newLimit = swapOne ? 1 : Number.POSITIVE_INFINITY
+    let added = 0
     let nonStapleCount = picked.filter(dish => !isStapleDish(dish)).length
-    while (remaining.size && nonStapleCount < target) {
+    while (remaining.size && nonStapleCount < target && added < newLimit) {
       let best: { dish: Dish; score: number } | null = null
       let sawTooLong = false
       for (const dish of remaining.values()) {
@@ -1143,6 +1150,7 @@ function solveLocalPlan(
       picked.push(dish)
       pickedIds.add(dish.id)
       total += minutesOf(dish) ?? 0
+      added += 1
       nonStapleCount += 1
       if (isStapleDish(dish)) hasStaple = true
       remaining.delete(dish.id)
@@ -1151,7 +1159,7 @@ function solveLocalPlan(
         if (dishMatchesPantry(dish, entry)) coveredMentioned.add(entry.normalized)
       }
     }
-    if (!hasStaple) {
+    if (!hasStaple && added < newLimit) {
       const staples = [...remaining.values()]
         .filter(isStapleDish)
         .sort((a, b) => (baseScores.get(b.id) ?? 0) - (baseScores.get(a.id) ?? 0))
@@ -1309,7 +1317,15 @@ async function runRecommend(store: Restaurant, member: Person, raw: Record<strin
     : { favorites: [], recent: [], liked: new Set<string>(), disliked: new Set<string>(), categories: [], hasData: false }
 
   const pantry = buildPantry(store, input.text, c.avoidTerms)
-  const plan = solveLocalPlan(activeById, pantry, c, excluded, input.keepIds, input.useHistory ? historyData : null)
+  const plan = solveLocalPlan(
+    activeById,
+    pantry,
+    c,
+    excluded,
+    input.keepIds,
+    input.useHistory ? historyData : null,
+    input.swapOne,
+  )
 
   const env = readEnv()
   const hasExternal = Boolean(env.url && env.key && env.model)
@@ -1348,10 +1364,12 @@ async function runRecommend(store: Restaurant, member: Person, raw: Record<strin
     const keptHasStaple = plan.kept.some(isStapleDish)
     const aiCandidates = keptHasStaple ? plan.candidates.filter(dish => !isStapleDish(dish)) : plan.candidates
     const keptNonStaple = plan.kept.filter(dish => !isStapleDish(dish)).length
-    const maxPicks = Math.max(
-      1,
-      Math.min(6, targetDishCount(c.servings) - keptNonStaple + (keptHasStaple ? 0 : 1)),
-    )
+    const maxPicks = input.swapOne
+      ? 1
+      : Math.max(
+        1,
+        Math.min(6, targetDishCount(c.servings) - keptNonStaple + (keptHasStaple ? 0 : 1)),
+      )
     const messages = buildRecommendMessages(c, input.text, aiCandidates, {
       maxPicks,
       pantry: c.usePantry ? pantry : undefined,

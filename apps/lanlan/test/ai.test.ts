@@ -217,6 +217,8 @@ describe('AI 能力声明与输入权限', () => {
       .rejects.toMatchObject({ statusCode: 400 })
     await expect(assist(store, CHEF, { task: 'recommend', text: '', useHistory: 'yes', consent: false }, noPhoto))
       .rejects.toMatchObject({ statusCode: 400 })
+    await expect(assist(store, CHEF, { task: 'recommend', text: '', swapOne: 'yes', consent: false }, noPhoto))
+      .rejects.toMatchObject({ statusCode: 400 })
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -1464,7 +1466,75 @@ describe('走查回归：配餐真实性与多样性', () => {
   })
 })
 
-describe('手头/厨房食材与常备清单上限', () => {
+describe('换一道 swapOne、手头食材与偏好外发边界', () => {
+  it('swapOne 本地只保留 keepIds 并最多新增 1 道，说明合计与最终列表一致，未授权不外发', async () => {
+    configureAi()
+    const deniedFetch = vi.fn()
+    vi.stubGlobal('fetch', deniedFetch)
+    const store = makeStore()
+    const request = {
+      task: 'recommend' as const,
+      text: '换一道，一个半小时内，少油',
+      keepIds: ['d-tomato-egg', 'd-cucumber'],
+      excludeIds: ['d-fish'],
+      swapOne: true,
+    }
+    const result = await assist(store, CHEF, { ...request, consent: false }, noPhoto)
+    expect(deniedFetch).not.toHaveBeenCalled()
+    expect(result.source).toBe('local')
+    expect(result.message).toContain('未获得外发授权')
+    const byId = new Map(store.dishes.map(dish => [dish.id, dish]))
+    expect(result.dishIds!.slice(0, 2)).toEqual(['d-tomato-egg', 'd-cucumber'])
+    const added = result.dishIds!.filter(id => !['d-tomato-egg', 'd-cucumber'].includes(id))
+    expect(added.length).toBe(1)
+    expect(added).not.toContain('d-fish')
+    expect(added).not.toContain('d-archived')
+    const total = result.dishIds!.reduce((sum, id) => sum + byId.get(id)!.minutes!, 0)
+    expect(total).toBeLessThanOrEqual(90)
+    expect(result.message).toContain(`整桌合计约 ${total} 分钟`)
+
+    // 非 swapOne 保持原多道搭配，兼容旧请求
+    const multi = await assist(store, CHEF, { ...request, swapOne: undefined, consent: false }, noPhoto)
+    expect(multi.dishIds!.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('swapOne 外部模型最多采纳 1 道新菜，异常回退本地也同样受限', async () => {
+    configureAi()
+    const store = makeStore()
+    const request = {
+      task: 'recommend' as const,
+      text: '换一道，一个半小时内',
+      keepIds: ['d-tomato-egg', 'd-cucumber'],
+      excludeIds: ['d-fish'],
+      consent: true,
+      swapOne: true,
+    }
+    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [1, 2, 3], suggestion: '' }))
+    const result = await assist(store, CHEF, request, noPhoto)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(recommendPayload(fetchMock).maxPicks).toBe(1)
+    expect(result.source).toBe('ai')
+    expect(result.dishIds!.slice(0, 2)).toEqual(['d-tomato-egg', 'd-cucumber'])
+    const added = result.dishIds!.filter(id => !['d-tomato-egg', 'd-cucumber'].includes(id))
+    expect(added.length).toBe(1)
+    expect(added).not.toContain('d-fish')
+    expect(added).not.toContain('d-archived')
+    expect(result.message).toContain('已忽略不合规')
+    const byId = new Map(store.dishes.map(dish => [dish.id, dish]))
+    const total = result.dishIds!.reduce((sum, id) => sum + byId.get(id)!.minutes!, 0)
+    expect(result.message).toContain(`整桌合计约 ${total} 分钟`)
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('bad', { status: 500 })))
+    const fallback = await assist(store, CHEF, request, noPhoto)
+    expect(fallback.source).toBe('local')
+    expect(fallback.message).toContain('服务返回异常')
+    expect(fallback.dishIds!.slice(0, 2)).toEqual(['d-tomato-egg', 'd-cucumber'])
+    const fallbackAdded = fallback.dishIds!.filter(id => !['d-tomato-egg', 'd-cucumber'].includes(id))
+    expect(fallbackAdded.length).toBe(1)
+    const fallbackTotal = fallback.dishIds!.reduce((sum, id) => sum + byId.get(id)!.minutes!, 0)
+    expect(fallback.message).toContain(`整桌合计约 ${fallbackTotal} 分钟`)
+  })
+
   it('手头/厨房有食材启用本次加权，常备满 50 项也不挤掉本次明确食材', async () => {
     const fullPantry = Array.from({ length: 50 }, (_, index) => `常备食材${index + 1}`)
     const store = makeStore({
@@ -1494,5 +1564,44 @@ describe('手头/厨房食材与常备清单上限', () => {
     const plainFetch = mockFetch(() => aiResponse({ dishIndexes: [], suggestion: '灵感' }))
     await assist(store, CHEF, { task: 'recommend', text: '2个人，十分钟内', consent: true }, noPhoto)
     expect(recommendPayload(plainFetch).pantry).toBeUndefined()
+  })
+
+  it('未勾选 useHistory 时外发不含任何偏好字段或记录', async () => {
+    configureAi()
+    const meals = [
+      completedMeal(
+        'm-pref',
+        ['d-tomato-egg'],
+        CHEF.id,
+        [memory('d-tomato-egg', CHEF.id, '只有我知道的偏好原文', 5, true)],
+        NOW,
+      ),
+    ]
+    const store = makeStore({
+      meals,
+      favorites: { [CHEF.id]: ['d-shrimp'], [TASTER.id]: ['d-cucumber'] },
+    })
+    for (const useHistory of [undefined, false]) {
+      const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [], suggestion: '灵感' }))
+      const result = await assist(
+        store,
+        CHEF,
+        {
+          task: 'recommend',
+          text: '2个人，半小时内',
+          consent: true,
+          ...(useHistory === undefined ? {} : { useHistory }),
+        },
+        noPhoto,
+      )
+      const payload = recommendPayload(fetchMock)
+      expect(payload.preferCategories).toBeUndefined()
+      const bodyText = JSON.stringify(requestBody(fetchMock))
+      expect(bodyText).not.toContain('只有我知道的偏好原文')
+      expect(bodyText).not.toContain('d-shrimp')
+      expect(bodyText).not.toContain('d-tomato-egg')
+      expect(result.message).not.toContain('偏好')
+      expect(result.message).not.toContain('收藏')
+    }
   })
 })
