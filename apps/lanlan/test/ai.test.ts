@@ -511,6 +511,32 @@ describe('菜谱草稿整理', () => {
     ])
   })
 
+  it('保留半颗、两瓣等明确用量，不能把另一种肉的克数或操作时长移到食材上', async () => {
+    configureAi()
+    const text = '洋葱炒瘦肉\n食材：半颗洋葱、蒜两瓣、瘦肉150克、盐适量'
+    const expected = [
+      { name: '洋葱', quantity: 0.5, unit: '颗' },
+      { name: '蒜', quantity: 2, unit: '瓣' },
+      { name: '瘦肉', quantity: 150, unit: '克' },
+      { name: '盐', quantity: null, unit: '适量' },
+    ]
+    const local = await assist(makeStore(), CHEF, { task: 'draft', text, consent: false }, noPhoto)
+    expect(local.draft?.ingredients).toEqual(expected)
+    mockFetch(() => aiResponse({
+      title: '洋葱炒瘦肉',
+      ingredients: [...expected, { name: '五花肉' }, { name: '鸡蛋' }].map(({ name }) =>
+        ({ name, quantity: 99, unit: '克' })),
+    }))
+    const result = await assist(makeStore(), CHEF, {
+      task: 'draft', text: text + '。另煮鸡蛋10分钟。', consent: true,
+    }, noPhoto)
+    expect(result.draft?.ingredients).toEqual([
+      ...expected,
+      { name: '五花肉', quantity: null, unit: '待补充' },
+      { name: '鸡蛋', quantity: null, unit: '待补充' },
+    ])
+  })
+
   it('模型草稿清洗后满足领域可保存边界且忽略伪造历史/库存字段', async () => {
     configureAi()
     mockFetch(() =>

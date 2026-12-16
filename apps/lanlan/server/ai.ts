@@ -297,6 +297,7 @@ const DRAFT_SYSTEM_PROMPT = [
 
 const WEIGHT_UNITS = /^(g|克|kg|千克|公斤|斤|两|ml|毫升|l|升|oz|磅)$/i
 const AMOUNT_UNITS = 'kg|g|ml|l|克|千克|公斤|斤|两|毫升|升|个|颗|根|条|片|块|瓣|把|碗|杯|勺|只|棵|头|朵|袋|包|盒|瓶|罐|撮|份'
+const STATED_MEASURE = `(\\d+(?:\\.\\d+)?|半|[一二两三四五六七八九十]{1,3})\\s*(${AMOUNT_UNITS})`
 const STATED_AMOUNT_WORDS = '适量|少许|少量|一点|若干'
 
 function escapeRegExp(value: string): string {
@@ -309,25 +310,14 @@ type StatedAmount = { quantity: number | null; unit: string }
 function findStatedAmount(text: string, name: string): StatedAmount | undefined {
   const target = normalizeText(oneLine(name))
   if (!text.trim() || !target) return undefined
-  const group = PANTRY_ALIAS_GROUPS.find(list => list.some(alias => normalizeText(alias) === target))
-  const names = [...(group ?? [name])].sort((a, b) => normalizeText(b).length - normalizeText(a).length)
+  // 推荐时的近似食材不能用于转移用量，例如五花肉和瘦肉可能同时出现。
+  const token = escapeRegExp(target)
   const haystack = normalizeText(text)
-  for (const alias of names) {
-    const token = escapeRegExp(normalizeText(alias))
-    if (!token) continue
-    const word = haystack.match(new RegExp(`${token}\\s*[:：]?\\s*(${STATED_AMOUNT_WORDS})`))
-    if (word) return { quantity: null, unit: word[1] }
-    const after = haystack.match(new RegExp(`${token}\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(${AMOUNT_UNITS})?`, 'i'))
-    const before = after ? null : haystack.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(${AMOUNT_UNITS})?\\s*${token}`, 'i'))
-    const match = after || before
-    if (!match) continue
-    const quantity = Number(match[1])
-    if (Number.isFinite(quantity) && quantity > 0 && quantity <= 100_000) {
-      const unit = match[2] || '待补充'
-      return { quantity, unit }
-    }
-  }
-  return undefined
+  const word = haystack.match(new RegExp(`${token}\\s*[:：]?\\s*(${STATED_AMOUNT_WORDS})`))
+  if (word) return { quantity: null, unit: word[1] }
+  const match = haystack.match(new RegExp(`${token}\\s*[:：]?\\s*${STATED_MEASURE}`, 'i'))
+    ?? haystack.match(new RegExp(`${STATED_MEASURE}\\s*${token}`, 'i'))
+  return match ? { quantity: parseMeasureNumber(match[1]), unit: match[2] } : undefined
 }
 
 function sanitizeIngredients(raw: unknown, text: string): Ingredient[] {
@@ -425,14 +415,16 @@ function buildDraftMessages(text: string, photo: Buffer | undefined): unknown[] 
 
 const AMOUNT_WORD_RE = /^(适量|少许|少量|一点|若干)$/
 
+function parseMeasureNumber(value: string): number | null {
+  const quantity = value === '半' ? 0.5 : /^\d/.test(value) ? Number(value) : parseChineseNumber(value)
+  return quantity !== null && quantity > 0 && quantity <= 100_000 ? quantity : null
+}
+
 function parseAmount(raw: string): { quantity: number | null; unit: string } {
   const trimmed = raw.trim()
-  const match = trimmed.match(/^(\d+(?:\.\d+)?)\s*([一-龥A-Za-z]{0,4})$/)
+  const match = trimmed.match(new RegExp(`^${STATED_MEASURE}$`, 'i'))
   if (match) {
-    const quantity = Number(match[1])
-    if (Number.isFinite(quantity) && quantity > 0) {
-      return { quantity, unit: match[2] || '待补充' }
-    }
+    return { quantity: parseMeasureNumber(match[1]), unit: match[2] }
   }
   if (AMOUNT_WORD_RE.test(trimmed)) return { quantity: null, unit: trimmed }
   return { quantity: null, unit: '待补充' }
@@ -446,7 +438,7 @@ function looksLikeIngredientWithAmount(line: string): boolean {
   const body = stripListMarker(line).replace(/[，,；;。]+$/, '').trim()
   if (!body || body.length > 60) return false
   if (/[:：]/.test(body)) return true
-  return /(?:\d+(?:\.\d+)?\s*[一-龥A-Za-z]{0,4}|适量|少许|少量|一点|若干)$/.test(body)
+  return new RegExp(`(?:^${STATED_MEASURE}|${STATED_MEASURE}$|(?:${STATED_AMOUNT_WORDS})$)`, 'i').test(body)
 }
 
 function parseIngredientLine(rawLine: string, allowBare: boolean): Ingredient | null {
@@ -459,12 +451,14 @@ function parseIngredientLine(rawLine: string, allowBare: boolean): Ingredient | 
     name = colon[1]
     amount = colon[2]
   } else {
-    const spaced = line.match(/^(.{1,40}?)\s+(\d+(?:\.\d+)?\s*[一-龥A-Za-z]{0,4}|适量|少许|少量|一点|若干)$/)
-    const attached = spaced ? null : line.match(/^([^\d\s]{1,40}?)(\d+(?:\.\d+)?\s*[一-龥A-Za-z]{0,3}|适量|少许|少量|一点|若干)$/)
-    const match = spaced || attached
+    const match = line.match(new RegExp(`^(.{1,40}?)\\s*(${STATED_MEASURE}|${STATED_AMOUNT_WORDS})$`, 'i'))
+    const prefix = match ? null : line.match(new RegExp(`^(${STATED_MEASURE})\\s*(.{1,40})$`, 'i'))
     if (match) {
       name = match[1]
       amount = match[2]
+    } else if (prefix) {
+      amount = prefix[1]
+      name = prefix[4]
     } else if (allowBare && /^[一-龥A-Za-z][一-龥A-Za-z0-9（）()·\-_/ ]{0,39}$/.test(line)) {
       name = line
     } else {
