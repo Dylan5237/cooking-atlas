@@ -792,7 +792,7 @@ function parseConstraints(text: string): RecommendConstraints {
 
   let avoidSpicy = /不吃辣|不要辣|不能吃辣|忌辣|少辣|免辣|不辣/.test(working)
   const avoidTerms: string[] = []
-  const avoidPattern = /(?:不吃|不要|不能吃|别放|不放|忌口?)\s*([一-龥A-Za-z]{1,10})/g
+  const avoidPattern = /(?:不想吃|不吃|不要|不能吃|别放|不放|忌口?)\s*([一-龥A-Za-z、]{1,40})/g
   let avoidMatch: RegExpExecArray | null
   while ((avoidMatch = avoidPattern.exec(working))) {
     const raw = avoidMatch[1]
@@ -918,6 +918,11 @@ function satisfiesHard(dish: Dish, c: RecommendConstraints): boolean {
   const search = dishSearchText(dish)
   if (c.avoidSpicy && SPICY_RE.test(search)) return false
   if (c.avoidTerms.some(term => search.includes(term))) return false
+  // 用户说青瓜，菜谱可能写黄瓜。仅用完整食材名匹配别名，避免把洋葱当作葱。
+  if (c.avoidTerms.length) {
+    const names = ingredientNames(dish).map(normalizeName)
+    if (c.avoidTerms.some(term => aliasGroupFor(term)?.some(name => names.includes(name)))) return false
+  }
   return true
 }
 
@@ -982,7 +987,8 @@ function extractMentionedPantry(text: string, avoidTerms: string[]): Array<{ ori
     for (const part of match[1].split(/以及|还有|和|、|与|跟|及|，|,|\s+/)) {
       let token = part.trim().replace(/^(?:还有|还|有|剩下?)\s*/, '')
       for (let i = 0; i < 2; i++) {
-        token = token.replace(/^(?:一些|一点|半|几|[一二两三四五六七八九十\d]+)(?:[颗根个块片把碗杯勺斤克条只棵瓣头朵袋包盒瓶罐撮])?/, '')
+        // 五花肉、三文鱼和八角的首字属于食材名。数字只有跟着量词时才能剥离。
+        token = token.replace(/^(?:一些|一点|(?:半|几|[一二两三四五六七八九十\d]+)(?:千克|公斤|[颗根个块片把碗杯勺斤克条只棵瓣头朵袋包盒瓶罐撮]))/, '')
       }
       token = token.replace(/[的了]$/, '').trim()
       if (!token || token.length > 12) continue
@@ -1019,11 +1025,6 @@ function buildPantry(store: Restaurant, text = '', avoidTerms: string[] = []): P
   }
   for (const item of stored) if (typeof item === 'string') add(item, false)
   for (const entry of extractMentionedPantry(text, avoidTerms)) {
-    if (out.some(existing => existing.normalized.length >= 2 && entry.normalized.includes(existing.normalized))) {
-      const existing = out.find(item => item.normalized.length >= 2 && entry.normalized.includes(item.normalized))
-      if (existing) existing.mentioned = true
-      continue
-    }
     add(entry.original, true)
   }
   return out
@@ -1033,13 +1034,7 @@ function pantryMatchesIngredient(pantry: PantryEntry, ingredientName: string): b
   const ing = normalizeName(ingredientName)
   if (!ing) return false
   if (ing === pantry.normalized) return true
-  const group = aliasGroupFor(pantry.normalized)
-  const ingGroup = aliasGroupFor(ing)
-  if (group && ingGroup && group === ingGroup) return true
-  if (group && group.some(alias => normalizeName(alias) === ing)) return true
-  if (pantry.normalized.length >= 2 && ing.includes(pantry.normalized)) return true
-  if (ing.length >= 2 && pantry.normalized.includes(ing)) return true
-  return false
+  return aliasGroupFor(pantry.normalized)?.includes(ing) ?? false
 }
 
 function dishMatchesPantry(dish: Dish, pantry: PantryEntry): boolean {

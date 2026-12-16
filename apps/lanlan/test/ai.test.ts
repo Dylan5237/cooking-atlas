@@ -1415,6 +1415,32 @@ describe('走查回归：配餐真实性与多样性', () => {
     expect(conflicted.message).not.toMatch(/本次文字提到：[^。]*洋葱/)
   })
 
+  it('五花肉、三文鱼和八角保留原名，鸡蛋面不被常备的鸡蛋替代', async () => {
+    const store = makeStore({
+      pantry: ['鸡蛋'],
+      dishes: [makeDish('noodle', '汤面', '主食', 15, [['鸡蛋面', 150, '克']])],
+    })
+    const result = await assist(store, CHEF, {
+      task: 'recommend', text: '家里还有一块五花肉、三文鱼、两颗八角和鸡蛋面', consent: false,
+    }, noPhoto)
+    expect(result.message).toContain('本次文字提到：五花肉、三文鱼、八角、鸡蛋面')
+    expect(result.message).not.toContain('常备清单匹配：鸡蛋')
+  })
+
+  it('一次提出的多种不想吃的食材及其别名都从候选中排除', async () => {
+    const store = makeStore({
+      dishes: [
+        makeDish('a', '番茄蛋汤', '汤羹', 8, [['番茄', 1, '个']]),
+        makeDish('b', '凉拌黄瓜', '素菜', 5, [['黄瓜', 1, '根']]),
+        makeDish('c', '蒜蓉空心菜', '素菜', 8, [['空心菜', 300, '克']]),
+      ],
+    })
+    const result = await assist(store, CHEF, {
+      task: 'recommend', text: '不想吃西红柿、青瓜', consent: false,
+    }, noPhoto)
+    expect(result.dishIds).toEqual(['c'])
+  })
+
   it('识别瘦肉与猪瘦肉等别名，未提及的候选菜食材不进入食材清单', async () => {
     const store = makeStore({
       pantry: [],
