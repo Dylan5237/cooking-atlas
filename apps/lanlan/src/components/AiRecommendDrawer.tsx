@@ -161,7 +161,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
   const [useHistory, setUseHistory] = useState(true)
   const [consent, setConsent] = useState(false)
   const [keepTrayDishes, setKeepTrayDishes] = useState(false)
-  const [preserveExtraTrayOnAdopt, setPreserveExtraTrayOnAdopt] = useState(true)
+  const [preserveExtraTrayOnAdopt, setPreserveExtraTrayOnAdopt] = useState(false)
 
   const [loading, setLoading] = useState(false)
   const [pendingAction, setPendingAction] = useState<PendingAction>(null)
@@ -227,7 +227,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     setError(null)
     setKeptAvoidConflictError(false)
     setInlineNotice(null)
-    setPreserveExtraTrayOnAdopt(true)
+    setPreserveExtraTrayOnAdopt(false)
     setKeepTrayDishes(activeTrayIds.length > 0 && activeTrayIds.length <= 3)
   }, [open])
 
@@ -864,6 +864,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               disabled={loading}
               onClick={() => {
                 setResult(null)
+                setPreserveExtraTrayOnAdopt(false)
                 setError(null)
                 setKeptAvoidConflictError(false)
                 setInlineNotice(null)
@@ -886,7 +887,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               disabled={loading || recommendedDishes.length === 0 || tooManyDishes || resultInvalidForAdopt}
               onClick={handleAdoptTable}
             >
-              就按这桌点单
+              {extraTrayDishes.length ? (mergeExtraWithResult ? '合并后核对' : '替换后核对') : '就按这桌点单'}
             </button>
           </div>
         ) : (
@@ -1035,8 +1036,8 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               <div>
                 <div className="df-switch-title">带上待点单里已选的 {activeTrayIds.length} 道菜</div>
                 <div className="df-switch-desc">
-                  保留 {activeTrayTitles.slice(0, 3).join('、')}
-                  {activeTrayTitles.length > 3 ? ` 等 ${activeTrayTitles.length} 道` : ''}，其余由系统补齐一桌；如与本次条件冲突会在结果页提醒
+                  {keepTrayDishes ? '保留' : '暂不带上'} {activeTrayTitles.slice(0, 3).join('、')}
+                  {activeTrayTitles.length > 3 ? ` 等 ${activeTrayTitles.length} 道` : ''}。核对前可以改选。
                 </div>
               </div>
               <input
@@ -1044,7 +1045,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 className="df-checkbox"
                 disabled={loading}
                 checked={keepTrayDishes}
-                onChange={e => setKeepTrayDishes(e.target.checked)}
+                onChange={e => {
+                  setKeepTrayDishes(e.target.checked)
+                  if (keptAvoidConflictError) {
+                    setError(null)
+                    setKeptAvoidConflictError(false)
+                  }
+                }}
               />
             </label>
           )}
@@ -1423,17 +1430,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               {hasConflictingExtraTray ? (
                 <>
                   <div>
-                    待点单里的「{conflictingExtraTitles.join('、')}」与本次忌口冲突，不能和这桌合并；只能点「只用这桌替换」，采纳前不会更改待点单。
-                  </div>
-                  <div className="df-chip-row">
-                    <button
-                      type="button"
-                      className="df-pill-btn active"
-                      style={{ minHeight: 44, fontSize: 13 }}
-                      onClick={() => setPreserveExtraTrayOnAdopt(false)}
-                    >
-                      只用这桌替换
-                    </button>
+                    待点单里的「{conflictingExtraTitles.join('、')}」与本次忌口冲突，不能和这桌合并。点「替换后核对」只用这桌，采纳前不会更改待点单。
                   </div>
                 </>
               ) : (
@@ -1446,6 +1443,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                     <button
                       type="button"
                       className={`df-pill-btn ${preserveExtraTrayOnAdopt ? 'active' : ''}`}
+                      aria-pressed={preserveExtraTrayOnAdopt}
                       style={{ minHeight: 44, fontSize: 13 }}
                       onClick={() => setPreserveExtraTrayOnAdopt(true)}
                     >
@@ -1454,6 +1452,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                     <button
                       type="button"
                       className={`df-pill-btn ${!preserveExtraTrayOnAdopt ? 'active' : ''}`}
+                      aria-pressed={!preserveExtraTrayOnAdopt}
                       style={{ minHeight: 44, fontSize: 13 }}
                       onClick={() => setPreserveExtraTrayOnAdopt(false)}
                     >

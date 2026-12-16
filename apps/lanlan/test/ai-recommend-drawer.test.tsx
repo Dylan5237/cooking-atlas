@@ -397,7 +397,7 @@ describe('AiRecommendDrawer 采纳与忌口闭环', () => {
     expect([...host.querySelectorAll('button')].some(b => b.textContent?.includes('和这桌一起保留'))).toBe(false)
     expect(setTrayDishes).not.toHaveBeenCalled()
 
-    await clickButton(host, '就按这桌点单')
+    await clickButton(host, '替换后核对')
     expect(setTrayDishes).toHaveBeenCalledTimes(1)
     expect(setTrayDishes).toHaveBeenCalledWith(['d-onion-pork', 'd-greens'])
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -419,13 +419,13 @@ describe('AiRecommendDrawer 采纳与忌口闭环', () => {
     expect(findButton(host, '只用这桌替换')).toBeTruthy()
     expect(setTrayDishes).not.toHaveBeenCalled()
 
-    await clickButton(host, '只用这桌替换')
+    expect(findButton(host, '只用这桌替换').getAttribute('aria-pressed')).toBe('true')
     expect(setTrayDishes).not.toHaveBeenCalled()
-    await clickButton(host, '就按这桌点单')
+    await clickButton(host, '替换后核对')
     expect(setTrayDishes).toHaveBeenLastCalledWith(['d-onion-pork', 'd-soup'])
 
     await clickButton(host, '和这桌一起保留')
-    await clickButton(host, '就按这桌点单')
+    await clickButton(host, '合并后核对')
     expect(setTrayDishes).toHaveBeenLastCalledWith(['d-greens', 'd-onion-pork', 'd-soup'])
     expect(setTrayDishes).toHaveBeenCalledTimes(2)
     expect(onClose).toHaveBeenCalledTimes(2)
