@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { isChef, isMealActive } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
+import '../styles/editorial.css'
+import { LanlanSeal } from './BrandMarks'
 import {
   JournalTabIcon,
   MenuTabIcon,
@@ -52,11 +54,16 @@ export function AppShell({
         }
       }, 120)
     }
+    const onResize = () => {
+      if (window.innerWidth >= 960) setKeyboardOpen(false)
+    }
     document.addEventListener('focusin', onFocusIn)
     document.addEventListener('focusout', onFocusOut)
+    window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('focusin', onFocusIn)
       document.removeEventListener('focusout', onFocusOut)
+      window.removeEventListener('resize', onResize)
     }
   }, [])
 
@@ -80,11 +87,11 @@ export function AppShell({
     { key: 'journal', label: '日记', to: '/journal' },
   ]
 
-  function renderNavIcon(key: Exclude<ActiveTab, 'settings'>) {
-    if (key === 'menu') return <MenuTabIcon size={20} />
-    if (key === 'tonight') return <TonightTabIcon size={20} />
-    if (key === 'wishes') return <WishTabIcon size={20} />
-    return <JournalTabIcon size={20} />
+  function renderNavIcon(key: Exclude<ActiveTab, 'settings'>, active: boolean) {
+    if (key === 'menu') return <MenuTabIcon size={20} active={active} />
+    if (key === 'tonight') return <TonightTabIcon size={20} active={active} />
+    if (key === 'wishes') return <WishTabIcon size={20} active={active} />
+    return <JournalTabIcon size={20} active={active} />
   }
 
   return (
@@ -110,19 +117,17 @@ export function AppShell({
       <div className={`shell-body ${hideAside || !asideContent ? 'no-aside' : ''}`}>
         {/* 桌面端固定侧栏 */}
         <aside className="desktop-sidebar" aria-label="主导航">
-          <div style={{ marginBottom: 24 }}>
+          <div className="sidebar-brand">
             <button
               type="button"
+              className="sidebar-brand-btn"
               onClick={() => onNavigate('/menu')}
-              style={{ textAlign: 'left', width: '100%' }}
             >
-              <div
-                className="serif"
-                style={{ fontSize: 22, fontWeight: 600, letterSpacing: '0.06em', lineHeight: 1.25 }}
-              >
-                {state.name}
+              <div className="sidebar-brand-head">
+                <LanlanSeal name={state.name} size={30} />
+                <div className="sidebar-brand-title">{state.name}</div>
               </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginTop: 4 }}>
+              <div className="sidebar-brand-tagline">
                 一家只为你营业的餐厅。
               </div>
             </button>
@@ -132,41 +137,22 @@ export function AppShell({
             </div>
           </div>
 
-          <nav style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+          <nav className="sidebar-nav">
             {navItems.map(item => {
               const active = activeTab === item.key
               return (
                 <button
                   key={item.key}
                   type="button"
+                  aria-current={active ? 'page' : undefined}
+                  className={`sidebar-nav-btn ${active ? 'active' : ''}`}
                   onClick={() => onNavigate(item.to)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    minHeight: 44,
-                    padding: '0 12px',
-                    borderRadius: 'var(--radius-control)',
-                    background: active ? 'var(--accent-tint)' : 'transparent',
-                    color: active ? 'var(--accent-ink)' : 'var(--ink-secondary)',
-                    fontWeight: active ? 600 : 500,
-                    fontSize: 15,
-                  }}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                    {renderNavIcon(item.key)}
+                  <span className="sidebar-nav-label">
+                    {renderNavIcon(item.key, active)}
                     <span>{item.label}</span>
                   </span>
-                  {item.dot && (
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: '50%',
-                        background: 'var(--accent)',
-                      }}
-                    />
-                  )}
+                  {item.dot && <span className="sidebar-nav-dot" aria-hidden="true" />}
                   {!item.dot && item.count !== undefined && (
                     <span className="tab-count">{item.count}</span>
                   )}
@@ -175,28 +161,12 @@ export function AppShell({
             })}
           </nav>
 
-          <div
-            style={{
-              borderTop: '1px solid var(--line-hairline)',
-              paddingTop: 14,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
+          <div className="sidebar-footer">
             <button
               type="button"
+              aria-current={activeTab === 'settings' ? 'page' : undefined}
+              className={`sidebar-profile-btn ${activeTab === 'settings' ? 'active' : ''}`}
               onClick={() => onNavigate('/settings')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                minHeight: 44,
-                padding: '0 10px',
-                borderRadius: 'var(--radius-control)',
-                background: activeTab === 'settings' ? 'var(--bg-subtle)' : 'transparent',
-                color: 'var(--ink-primary)',
-              }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <MemberAvatar person={state.me} size={28} />
@@ -243,10 +213,11 @@ export function AppShell({
               <button
                 key={item.key}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 className={`bottom-nav-btn ${active ? 'active' : ''}`}
                 onClick={() => onNavigate(item.to)}
               >
-                {renderNavIcon(item.key)}
+                {renderNavIcon(item.key, active)}
                 <span>{item.label}</span>
                 {item.dot && <span className="nav-badge-dot" aria-hidden="true" />}
               </button>
