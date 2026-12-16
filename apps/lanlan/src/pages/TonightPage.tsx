@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dish, Meal, ShoppingItem } from '../../contract'
 import { chinaToday, formatChinaDateLabel, formatChinaDateTime } from '../lib/date'
 import {
@@ -8,13 +8,21 @@ import {
   isMealActive,
   pickDefaultTonightMealId,
 } from '../lib/domainView'
+import {
+  readSessionJson,
+  scopedStorageKey,
+  storageIdentityOf,
+  writeSessionJson,
+} from '../lib/storage'
 import { useApp } from '../state/AppContext'
+import '../styles/dinner-flow.css'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DishFallbackCard } from '../components/DishFallbackCard'
 import { Drawer } from '../components/Drawer'
 import { PhotoFrame } from '../components/PhotoFrame'
 import {
   CheckIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   FlameIcon,
   PlusIcon,
@@ -29,12 +37,142 @@ type Props = {
   onOpenCook: (mealId: string) => void
 }
 
+type AdjustDraft = {
+  dishIds: string[]
+  reply: string
+  baseVersion?: number
+}
+
+type ShopUndoState = {
+  mealId: string
+  itemId: string
+  name: string
+  prevStatus: ShoppingItem['status']
+  nextStatus: ShoppingItem['status']
+}
+
+type ShopDiffReport = {
+  mealId: string
+  added: string[]
+  removed: string[]
+  changed: string[]
+  unchanged: boolean
+}
+
 function getMealStatusLabel(status: Meal['status']): string {
   if (status === 'requested') return '待主厨接单'
   if (status === 'accepted') return '主厨排菜中'
   if (status === 'confirmed') return '已确认 · 采买与做饭'
   if (status === 'completed') return '已开饭'
   return '已取消'
+}
+
+function isAdjustDirty(draft: AdjustDraft, meal: Meal): boolean {
+  if (draft.dishIds.length !== meal.dishIds.length) return true
+  for (let i = 0; i < draft.dishIds.length; i++) {
+    if (draft.dishIds[i] !== meal.dishIds[i]) return true
+  }
+  return draft.reply.trim() !== meal.reply.trim()
+}
+
+function describeAdjustDelta(draft: AdjustDraft, meal: Meal): string {
+  const curSet = new Set(meal.dishIds)
+  const draftSet = new Set(draft.dishIds)
+  const added = draft.dishIds.filter(id => !curSet.has(id)).length
+  const removed = meal.dishIds.filter(id => !draftSet.has(id)).length
+  const parts: string[] = []
+  if (added > 0) parts.push(`加 ${added} 道菜`)
+  if (removed > 0) parts.push(`撤 ${removed} 道菜`)
+  if (parts.length === 0 && draft.dishIds.length === meal.dishIds.length) {
+    const reordered = draft.dishIds.some((id, i) => id !== meal.dishIds[i])
+    if (reordered) parts.push('调整了菜序')
+  }
+  if (draft.reply.trim() !== meal.reply.trim()) parts.push('改了回复')
+  return parts.length > 0 ? parts.join('、') : '有未保存修改'
+}
+
+function formatMealDuration(dishes: Array<Dish | null>): string {
+  let known = 0
+  let unknown = 0
+  for (const dish of dishes) {
+    if (dish && typeof dish.minutes === 'number' && Number.isFinite(dish.minutes) && dish.minutes > 0) {
+      known += dish.minutes
+    } else {
+      unknown += 1
+    }
+  }
+  if (known <= 0) return ''
+  if (unknown > 0) return `已知约 ${known} 分钟`
+  return `整桌约 ${known} 分钟`
+}
+
+function parseShoppingQtyParts(displayQuantity: string): {
+  qtyText: string
+  warnTag: string | null
+} {
+  const reviewMatch = /^(.+?)\s*·\s*(用量增加|用量有变)，待核对$/.exec(displayQuantity)
+  if (reviewMatch) {
+    return { qtyText: reviewMatch[1], warnTag: `${reviewMatch[2]} · 待核对` }
+  }
+  if (displayQuantity.includes('另有用量待核对')) {
+    return {
+      qtyText: displayQuantity.replace(/\s*·\s*另有用量待核对/, ''),
+      warnTag: '含待核对用量',
+    }
+  }
+  if (displayQuantity === '用量待核对' || displayQuantity === '待核对') {
+    return { qtyText: displayQuantity, warnTag: null }
+  }
+  return { qtyText: displayQuantity, warnTag: null }
+}
+
+function buildShopDiffReport(
+  mealId: string,
+  prevItems: ShoppingItem[],
+  nextItems: ShoppingItem[],
+): ShopDiffReport {
+  const prevByName = new Map<string, ShoppingItem>()
+  const nextByName = new Map<string, ShoppingItem>()
+  for (const item of prevItems) prevByName.set(item.name.trim().toLowerCase(), item)
+  for (const item of nextItems) nextByName.set(item.name.trim().toLowerCase(), item)
+
+  const added: string[] = []
+  const removed: string[] = []
+  const changed: string[] = []
+
+  for (const [key, nextItem] of nextByName.entries()) {
+    const prevItem = prevByName.get(key)
+    if (!prevItem) {
+      added.push(`${nextItem.name}（${nextItem.displayQuantity}）`)
+      continue
+    }
+    const prevQty = parseShoppingQtyParts(prevItem.displayQuantity).qtyText
+    const nextQty = parseShoppingQtyParts(nextItem.displayQuantity).qtyText
+    const revertedToNeeded = prevItem.status !== 'needed' && nextItem.status === 'needed'
+    if (prevQty !== nextQty || nextItem.displayQuantity !== prevItem.displayQuantity || revertedToNeeded) {
+      if (prevQty !== nextQty) {
+        changed.push(`${nextItem.name}：${prevQty} → ${nextQty}${revertedToNeeded ? '（已回到待买）' : ''}`)
+      } else if (revertedToNeeded) {
+        changed.push(`${nextItem.name}（用量有变，已回到待买）`)
+      } else {
+        changed.push(`${nextItem.name}：${nextItem.displayQuantity}`)
+      }
+    }
+  }
+
+  for (const [key, prevItem] of prevByName.entries()) {
+    if (!nextByName.has(key)) {
+      removed.push(prevItem.name)
+    }
+  }
+
+  return {
+    mealId,
+    added,
+    removed,
+    changed,
+    unchanged: added.length === 0 && removed.length === 0 && changed.length === 0,
+  }
 }
 
 export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
@@ -53,19 +191,68 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
   const [selectedMealId, setSelectedMealId] = useState<string | null>(null)
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false)
+  const [confirmIgnoreDraftOpen, setConfirmIgnoreDraftOpen] = useState(false)
 
-  // 主厨调菜草稿（accepted / confirmed 均可调整）
+  // 主厨调菜抽屉与草稿保护（按 mealId 隔离）
   const [adjustOpen, setAdjustOpen] = useState(false)
+  const [adjustView, setAdjustView] = useState<'edit' | 'pick'>('edit')
   const [draftDishIds, setDraftDishIds] = useState<string[]>([])
   const [draftReply, setDraftReply] = useState('')
+  const [adjustBaseVersion, setAdjustBaseVersion] = useState<number>(1)
+  const [stashedDrafts, setStashedDrafts] = useState<Record<string, AdjustDraft>>({})
   const [adjustConflict, setAdjustConflict] = useState<string | null>(null)
+  const [adjustError, setAdjustError] = useState<string | null>(null)
+  const [closeGuardOpen, setCloseGuardOpen] = useState(false)
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null)
   const [pickerSearch, setPickerSearch] = useState('')
 
-  // 采购清单加项与展开状态
+  // 共享采购清单交互态（流内撤销条、用量变化摘要、跨端同步提示、串行队列）
   const [extraName, setExtraName] = useState('')
   const [extraError, setExtraError] = useState<string | null>(null)
   const [showDoneShop, setShowDoneShop] = useState(false)
+  const [pendingShopIds, setPendingShopIds] = useState<Record<string, boolean>>({})
+  const [shopUndo, setShopUndo] = useState<ShopUndoState | null>(null)
+  const [shopSyncNote, setShopSyncNote] = useState<string | null>(null)
+  const [shopDiff, setShopDiff] = useState<ShopDiffReport | null>(null)
+
+  const latestStateRef = useRef(state)
+  latestStateRef.current = state
+  const shopQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const shopUndoTimerRef = useRef<number | null>(null)
+  const prevMealRef = useRef<Meal | null>(null)
+  const selfMutatingShopMealRef = useRef<string | null>(null)
+
+  const sessionStoragePrefix = state
+    ? scopedStorageKey(storageIdentityOf(state), 'adjust:')
+    : null
+
+  function readSessionAdjustDraft(mealId: string): AdjustDraft | null {
+    if (!sessionStoragePrefix) return null
+    const raw = readSessionJson<unknown>(`${sessionStoragePrefix}${encodeURIComponent(mealId)}`, null)
+    if (!raw || typeof raw !== 'object') return null
+    const obj = raw as Record<string, unknown>
+    if (!Array.isArray(obj.dishIds) || !obj.dishIds.every(x => typeof x === 'string')) return null
+    if (typeof obj.reply !== 'string') return null
+    const baseVersion =
+      typeof obj.baseVersion === 'number' && Number.isInteger(obj.baseVersion) && obj.baseVersion >= 1
+        ? obj.baseVersion
+        : undefined
+    return { dishIds: obj.dishIds, reply: obj.reply, baseVersion }
+  }
+
+  function writeSessionAdjustDraft(mealId: string, draft: AdjustDraft | null) {
+    if (!sessionStoragePrefix) return
+    const key = `${sessionStoragePrefix}${encodeURIComponent(mealId)}`
+    if (!draft) {
+      try {
+        window.sessionStorage.removeItem(key)
+      } catch {
+        // ignore
+      }
+      return
+    }
+    writeSessionJson(key, draft)
+  }
 
   const mealsToShow = useMemo(() => {
     if (!state) return []
@@ -95,20 +282,79 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     return state.meals.find(m => m.id === selectedMealId) ?? null
   }, [state, selectedMealId])
 
-  // 当未展开调菜时保持同步当前餐单，冲突或编辑中保留草稿
+  // 切换身份或餐单时尝试从本机 sessionStorage 恢复暂存调菜草稿
   useEffect(() => {
-    if (!meal || adjustOpen) return
-    setDraftDishIds(meal.dishIds)
-    setDraftReply(meal.reply)
-    setAdjustConflict(null)
-  }, [meal?.id, meal?.version, adjustOpen])
+    if (!meal || !state || !isChef(state)) return
+    if (stashedDrafts[meal.id]) return
+    const stored = readSessionAdjustDraft(meal.id)
+    if (!stored) return
+    const activeIds = new Set(state.dishes.filter(d => !d.archived).map(d => d.id))
+    const filteredIds = stored.dishIds.filter(id => activeIds.has(id))
+    if (filteredIds.length === 0) {
+      writeSessionAdjustDraft(meal.id, null)
+      return
+    }
+    const cleanDraft = { dishIds: filteredIds, reply: stored.reply }
+    if (isAdjustDirty(cleanDraft, meal)) {
+      setStashedDrafts(prev => ({ ...prev, [meal.id]: cleanDraft }))
+    } else {
+      writeSessionAdjustDraft(meal.id, null)
+    }
+  }, [meal?.id, state?.id, state?.me.id])
+
+  // 监听同一餐的远端同步变化（例如另一端勾选采购或调菜，本端及时更新提示）
+  useEffect(() => {
+    const prev = prevMealRef.current
+    prevMealRef.current = meal
+    if (!meal) {
+      setShopSyncNote(null)
+      return
+    }
+    if (!prev || prev.id !== meal.id) {
+      setShopSyncNote(null)
+      setShopUndo(current => (current && current.mealId === meal.id ? current : null))
+      setShopDiff(current => (current && current.mealId === meal.id ? current : null))
+      return
+    }
+    if (prev.version !== meal.version) {
+      if (selfMutatingShopMealRef.current === meal.id) {
+        selfMutatingShopMealRef.current = null
+        return
+      }
+      if (meal.status === 'confirmed') {
+        const changedCount = meal.shopping.filter(item => {
+          const oldItem = prev.shopping.find(pi => pi.id === item.id)
+          return (
+            !oldItem ||
+            oldItem.status !== item.status ||
+            oldItem.displayQuantity !== item.displayQuantity
+          )
+        }).length
+        const removedCount = prev.shopping.filter(
+          oldItem => !meal.shopping.some(item => item.id === oldItem.id),
+        ).length
+        if (changedCount > 0 || removedCount > 0) {
+          setShopSyncNote('已同步另一端更新的采购清单与用量。')
+        }
+      }
+    }
+  }, [meal])
+
+  useEffect(() => {
+    return () => {
+      if (shopUndoTimerRef.current !== null) window.clearTimeout(shopUndoTimerRef.current)
+    }
+  }, [])
 
   if (!state) return null
 
   const chef = isChef(state)
   const activeDishes = state.dishes.filter(d => !d.archived)
 
-  function resolveDishDisplay(dishId: string, currentMeal: Meal): { title: string; photo: string | null; live: Dish | null } {
+  function resolveDishDisplay(
+    dishId: string,
+    currentMeal: Meal,
+  ): { title: string; photo: string | null; live: Dish | null } {
     const live = state!.dishes.find(d => d.id === dishId) ?? null
     const snap = currentMeal.snapshots.find(s => s.id === dishId)
     return {
@@ -118,28 +364,106 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     }
   }
 
+  function clearStashedDraft(mealId: string) {
+    setStashedDrafts(prev => {
+      if (!prev[mealId]) return prev
+      const next = { ...prev }
+      delete next[mealId]
+      return next
+    })
+    writeSessionAdjustDraft(mealId, null)
+  }
+
+  function saveStashedDraft(mealId: string, draft: AdjustDraft) {
+    setStashedDrafts(prev => ({ ...prev, [mealId]: draft }))
+    writeSessionAdjustDraft(mealId, draft)
+  }
+
   function openAdjustPanel() {
     if (!meal) return
+    const existingStash = stashedDrafts[meal.id] ?? readSessionAdjustDraft(meal.id)
+    const activeIds = new Set(activeDishes.map(d => d.id))
+    if (existingStash) {
+      const validIds = existingStash.dishIds.filter(id => activeIds.has(id))
+      setDraftDishIds(validIds.length > 0 ? validIds : meal.dishIds)
+      setDraftReply(existingStash.reply)
+      setAdjustBaseVersion(existingStash.baseVersion ?? meal.version)
+    } else {
+      setDraftDishIds(meal.dishIds)
+      setDraftReply(meal.reply)
+      setAdjustBaseVersion(meal.version)
+    }
+    setAdjustView('edit')
+    setReplaceTargetId(null)
+    setPickerSearch('')
+    setAdjustConflict(null)
+    setAdjustError(null)
+    setCloseGuardOpen(false)
+    setAdjustOpen(true)
+  }
+
+  const currentAdjustDraft: AdjustDraft = { dishIds: draftDishIds, reply: draftReply }
+  const adjustDirty = Boolean(meal && isAdjustDirty(currentAdjustDraft, meal))
+  const stashedForCurrentMeal = meal && chef ? stashedDrafts[meal.id] ?? null : null
+  const hasActiveStash = Boolean(
+    meal && stashedForCurrentMeal && isAdjustDirty(stashedForCurrentMeal, meal),
+  )
+
+  function requestCloseAdjustDrawer() {
+    if (!meal) {
+      setAdjustOpen(false)
+      return
+    }
+    if (adjustDirty) {
+      setAdjustView('edit')
+      setCloseGuardOpen(true)
+      return
+    }
+    clearStashedDraft(meal.id)
+    setCloseGuardOpen(false)
+    setAdjustOpen(false)
+  }
+
+  function handleStashAndClose() {
+    if (!meal) return
+    saveStashedDraft(meal.id, {
+      dishIds: draftDishIds,
+      reply: draftReply,
+      baseVersion: adjustBaseVersion,
+    })
+    setCloseGuardOpen(false)
+    setAdjustOpen(false)
+  }
+
+  function handleDiscardAndClose() {
+    if (!meal) return
+    clearStashedDraft(meal.id)
     setDraftDishIds(meal.dishIds)
     setDraftReply(meal.reply)
     setAdjustConflict(null)
-    setAdjustOpen(true)
+    setAdjustError(null)
+    setCloseGuardOpen(false)
+    setAdjustOpen(false)
   }
 
   async function handleAccept() {
     if (!meal) return
     await executeCommand(
       { type: 'accept', id: meal.id, version: meal.version },
-      { lockKey: `accept:${meal.id}`, successText: '已接单，可以开始微调菜单或直接确认' },
+      { lockKey: `accept:${meal.id}`, successText: '已接单，可以开始排菜或确认采购' },
     )
   }
 
-  async function handleConfirm() {
-    if (!meal) return
-    await executeCommand(
-      { type: 'confirm', id: meal.id, version: meal.version },
-      { lockKey: `confirm:${meal.id}`, successText: '菜单已确认，已自动生成采购清单' },
+  async function handleConfirmDirect(targetMeal: Meal) {
+    const res = await executeCommand(
+      { type: 'confirm', id: targetMeal.id, version: targetMeal.version },
+      { lockKey: `confirm:${targetMeal.id}`, successText: '菜单已确认，已生成共享采购清单' },
     )
+    if (res.ok) {
+      clearStashedDraft(targetMeal.id)
+      setConfirmIgnoreDraftOpen(false)
+      setAdjustOpen(false)
+    }
   }
 
   async function handleCancel() {
@@ -152,7 +476,9 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
       },
     )
     if (res.ok) {
+      clearStashedDraft(meal.id)
       setCancelConfirmOpen(false)
+      setAdjustOpen(false)
       setSelectedMealId(null)
     }
   }
@@ -161,86 +487,191 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     if (!meal) return
     const res = await executeCommand(
       { type: 'complete', id: meal.id, version: meal.version },
-      { lockKey: `complete:${meal.id}`, successText: '开饭啦！快去记一笔今晚味道' },
+      { lockKey: `complete:${meal.id}`, successText: '开饭啦！快去记下今晚每道菜的味道' },
     )
-    if (res.ok) setCompleteConfirmOpen(false)
+    if (res.ok) {
+      clearStashedDraft(meal.id)
+      setCompleteConfirmOpen(false)
+    }
   }
 
-  async function handleSaveAdjust(overrideMeal?: Meal) {
-    const targetMeal = overrideMeal ?? meal
-    if (!targetMeal) return
-    if (draftDishIds.length === 0) {
-      pushToast({ kind: 'error', text: '菜单至少保留一道菜' })
+  async function handleSaveAdjust(options: { andConfirm?: boolean } = {}) {
+    if (!meal) return
+    setAdjustError(null)
+    setAdjustConflict(null)
+
+    const latestMeal =
+      latestStateRef.current?.meals.find(m => m.id === meal.id) ?? meal
+
+    if (!adjustDirty && options.andConfirm && latestMeal.status === 'accepted') {
+      const res = await executeCommand(
+        { type: 'confirm', id: latestMeal.id, version: latestMeal.version },
+        {
+          lockKey: `confirm:${latestMeal.id}`,
+          silentError: true,
+          successText: '菜单已确认，已生成共享采购清单',
+        },
+      )
+      if (res.ok) {
+        latestStateRef.current = res.state
+        clearStashedDraft(latestMeal.id)
+        setAdjustOpen(false)
+      } else if (res.conflict) {
+        setAdjustConflict('这份餐单刚刚在另一端变动过，请再确认一次。')
+      } else {
+        setAdjustError(res.error.message)
+      }
       return
     }
+
+    if (draftDishIds.length === 0) {
+      setAdjustError('菜单至少保留一道菜')
+      return
+    }
+
+    const prevShoppingSnapshot =
+      latestMeal.status === 'confirmed' ? [...latestMeal.shopping] : []
+    selfMutatingShopMealRef.current = latestMeal.id
+
     const res = await executeCommand(
       {
         type: 'adjust',
-        id: targetMeal.id,
-        version: targetMeal.version,
+        id: latestMeal.id,
+        version: adjustBaseVersion,
         dishIds: draftDishIds,
         reply: draftReply.trim(),
       },
       {
-        lockKey: `adjust:${targetMeal.id}`,
+        lockKey: `adjust:${latestMeal.id}`,
         silentError: true,
-        successText:
-          targetMeal.status === 'confirmed'
-            ? '已更新菜单，采购清单已差量同步'
-            : '已保存菜单调整与主厨回复',
+        successText: options.andConfirm
+          ? undefined
+          : latestMeal.status === 'confirmed'
+            ? '已更新菜单并同步采购清单'
+            : '已保存菜单调整与回复',
       },
     )
-    if (res.ok) {
-      setAdjustConflict(null)
-      setAdjustOpen(false)
+
+    if (!res.ok) {
+      selfMutatingShopMealRef.current = null
+      if (res.conflict) {
+        if (res.latestState) latestStateRef.current = res.latestState
+        const refreshedMeal = res.latestState?.meals.find(m => m.id === latestMeal.id)
+        if (refreshedMeal) setAdjustBaseVersion(refreshedMeal.version)
+        setAdjustConflict('这份餐单刚在另一端更新过，已为你保留当前草稿，可点下方按钮按最新餐单保存。')
+      } else {
+        setAdjustError(res.error.message)
+      }
       return
     }
-    if (res.conflict) {
-      setAdjustConflict('这份餐单刚在另一端变动过（已为你保留草稿，未丢失），可点击重新保存')
-    } else {
-      pushToast({ kind: 'error', text: res.error.message })
+
+    latestStateRef.current = res.state
+    clearStashedDraft(latestMeal.id)
+    setAdjustConflict(null)
+
+    const updatedMeal = res.state.meals.find(m => m.id === latestMeal.id)
+    if (latestMeal.status === 'confirmed' && updatedMeal) {
+      setShopDiff(buildShopDiffReport(updatedMeal.id, prevShoppingSnapshot, updatedMeal.shopping))
+      setShopUndo(null)
     }
+
+    if (options.andConfirm && updatedMeal && updatedMeal.status === 'accepted') {
+      const confirmRes = await executeCommand(
+        { type: 'confirm', id: updatedMeal.id, version: updatedMeal.version },
+        {
+          lockKey: `confirm:${updatedMeal.id}`,
+          silentError: true,
+          successText: '已保存调菜并确认，共享采购清单已生成',
+        },
+      )
+      if (confirmRes.ok) {
+        latestStateRef.current = confirmRes.state
+        setAdjustOpen(false)
+      } else if (confirmRes.conflict) {
+        setAdjustConflict('菜单调整已保存，但餐单刚刚又在另一端更新，请再点一次「确认菜单并生成采购」。')
+      } else {
+        setAdjustError(`菜单调整已保存，但确认失败：${confirmRes.error.message}`)
+      }
+      return
+    }
+
+    setAdjustOpen(false)
   }
 
-  async function handleShopStatus(item: ShoppingItem, nextStatus: ShoppingItem['status']) {
-    if (!meal) return
-    const prevStatus = item.status
-    const res = await executeCommand(
-      {
-        type: 'shop',
-        id: meal.id,
-        version: meal.version,
-        itemId: item.id,
-        status: nextStatus,
-      },
-      { lockKey: `shop:${item.id}` },
-    )
-    if (res.ok && nextStatus !== 'needed') {
-      const latestMeal = res.state.meals.find(m => m.id === meal.id)
-      const label = nextStatus === 'have' ? '家里有' : '已买'
-      pushToast(
-        {
-          kind: 'info',
-          text: `「${item.name}」已标为${label}`,
-          actionLabel: latestMeal ? '撤销' : undefined,
-          onAction: latestMeal
-            ? () => {
-                void executeCommand(
-                  {
-                    type: 'shop',
-                    id: latestMeal.id,
-                    version: latestMeal.version,
-                    itemId: item.id,
-                    status: prevStatus,
-                  },
-                  { lockKey: `shop:${item.id}` },
-                )
-              }
-            : undefined,
-        },
-        3600,
-      )
+  function showShopUndoBar(nextUndo: ShopUndoState) {
+    if (shopUndoTimerRef.current !== null) {
+      window.clearTimeout(shopUndoTimerRef.current)
     }
+    setShopUndo(nextUndo)
+    shopUndoTimerRef.current = window.setTimeout(() => {
+      setShopUndo(null)
+      shopUndoTimerRef.current = null
+    }, 5200)
+  }
+
+  function enqueueShopStatus(
+    targetMealId: string,
+    itemId: string,
+    itemName: string,
+    nextStatus: ShoppingItem['status'],
+    opts: { fromUndo?: boolean } = {},
+  ) {
+    setShopSyncNote(null)
+    setPendingShopIds(prev => ({ ...prev, [itemId]: true }))
+
+    shopQueueRef.current = shopQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const latestState = latestStateRef.current
+          const latestMeal = latestState?.meals.find(m => m.id === targetMealId)
+          if (!latestMeal || latestMeal.status !== 'confirmed') return
+          const latestItem = latestMeal.shopping.find(s => s.id === itemId)
+          if (!latestItem || latestItem.status === nextStatus) return
+
+          const prevStatus = latestItem.status
+          selfMutatingShopMealRef.current = latestMeal.id
+          const res = await executeCommand(
+            {
+              type: 'shop',
+              id: latestMeal.id,
+              version: latestMeal.version,
+              itemId,
+              status: nextStatus,
+            },
+            { lockKey: `shop:${itemId}`, silentError: true },
+          )
+
+          if (res.ok) {
+            latestStateRef.current = res.state
+            if (opts.fromUndo) {
+              setShopUndo(null)
+            } else {
+              showShopUndoBar({
+                mealId: latestMeal.id,
+                itemId,
+                name: itemName,
+                prevStatus,
+                nextStatus,
+              })
+            }
+          } else if (res.conflict) {
+            if (res.latestState) latestStateRef.current = res.latestState
+            selfMutatingShopMealRef.current = null
+            setShopSyncNote('采购清单刚才在另一端更新过，已自动同步最新进度，请再点一次。')
+          } else {
+            selfMutatingShopMealRef.current = null
+            pushToast({ kind: 'error', text: res.error.message })
+          }
+        } finally {
+          setPendingShopIds(prev => {
+            if (!prev[itemId]) return prev
+            const next = { ...prev }
+            delete next[itemId]
+            return next
+          })
+        }
+      })
   }
 
   async function handleAddExtra(e: React.FormEvent) {
@@ -253,56 +684,24 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
       setExtraError('名称不能超过 40 个字')
       return
     }
+    const latestMeal = latestStateRef.current?.meals.find(m => m.id === meal.id) ?? meal
+    selfMutatingShopMealRef.current = latestMeal.id
     const res = await executeCommand(
       {
         type: 'extra',
-        id: meal.id,
-        version: meal.version,
+        id: latestMeal.id,
+        version: latestMeal.version,
         name: clean,
       },
-      { lockKey: `extra:${meal.id}`, silentError: true, successText: `已加入「${clean}」` },
+      { lockKey: `extra:${latestMeal.id}`, silentError: true },
     )
     if (res.ok) {
+      latestStateRef.current = res.state
       setExtraName('')
     } else {
+      selfMutatingShopMealRef.current = null
       setExtraError(res.error.message)
     }
-  }
-
-  // 计算点菜 vs 现菜的增减对比
-  function renderMenuChanges(currentMeal: Meal) {
-    const reqSet = new Set(currentMeal.requestedIds)
-    const curSet = new Set(currentMeal.dishIds)
-    const removed = currentMeal.requestedIds.filter(id => !curSet.has(id))
-    const added = currentMeal.dishIds.filter(id => !reqSet.has(id))
-    if (removed.length === 0 && added.length === 0) return null
-    return (
-      <div className="notice notice-amber" style={{ marginTop: 10 }}>
-        <div style={{ fontWeight: 600, fontSize: 12 }}>主厨调整明细</div>
-        {removed.length > 0 && (
-          <div style={{ fontSize: 13 }}>
-            原定撤下：
-            {removed.map((id, i) => (
-              <span key={id} style={{ textDecoration: 'line-through', marginRight: 6 }}>
-                {i > 0 ? '、' : ''}
-                {resolveDishDisplay(id, currentMeal).title}
-              </span>
-            ))}
-          </div>
-        )}
-        {added.length > 0 && (
-          <div style={{ fontSize: 13 }}>
-            新增 / 替换：
-            {added.map((id, i) => (
-              <strong key={id} style={{ marginRight: 6 }}>
-                {i > 0 ? '、' : ''}
-                {resolveDishDisplay(id, currentMeal).title}
-              </strong>
-            ))}
-          </div>
-        )}
-      </div>
-    )
   }
 
   const pickerCandidates = activeDishes.filter(d => {
@@ -312,6 +711,21 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
     if (replaceTargetId) return !draftDishIds.includes(d.id) || d.id === replaceTargetId
     return !draftDishIds.includes(d.id)
   })
+
+  // 计算原点单与当前菜单差异
+  const mealDiff = meal
+    ? (() => {
+        const reqSet = new Set(meal.requestedIds)
+        const curSet = new Set(meal.dishIds)
+        const removed = meal.requestedIds.filter(id => !curSet.has(id))
+        const added = meal.dishIds.filter(id => !reqSet.has(id))
+        const changed = removed.length > 0 || added.length > 0
+        return { reqSet, curSet, removed, added, changed }
+      })()
+    : null
+
+  const adjustBusy = meal ? isCommandBusy(`adjust:${meal.id}`) : false
+  const confirmBusy = meal ? isCommandBusy(`confirm:${meal.id}`) : false
 
   return (
     <div>
@@ -351,19 +765,20 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                 className={`cat-chip ${meal?.id === item.id ? 'active' : ''}`}
                 onClick={() => {
                   setAdjustOpen(false)
+                  setCloseGuardOpen(false)
                   setSelectedMealId(item.id)
                 }}
               >
                 <span>
                   {formatChinaDateLabel(item.date)} · {item.slot === 'lunch' ? '午' : '晚'}
                 </span>
-                <span style={{ marginLeft: 4, fontSize: 11, opacity: 0.78 }}>
+                <span style={{ marginLeft: 4, fontSize: 12, opacity: 0.78 }}>
                   ({item.status === 'requested'
                     ? '待接'
                     : item.status === 'accepted'
                       ? '排菜'
                       : item.status === 'confirmed'
-                        ? '买菜'
+                        ? '采买'
                         : '已完'})
                 </span>
               </button>
@@ -373,15 +788,15 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
       </header>
 
       <section className="page-section">
-        {!meal ? (
+        {!meal || !mealDiff ? (
           <div className="paper-block" style={{ padding: '32px 20px', textAlign: 'center' }}>
             <h2 className="serif" style={{ margin: '0 0 8px', fontSize: 20 }}>
               {chef ? '今晚还没有收到点单' : '今天还没开点今晚菜单'}
             </h2>
             <p style={{ margin: '0 0 18px', fontSize: 14, color: 'var(--ink-secondary)' }}>
               {chef
-                ? '去菜单里挑几道今晚想烧的菜，或者用智能配餐快速搭一桌。'
-                : '翻翻自家菜单点几道喜欢的，主厨下班就能接单备菜。'}
+                ? '去菜单里挑几道今晚想烧的菜，或者用「帮我配一桌」快速搭好。'
+                : '翻翻自家菜单点几道喜欢的，主厨接单就能开始准备。'}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
               <button type="button" className="btn btn-primary" onClick={onGoMenu}>
@@ -400,18 +815,42 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
             </div>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* 餐单头部状态卡片 */}
+          <div className="df-stack" style={{ gap: 16 }}>
+            {/* 餐单头部与本餐菜品 */}
             <div className="paper-block">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                <div>
-                  <div className="tabular" style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+              <div className="df-meal-header">
+                <div style={{ minWidth: 0 }}>
+                  <div className="df-meal-date tabular">
                     {formatChinaDateLabel(meal.date)} · {meal.slot === 'lunch' ? '午餐' : '晚餐'}
+                    {(() => {
+                      const dur = formatMealDuration(
+                        meal.dishIds.map(id => resolveDishDisplay(id, meal).live),
+                      )
+                      return dur ? ` · ${dur}` : ''
+                    })()}
                   </div>
-                  <h2 className="serif" style={{ margin: '4px 0 0', fontSize: 20 }}>
-                    {getMemberName(state, meal.by)}点的 {meal.dishIds.length} 道菜
-                  </h2>
+
+                  {mealDiff.changed ? (
+                    <>
+                      <h2 className="df-meal-title">
+                        {meal.slot === 'lunch' ? '午餐' : '晚餐'}餐单 · 共 {meal.dishIds.length} 道菜
+                      </h2>
+                      <div className="df-meal-origin">
+                        原由 {getMemberName(state, meal.by)} 点了 {meal.requestedIds.length} 道
+                        {mealDiff.added.length > 0 && mealDiff.removed.length === 0
+                          ? `，主厨添了 ${mealDiff.added.length} 道`
+                          : mealDiff.removed.length > 0 && mealDiff.added.length === 0
+                            ? `，主厨撤下 ${mealDiff.removed.length} 道`
+                            : `，主厨加 ${mealDiff.added.length} 道、撤 ${mealDiff.removed.length} 道`}
+                      </div>
+                    </>
+                  ) : (
+                    <h2 className="df-meal-title">
+                      {getMemberName(state, meal.by)}点的 {meal.dishIds.length} 道菜
+                    </h2>
+                  )}
                 </div>
+
                 <span
                   className={`tag ${
                     meal.status === 'confirmed'
@@ -420,64 +859,43 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                         ? 'tag'
                         : 'tag-accent'
                   }`}
+                  style={{ flexShrink: 0 }}
                 >
                   {getMealStatusLabel(meal.status)}
                 </span>
               </div>
 
-              {meal.note && (
-                <div className="notice notice-accent-bar" style={{ marginTop: 12 }}>
-                  <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>点餐备注</div>
-                  <div style={{ fontSize: 14 }}>{meal.note}</div>
+              {(meal.note || meal.reply) && (
+                <div className="df-stack-sm" style={{ marginTop: 12 }}>
+                  {meal.note && (
+                    <div className="df-quote df-quote-accent">
+                      <div className="df-quote-label">{getMemberName(state, meal.by)}的点餐备注</div>
+                      <div className="df-quote-text">{meal.note}</div>
+                    </div>
+                  )}
+                  {meal.reply && (
+                    <div className="df-quote df-quote-olive">
+                      <div className="df-quote-label">主厨回复</div>
+                      <div className="df-quote-text">{meal.reply}</div>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {meal.reply && (
-                <div className="notice" style={{ marginTop: 10, background: 'var(--bg-paper)' }}>
-                  <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>主厨回复</div>
-                  <div style={{ fontSize: 14 }}>{meal.reply}</div>
-                </div>
-              )}
-
-              {renderMenuChanges(meal)}
-
-              {/* 本餐菜品清单 */}
-              <ul
-                style={{
-                  listStyle: 'none',
-                  margin: '14px 0 0',
-                  padding: 0,
-                  borderTop: '1px solid var(--line-hairline)',
-                }}
-              >
+              {/* 本餐菜品清单（摄影缩略图 + 细线分割） */}
+              <ul className="df-hairline-list" style={{ marginTop: 14 }}>
                 {meal.dishIds.map(id => {
                   const info = resolveDishDisplay(id, meal)
+                  const isChefAdded = !mealDiff.reqSet.has(id)
                   return (
-                    <li
-                      key={id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '9px 0',
-                        borderBottom: '1px solid var(--line-hairline)',
-                      }}
-                    >
+                    <li key={id} className="df-dish-row">
                       <button
                         type="button"
+                        className="df-dish-link"
                         onClick={() => info.live && onOpenDish(id)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          flex: 1,
-                          minWidth: 0,
-                          textAlign: 'left',
-                          cursor: info.live ? 'pointer' : 'default',
-                        }}
+                        style={{ cursor: info.live ? 'pointer' : 'default' }}
                       >
-                        <div style={{ width: 44, height: 44, flexShrink: 0 }}>
+                        <div className="df-dish-thumb-sm">
                           {info.photo ? (
                             <PhotoFrame photoId={info.photo} alt={info.title} size="thumb" ratio="1x1" />
                           ) : (
@@ -492,157 +910,68 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                             />
                           )}
                         </div>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 15, fontWeight: 500 }}>{info.title}</div>
+                        <div className="df-dish-meta">
+                          <div className="df-dish-title-row">
+                            <span className="df-dish-title" style={{ fontSize: 15 }}>
+                              {info.title}
+                            </span>
+                            {isChefAdded && (
+                              <span className="tag tag-accent">
+                                {mealDiff.removed.length > 0 ? '主厨换加' : '主厨加菜'}
+                              </span>
+                            )}
+                          </div>
                           {info.live?.minutes && (
-                            <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                              约 {info.live.minutes} 分钟
-                            </div>
+                            <div className="df-dish-sub tabular">约 {info.live.minutes} 分钟</div>
                           )}
                         </div>
                       </button>
 
-                      {info.live && <ChevronRightIcon size={16} style={{ color: 'var(--ink-tertiary)' }} />}
+                      {info.live && <ChevronRightIcon size={16} style={{ color: 'var(--ink-tertiary)', flexShrink: 0 }} />}
                     </li>
                   )
                 })}
               </ul>
 
-              {/* 主厨调菜展开台（accepted 与 confirmed 均可用） */}
-              {chef && adjustOpen && (meal.status === 'accepted' || meal.status === 'confirmed') && (
-                <div
-                  style={{
-                    marginTop: 14,
-                    padding: 12,
-                    borderRadius: 'var(--radius-media)',
-                    background: 'var(--bg-paper)',
-                    border: '1px solid var(--line-strong)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <strong style={{ fontSize: 14 }}>
-                      {meal.status === 'confirmed' ? '微调已确认菜单（将差量同步采购）' : '调整本餐菜品'}
-                    </strong>
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-ghost"
-                      onClick={() => setAdjustOpen(false)}
-                    >
-                      收起
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
-                    {draftDishIds.map(id => {
-                      const info = resolveDishDisplay(id, meal)
-                      return (
-                        <div
-                          key={id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
-                            padding: '6px 8px',
-                            background: 'var(--bg-surface)',
-                            borderRadius: 'var(--radius-tag)',
-                            border: '1px solid var(--line-hairline)',
-                          }}
-                        >
-                          <span style={{ fontSize: 14, fontWeight: 500 }}>{info.title}</span>
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            <button
-                              type="button"
-                              className="btn btn-compact btn-secondary"
-                              onClick={() => {
-                                setPickerSearch('')
-                                setReplaceTargetId(id)
-                              }}
-                            >
-                              <SwapIcon size={13} />
-                              <span>换一道</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              aria-label={`移除 ${info.title}`}
-                              disabled={draftDishIds.length <= 1}
-                              onClick={() => setDraftDishIds(prev => prev.filter(x => x !== id))}
-                              style={{ minWidth: 36, minHeight: 36 }}
-                            >
-                              <TrashIcon size={15} />
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm btn-block"
-                    style={{ marginBottom: 10 }}
-                    onClick={() => {
-                      setPickerSearch('')
-                      setReplaceTargetId('')
-                    }}
-                  >
-                    <PlusIcon size={15} />
-                    <span>加一道菜进这顿</span>
-                  </button>
-
-                  <div className="field" style={{ marginBottom: 10 }}>
-                    <label className="field-label" htmlFor="chef-reply-input">
-                      <span>回复给点菜人</span>
-                      <span className="field-hint">{draftReply.length}/500</span>
-                    </label>
-                    <textarea
-                      id="chef-reply-input"
-                      className="textarea"
-                      rows={2}
-                      maxLength={500}
-                      placeholder="例如：今天买不到好鲈鱼，换清蒸黄花鱼可以吗？"
-                      value={draftReply}
-                      onChange={e => setDraftReply(e.target.value)}
-                    />
-                  </div>
-
-                  {adjustConflict && (
-                    <div className="notice notice-amber" style={{ marginBottom: 10 }}>
-                      <span>{adjustConflict}</span>
-                      <div>
-                        <button
-                          type="button"
-                          className="btn btn-compact btn-secondary"
-                          onClick={() => {
-                            setDraftDishIds(meal.dishIds)
-                            setDraftReply(meal.reply)
-                            setAdjustConflict(null)
-                          }}
-                        >
-                          放弃修改，同步最新菜单
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-block"
-                    disabled={isCommandBusy(`adjust:${meal.id}`)}
-                    onClick={() => void handleSaveAdjust()}
-                  >
-                    {isCommandBusy(`adjust:${meal.id}`)
-                      ? '正在保存…'
-                      : adjustConflict
-                        ? '基于最新餐单重新保存调整'
-                        : '保存菜单调整与回复'}
-                  </button>
+              {mealDiff.removed.length > 0 && (
+                <div className="df-change-summary">
+                  原定未保留：
+                  {mealDiff.removed.map((id, i) => (
+                    <span key={id} className="df-strike-dish" style={{ marginRight: 6 }}>
+                      {i > 0 ? '、' : ''}
+                      {resolveDishDisplay(id, meal).title}
+                    </span>
+                  ))}
                 </div>
               )}
 
-              {/* 状态动作按钮区（严格按契约角色权限控制） */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16 }}>
+              {/* 主厨暂存未保存调菜草稿提醒（收起后依然清晰可恢复或放弃） */}
+              {hasActiveStash && stashedForCurrentMeal && (
+                <div className="df-adjust-draft-bar">
+                  <span>
+                    你有未保存的调菜草稿（{describeAdjustDelta(stashedForCurrentMeal, meal)}）
+                  </span>
+                  <div className="df-banner-actions">
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-primary"
+                      onClick={openAdjustPanel}
+                    >
+                      恢复调菜
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary"
+                      onClick={() => clearStashedDraft(meal.id)}
+                    >
+                      放弃草稿
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 状态动作按钮区（清晰主次分组，避免与调菜未保存输入并存误提交） */}
+              <div className="df-action-primary-row">
                 {meal.status === 'requested' && chef && (
                   <button
                     type="button"
@@ -656,26 +985,45 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                 )}
 
                 {meal.status === 'accepted' && chef && (
-                  <>
-                    {!adjustOpen && (
+                  hasActiveStash ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ flex: 1 }}
+                        onClick={openAdjustPanel}
+                      >
+                        继续调菜并确认
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={confirmBusy}
+                        onClick={() => setConfirmIgnoreDraftOpen(true)}
+                      >
+                        按原单确认
+                      </button>
+                    </>
+                  ) : (
+                    <>
                       <button
                         type="button"
                         className="btn btn-secondary"
                         onClick={openAdjustPanel}
                       >
-                        调整菜品 / 写回复
+                        调菜 / 写回复
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      style={{ flex: 1 }}
-                      disabled={isCommandBusy(`confirm:${meal.id}`)}
-                      onClick={() => void handleConfirm()}
-                    >
-                      {isCommandBusy(`confirm:${meal.id}`) ? '确认中…' : '确认菜单并生成采购'}
-                    </button>
-                  </>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ flex: 1 }}
+                        disabled={confirmBusy}
+                        onClick={() => void handleConfirmDirect(meal)}
+                      >
+                        {confirmBusy ? '确认中…' : '确认菜单并生成采购'}
+                      </button>
+                    </>
+                  )
                 )}
 
                 {meal.status === 'confirmed' && (
@@ -683,20 +1031,12 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                     <button
                       type="button"
                       className="btn btn-secondary"
+                      style={{ flex: 1 }}
                       onClick={() => onOpenCook(meal.id)}
                     >
                       <FlameIcon size={16} />
-                      <span>做饭步骤视图</span>
+                      <span>做饭模式</span>
                     </button>
-                    {chef && !adjustOpen && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={openAdjustPanel}
-                      >
-                        调菜
-                      </button>
-                    )}
                     {chef && (
                       <button
                         type="button"
@@ -718,139 +1058,238 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                     style={{ flex: 1 }}
                     onClick={() => setMemoryDrawer({ mealId: meal.id })}
                   >
-                    写下今晚每道菜的评分与经验
-                  </button>
-                )}
-
-                {canCancelMeal(state, meal) && (
-                  <button
-                    type="button"
-                    className="btn btn-danger-outline"
-                    disabled={isCommandBusy(`cancel:${meal.id}`)}
-                    onClick={() => setCancelConfirmOpen(true)}
-                  >
-                    {chef ? '取消安排' : '撤回点单'}
+                    写下今晚每道菜的评价与随记
                   </button>
                 )}
               </div>
 
+              {(meal.status === 'confirmed' && chef) || canCancelMeal(state, meal) ? (
+                <div className="df-action-secondary-row">
+                  {meal.status === 'confirmed' && chef ? (
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary"
+                      onClick={openAdjustPanel}
+                    >
+                      {hasActiveStash ? '继续调菜（有草稿）' : '调整本餐菜品'}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+
+                  {canCancelMeal(state, meal) && (
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-danger-outline"
+                      disabled={isCommandBusy(`cancel:${meal.id}`)}
+                      onClick={() => setCancelConfirmOpen(true)}
+                    >
+                      {chef ? '取消这顿安排' : '撤回点单'}
+                    </button>
+                  )}
+                </div>
+              ) : null}
+
               {meal.status === 'requested' && !chef && (
-                <div style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                  点单已于 {formatChinaDateTime(meal.createdAt)} 发出，主厨接单前可随时撤回。
+                <div style={{ marginTop: 10, fontSize: 13, color: 'var(--ink-secondary)' }}>
+                  点单已于 {formatChinaDateTime(meal.createdAt)} 发出，主厨接单前可以随时撤回。
                 </div>
               )}
               {meal.status === 'accepted' && !chef && (
-                <div style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                  主厨已接单，正在核对冰箱食材并排今晚菜序，确认后会自动生成共享买菜清单。
+                <div style={{ marginTop: 10, fontSize: 13, color: 'var(--ink-secondary)' }}>
+                  主厨已接单，等确认这顿菜单后，会自动生成共享采购清单。
                 </div>
               )}
             </div>
 
-            {/* 共享采购清单（confirmed 状态展开，双方均可操作） */}
+            {/* 共享采购清单（confirmed 状态展开，双方可操作并可跨端回读） */}
             {meal.status === 'confirmed' && (() => {
               const needed = meal.shopping.filter(item => item.status === 'needed')
-              const done = meal.shopping.filter(item => item.status !== 'needed')
+              const purchased = meal.shopping.filter(item => item.status === 'purchased')
+              const have = meal.shopping.filter(item => item.status === 'have')
+              const done = [...purchased, ...have]
               const total = meal.shopping.length
               const pct = total > 0 ? Math.round((done.length / total) * 100) : 100
+              const allBought = total > 0 && needed.length === 0
+              const doneExpanded = showDoneShop || (needed.length === 0 && done.length > 0)
 
-              // 检查没有录入食材的菜
               const emptyIngredientDishes = meal.dishIds
                 .map(id => state.dishes.find(d => d.id === id))
                 .filter((d): d is Dish => Boolean(d && d.ingredients.length === 0))
 
               return (
                 <div className="paper-block">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div className="df-shop-head">
                     <div>
-                      <h3 className="serif" style={{ margin: 0, fontSize: 18 }}>
-                        共享采购清单（按 2 人份）
-                      </h3>
-                      <div className="tabular" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
-                        {total === 0
-                          ? '本餐暂无需要额外采买的条目'
-                          : `${done.length}/${total} 已备齐 · 还需买 ${needed.length} 项`}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <h3 className="serif" style={{ margin: 0, fontSize: 19 }}>
+                          共享采购清单（按 2 人份）
+                        </h3>
+                        {allBought && <span className="tag tag-olive">本顿已买齐</span>}
+                      </div>
+                      <div className="df-shop-stats tabular">
+                        {total === 0 ? (
+                          <span>本餐暂无需要额外采买的条目</span>
+                        ) : (
+                          <>
+                            <span>待买 {needed.length} 项</span>
+                            <span>已买 {purchased.length} 项</span>
+                            <span>本顿家有 {have.length} 项</span>
+                          </>
+                        )}
                       </div>
                     </div>
+
                     <button
                       type="button"
                       className="btn btn-compact btn-secondary"
                       onClick={() => setPantryOpen(true)}
                     >
-                      家里食材({state.pantry.length})
+                      常备清单({state.pantry.length})
                     </button>
                   </div>
 
-                  {/* 进度细条 */}
                   {total > 0 && (
-                    <div
-                      style={{
-                        height: 4,
-                        background: 'var(--bg-subtle)',
-                        borderRadius: 2,
-                        overflow: 'hidden',
-                        margin: '10px 0 12px',
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${pct}%`,
-                          height: '100%',
-                          background: 'var(--olive)',
-                          transition: 'width 240ms var(--ease-bistro)',
-                        }}
-                      />
+                    <div className="df-shop-progress" aria-hidden="true">
+                      <div className="df-shop-progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                  )}
+
+                  {/* 单条流内撤销栏（不堆叠、不遮挡底部按钮） */}
+                  {shopUndo && shopUndo.mealId === meal.id && (
+                    <div className="df-shop-undo" role="status">
+                      <span>
+                        「{shopUndo.name}」已标为
+                        {shopUndo.nextStatus === 'have' ? '本顿家有' : '已买'}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-secondary"
+                          onClick={() =>
+                            enqueueShopStatus(
+                              meal.id,
+                              shopUndo.itemId,
+                              shopUndo.name,
+                              shopUndo.prevStatus,
+                              { fromUndo: true },
+                            )
+                          }
+                        >
+                          撤销
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-ghost"
+                          aria-label="关闭撤销提示"
+                          onClick={() => setShopUndo(null)}
+                        >
+                          收起
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 跨端同步反馈 */}
+                  {shopSyncNote && (
+                    <div className="df-inline-banner df-inline-banner-olive" style={{ marginBottom: 10 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span>{shopSyncNote}</span>
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-ghost"
+                          onClick={() => setShopSyncNote(null)}
+                        >
+                          知道了
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 调菜后的实际采购用量变化说明 */}
+                  {shopDiff && shopDiff.mealId === meal.id && (
+                    <div className="df-shop-diff">
+                      <div className="df-shop-diff-head">
+                        <span>调菜后采购清单变化</span>
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-ghost"
+                          onClick={() => setShopDiff(null)}
+                        >
+                          知道了
+                        </button>
+                      </div>
+                      {shopDiff.unchanged ? (
+                        <div>本次调整后，需要采买的食材和用量没有变化。</div>
+                      ) : (
+                        <>
+                          {shopDiff.added.length > 0 && (
+                            <div>新增待买：{shopDiff.added.join('、')}</div>
+                          )}
+                          {shopDiff.changed.length > 0 && (
+                            <div>用量变化：{shopDiff.changed.join('；')}</div>
+                          )}
+                          {shopDiff.removed.length > 0 && (
+                            <div>已移出：{shopDiff.removed.join('、')}</div>
+                          )}
+                        </>
+                      )}
                     </div>
                   )}
 
                   {emptyIngredientDishes.length > 0 && (
-                    <div className="notice notice-amber" style={{ marginBottom: 12 }}>
+                    <div className="df-inline-banner df-inline-banner-amber" style={{ marginBottom: 12 }}>
                       <span>
                         {emptyIngredientDishes.map(d => `「${d.title}」`).join('、')}暂未录入食材表，买菜时顺手核对是否需要补买。
                       </span>
                     </div>
                   )}
 
-                  {/* 待买列表 */}
+                  {/* 待买列表（克制状态：空心圆 + 清晰范围操作按钮，绝不红底高亮误导为已买） */}
                   {needed.length > 0 && (
-                    <div className="shop-list">
+                    <div className="df-hairline-list">
                       {needed.map(item => {
                         const sourceNames = item.dishIds
                           .map(did => resolveDishDisplay(did, meal).title)
                           .join(' · ')
-                        const busyItem = isCommandBusy(`shop:${item.id}`)
+                        const busyItem = Boolean(pendingShopIds[item.id]) || isCommandBusy(`shop:${item.id}`)
+                        const { qtyText, warnTag } = parseShoppingQtyParts(item.displayQuantity)
                         return (
-                          <div key={item.id} className="shop-row">
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-                                <span className="shop-name" style={{ fontSize: 15, fontWeight: 500 }}>
-                                  {item.name}
-                                </span>
-                                <span className="tabular" style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                                  {item.displayQuantity}
-                                </span>
-                              </div>
-                              <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                                {sourceNames ? `做 ${sourceNames}` : '临时手添项'}
+                          <div key={item.id} className="df-shop-row">
+                            <div className="df-shop-row-main">
+                              <span className="df-shop-dot" aria-hidden="true" />
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="df-shop-item-title">
+                                  <span className="df-shop-name">{item.name}</span>
+                                  <span className="df-shop-qty tabular">{qtyText}</span>
+                                  {warnTag && <span className="df-shop-qty-warn">{warnTag}</span>}
+                                </div>
+                                <div className="df-shop-source">
+                                  {sourceNames ? `做 ${sourceNames}` : '临时加买'}
+                                </div>
                               </div>
                             </div>
 
-                            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                            <div className="df-shop-actions">
                               <button
                                 type="button"
-                                className="btn btn-compact btn-secondary"
+                                className="df-shop-btn-have"
+                                aria-label={`标为本顿家里已有 ${item.name}`}
+                                title="仅标本顿家里已有，不改常备清单"
                                 disabled={busyItem}
-                                onClick={() => void handleShopStatus(item, 'have')}
+                                onClick={() => enqueueShopStatus(meal.id, item.id, item.name, 'have')}
                               >
-                                家有
+                                家已有
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-compact btn-primary"
+                                className="df-shop-btn-buy"
+                                aria-label={`标记已买到 ${item.name}`}
                                 disabled={busyItem}
-                                onClick={() => void handleShopStatus(item, 'purchased')}
+                                onClick={() => enqueueShopStatus(meal.id, item.id, item.name, 'purchased')}
                               >
                                 <CheckIcon size={14} />
-                                <span>已买</span>
+                                <span>买到了</span>
                               </button>
                             </div>
                           </div>
@@ -878,6 +1317,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                     <button
                       type="submit"
                       className="btn btn-secondary btn-sm"
+                      style={{ flexShrink: 0 }}
                       disabled={isCommandBusy(`extra:${meal.id}`) || !extraName.trim()}
                     >
                       <PlusIcon size={15} />
@@ -885,52 +1325,64 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
                     </button>
                   </form>
                   {extraError && (
-                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--danger-ink)' }}>
+                    <div style={{ marginTop: 6, fontSize: 13, color: 'var(--danger-ink)' }}>
                       {extraError}
                     </div>
                   )}
 
-                  {/* 已备齐折叠区 */}
+                  {/* 已备齐区（清晰区分 已买 vs 本顿家有，支持改回待买） */}
                   {done.length > 0 && (
                     <div style={{ marginTop: 12, borderTop: '1px solid var(--line-hairline)', paddingTop: 10 }}>
-                      <button
-                        type="button"
-                        className="btn btn-compact btn-ghost"
-                        style={{ paddingLeft: 0 }}
-                        onClick={() => setShowDoneShop(v => !v)}
-                      >
-                        <span>
-                          {showDoneShop ? '▾ 收起已备齐' : '▸ 查看已备齐'}（{done.length} 项）
-                        </span>
-                      </button>
+                      {needed.length > 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-ghost"
+                          style={{ paddingLeft: 0 }}
+                          onClick={() => setShowDoneShop(v => !v)}
+                        >
+                          <span>
+                            {showDoneShop ? '▾ 收起已备齐' : '▸ 查看已备齐'}（已买 {purchased.length} · 家有 {have.length}）
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="section-heading" style={{ marginBottom: 4 }}>
+                          已备齐明细（已买 {purchased.length} · 家有 {have.length}）
+                        </div>
+                      )}
 
-                      {showDoneShop && (
-                        <div className="shop-list" style={{ marginTop: 6 }}>
-                          {done.map(item => (
-                            <div key={item.id} className="shop-row done">
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <span className="shop-name" style={{ fontSize: 14 }}>
-                                  {item.name}
-                                </span>
-                                <span className="tabular" style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                                  {item.displayQuantity}
-                                </span>
+                      {doneExpanded && (
+                        <div className="df-hairline-list" style={{ marginTop: 6 }}>
+                          {done.map(item => {
+                            const { qtyText } = parseShoppingQtyParts(item.displayQuantity)
+                            const busyItem =
+                              Boolean(pendingShopIds[item.id]) || isCommandBusy(`shop:${item.id}`)
+                            return (
+                              <div key={item.id} className="df-shop-done-item">
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <span className="df-shop-done-name">{item.name}</span>
+                                  <span
+                                    className="tabular"
+                                    style={{ marginLeft: 8, fontSize: 12, color: 'var(--ink-tertiary)' }}
+                                  >
+                                    {qtyText}
+                                  </span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                                  <span className={`tag ${item.status === 'purchased' ? 'tag-olive' : ''}`}>
+                                    {item.status === 'have' ? '本顿家有' : '已买'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-compact btn-ghost"
+                                    disabled={busyItem}
+                                    onClick={() => enqueueShopStatus(meal.id, item.id, item.name, 'needed')}
+                                  >
+                                    改回待买
+                                  </button>
+                                </div>
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span className="tag tag-olive">
-                                  {item.status === 'have' ? '家里有' : '已买'}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="btn btn-compact btn-ghost"
-                                  disabled={isCommandBusy(`shop:${item.id}`)}
-                                  onClick={() => void handleShopStatus(item, 'needed')}
-                                >
-                                  撤回
-                                </button>
-                              </div>
-                            </div>
-                          ))}
+                            )
+                          })}
                         </div>
                       )}
                     </div>
@@ -942,63 +1394,319 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
         )}
       </section>
 
-      {/* 调菜选菜抽屉 */}
-      <Drawer
-        open={replaceTargetId !== null}
-        onClose={() => setReplaceTargetId(null)}
-        title={replaceTargetId ? '换一道替补菜' : '加一道菜进本餐'}
-      >
-        <div className="field">
-          <input
-            className="input input-inline"
-            type="search"
-            placeholder="搜菜名或分类…"
-            value={pickerSearch}
-            onChange={e => setPickerSearch(e.target.value)}
-          />
-        </div>
-        {pickerCandidates.length === 0 ? (
-          <div className="notice">
-            <span>没有更多可选的在架菜品</span>
-          </div>
-        ) : (
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
-            {pickerCandidates.map(d => (
-              <li
-                key={d.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '10px 0',
-                  borderBottom: '1px solid var(--line-hairline)',
+      {/* 主厨调菜独立抽屉（解决手机键盘/底栏遮挡、同步保草稿、保存即确认路径清晰） */}
+      {meal && chef && (
+        <Drawer
+          open={adjustOpen}
+          onClose={requestCloseAdjustDrawer}
+          title={
+            adjustView === 'pick'
+              ? replaceTargetId
+                ? '换一道替补菜'
+                : '加一道菜进本餐'
+              : meal.status === 'confirmed'
+                ? '调整已确认菜单'
+                : '调整本餐菜品与回复'
+          }
+          subtitle={
+            adjustView === 'pick'
+              ? '挑完自动回到调菜草稿，保存后才正式生效'
+              : meal.status === 'confirmed'
+                ? '保存后会按新菜品差量同步共享采购清单'
+                : '保存后才生效，也可以直接保存并确认生成采购清单'
+          }
+          footer={
+            adjustView === 'pick' ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setAdjustView('edit')
+                  setReplaceTargetId(null)
                 }}
               >
-                <div>
-                  <div style={{ fontWeight: 500 }}>{d.title}</div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-                    {d.category || '家常菜'}{d.minutes ? ` · ${d.minutes}分钟` : ''}
-                  </div>
-                </div>
+                <ChevronLeftIcon size={16} />
+                <span>返回调菜列表</span>
+              </button>
+            ) : (
+              <div className="df-footer-stack">
                 <button
                   type="button"
-                  className="btn btn-compact btn-primary"
-                  onClick={() => {
-                    if (replaceTargetId) {
-                      setDraftDishIds(prev => prev.map(x => (x === replaceTargetId ? d.id : x)))
-                    } else {
-                      setDraftDishIds(prev => (prev.includes(d.id) ? prev : [...prev, d.id]))
-                    }
-                    setReplaceTargetId(null)
-                  }}
+                  className="btn btn-secondary"
+                  disabled={adjustBusy || confirmBusy}
+                  onClick={requestCloseAdjustDrawer}
                 >
-                  选这道
+                  {adjustDirty ? '暂存 / 收起' : '收起'}
                 </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Drawer>
+                {meal.status === 'accepted' ? (
+                  <>
+                    {adjustDirty && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={adjustBusy || confirmBusy}
+                        onClick={() => void handleSaveAdjust({ andConfirm: false })}
+                      >
+                        {adjustBusy ? '保存中…' : '只保存调整'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={adjustBusy || confirmBusy}
+                      onClick={() => void handleSaveAdjust({ andConfirm: true })}
+                    >
+                      {adjustBusy || confirmBusy
+                        ? '处理中…'
+                        : adjustDirty
+                          ? '保存并确认菜单'
+                          : '确认菜单并生成采购'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={adjustBusy || (!adjustDirty && !adjustConflict)}
+                    onClick={() => void handleSaveAdjust({ andConfirm: false })}
+                  >
+                    {adjustBusy
+                      ? '更新中…'
+                      : adjustConflict
+                        ? '按最新餐单保存调整'
+                        : '保存并更新采购'}
+                  </button>
+                )}
+              </div>
+            )
+          }
+        >
+          {adjustView === 'pick' ? (
+            <div className="df-stack">
+              <div className="field" style={{ marginBottom: 0 }}>
+                <input
+                  className="input input-inline"
+                  type="search"
+                  placeholder="搜菜名或分类…"
+                  value={pickerSearch}
+                  onChange={e => setPickerSearch(e.target.value)}
+                />
+              </div>
+              {pickerCandidates.length === 0 ? (
+                <div className="df-inline-banner">
+                  <span>没有更多可选的在架菜品</span>
+                </div>
+              ) : (
+                <ul className="df-hairline-list">
+                  {pickerCandidates.map(d => (
+                    <li key={d.id} className="df-dish-row" style={{ padding: '9px 0' }}>
+                      <div className="df-dish-link" style={{ minHeight: 48 }}>
+                        <div className="df-dish-thumb-sm">
+                          {d.photo ? (
+                            <PhotoFrame photoId={d.photo} alt={d.title} size="thumb" ratio="1x1" />
+                          ) : (
+                            <DishFallbackCard dish={d} ratio="1x1" />
+                          )}
+                        </div>
+                        <div className="df-dish-meta">
+                          <div className="df-dish-title" style={{ fontSize: 15 }}>{d.title}</div>
+                          <div className="df-dish-sub tabular">
+                            {d.category || '家常菜'}
+                            {d.minutes ? ` · ${d.minutes} 分钟` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                          if (replaceTargetId) {
+                            setDraftDishIds(prev => prev.map(x => (x === replaceTargetId ? d.id : x)))
+                          } else {
+                            setDraftDishIds(prev => (prev.includes(d.id) ? prev : [...prev, d.id]))
+                          }
+                          setReplaceTargetId(null)
+                          setAdjustView('edit')
+                        }}
+                      >
+                        选这道
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <div className="df-stack" style={{ paddingBottom: 16 }}>
+              {closeGuardOpen && adjustDirty && (
+                <div className="df-adjust-guard" role="alert">
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>
+                    还有未保存的调菜修改（{describeAdjustDelta(currentAdjustDraft, meal)}）
+                  </div>
+                  <div style={{ fontSize: 13 }}>
+                    可以先把草稿暂存下来稍后继续，或者放弃这次修改。
+                  </div>
+                  <div className="df-banner-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={handleStashAndClose}
+                    >
+                      暂存草稿收起
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-outline"
+                      onClick={handleDiscardAndClose}
+                    >
+                      放弃未保存修改
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      onClick={() => setCloseGuardOpen(false)}
+                    >
+                      继续调菜
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="section-heading" style={{ marginBottom: 4 }}>
+                  本餐菜品（当前 {draftDishIds.length} 道）
+                </div>
+                <div className="df-hairline-list">
+                  {draftDishIds.map(id => {
+                    const info = resolveDishDisplay(id, meal)
+                    return (
+                      <div key={id} className="df-adjust-row">
+                        <div className="df-dish-link" style={{ minHeight: 44 }}>
+                          <div className="df-dish-thumb-sm" style={{ width: 42, height: 42 }}>
+                            {info.photo ? (
+                              <PhotoFrame photoId={info.photo} alt={info.title} size="thumb" ratio="1x1" />
+                            ) : (
+                              <DishFallbackCard
+                                dish={{
+                                  title: info.title,
+                                  category: info.live?.category ?? '菜品',
+                                  ingredients: info.live?.ingredients ?? [],
+                                  signature: false,
+                                }}
+                                ratio="1x1"
+                              />
+                            )}
+                          </div>
+                          <span style={{ fontSize: 15, fontWeight: 500 }}>{info.title}</span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="btn btn-compact btn-secondary"
+                            onClick={() => {
+                              setPickerSearch('')
+                              setReplaceTargetId(id)
+                              setAdjustView('pick')
+                            }}
+                          >
+                            <SwapIcon size={13} />
+                            <span>换一道</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`移除 ${info.title}`}
+                            disabled={draftDishIds.length <= 1}
+                            onClick={() => setDraftDishIds(prev => prev.filter(x => x !== id))}
+                          >
+                            <TrashIcon size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-block"
+                disabled={draftDishIds.length >= 30}
+                onClick={() => {
+                  setPickerSearch('')
+                  setReplaceTargetId('')
+                  setAdjustView('pick')
+                }}
+              >
+                <PlusIcon size={16} />
+                <span>加一道菜进这顿</span>
+              </button>
+
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="field-label" htmlFor="chef-reply-input">
+                  <span>回复给点菜人</span>
+                  <span className="field-hint tabular">{draftReply.length}/500</span>
+                </label>
+                <textarea
+                  id="chef-reply-input"
+                  className="textarea"
+                  rows={2}
+                  maxLength={500}
+                  placeholder="例如：加个玉米排骨汤，晚点一起吃。"
+                  value={draftReply}
+                  onFocus={e => {
+                    const el = e.currentTarget
+                    window.setTimeout(() => {
+                      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+                    }, 180)
+                  }}
+                  onChange={e => setDraftReply(e.target.value)}
+                />
+              </div>
+
+              {adjustConflict && (
+                <div className="df-inline-banner df-inline-banner-amber">
+                  <span>{adjustConflict}</span>
+                  <div className="df-banner-actions">
+                    <button
+                      type="button"
+                      className="btn btn-compact btn-secondary"
+                      onClick={() => {
+                        clearStashedDraft(meal.id)
+                        setDraftDishIds(meal.dishIds)
+                        setDraftReply(meal.reply)
+                        setAdjustBaseVersion(meal.version)
+                        setAdjustConflict(null)
+                      }}
+                    >
+                      放弃草稿，同步最新菜单
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {adjustError && (
+                <div className="df-inline-banner df-inline-banner-danger">
+                  <span>{adjustError}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </Drawer>
+      )}
+
+      <ConfirmDialog
+        open={confirmIgnoreDraftOpen}
+        title="还有未保存的调菜草稿"
+        message="确认后将忽略你暂存的调菜修改，直接按上方当前显示的原菜单生成共享采购清单。"
+        confirmLabel="仍按原单确认"
+        cancelLabel="回去看看草稿"
+        busy={confirmBusy}
+        onCancel={() => setConfirmIgnoreDraftOpen(false)}
+        onConfirm={() => {
+          if (meal) void handleConfirmDirect(meal)
+        }}
+      />
 
       <ConfirmDialog
         open={cancelConfirmOpen}
@@ -1018,7 +1726,7 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook }: Props) {
       <ConfirmDialog
         open={completeConfirmOpen}
         title="确认已完成并开饭？"
-        message="完成后这顿菜将归档入餐厅日记，两人都可以分别按菜打分、写心得与传照片。"
+        message="完成后这顿菜将放进餐厅日记，两人都可以按菜写下这一顿的口味和感受。"
         confirmLabel="上菜开饭"
         busy={meal ? isCommandBusy(`complete:${meal.id}`) : false}
         onCancel={() => setCompleteConfirmOpen(false)}
