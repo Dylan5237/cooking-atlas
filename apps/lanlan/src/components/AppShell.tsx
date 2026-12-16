@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isChef, isMealActive } from '../lib/domainView'
 import { formatHoursLabel } from '../lib/menuViewState'
 import { useApp } from '../state/AppContext'
@@ -38,6 +38,38 @@ export function AppShell({
 }: Props) {
   const { state, syncIssue, syncNow, tray } = useApp()
   const [keyboardOpen, setKeyboardOpen] = useState(false)
+  const [trayAnnouncement, setTrayAnnouncement] = useState('')
+  const prevTrayRef = useRef<{ identity: string; count: number; tab: ActiveTab } | null>(null)
+
+  const activeDishSet = useMemo(
+    () => new Set((state?.dishes ?? []).filter(d => !d.archived).map(d => d.id)),
+    [state?.dishes],
+  )
+  const trayCount = state ? tray.dishIds.filter(id => activeDishSet.has(id)).length : 0
+  const shellIdentity = state ? `${state.id}:${state.me.id}` : null
+
+  useEffect(() => {
+    if (!shellIdentity) {
+      prevTrayRef.current = null
+      setTrayAnnouncement('')
+      return
+    }
+    const prev = prevTrayRef.current
+    if (!prev || prev.identity !== shellIdentity) {
+      prevTrayRef.current = { identity: shellIdentity, count: trayCount, tab: activeTab }
+      setTrayAnnouncement('')
+      return
+    }
+    if (prev.count !== trayCount) {
+      prevTrayRef.current = { identity: shellIdentity, count: trayCount, tab: activeTab }
+      setTrayAnnouncement(trayCount > 0 ? `待点单已选 ${trayCount} 道菜` : '待点单已清空')
+      return
+    }
+    if (prev.tab !== activeTab) {
+      prevTrayRef.current = { identity: shellIdentity, count: trayCount, tab: activeTab }
+      setTrayAnnouncement('')
+    }
+  }, [shellIdentity, trayCount, activeTab])
 
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
@@ -73,8 +105,6 @@ export function AppShell({
 
   const activeMealsCount = state.meals.filter(isMealActive).length
   const unfulfilledWishes = state.wishes.filter(w => !w.dishId).length
-  const activeDishSet = new Set(state.dishes.filter(d => !d.archived).map(d => d.id))
-  const trayCount = tray.dishIds.filter(id => activeDishSet.has(id)).length
   const chef = isChef(state)
   const hoursInfo = formatHoursLabel(state.hours)
 
@@ -108,7 +138,7 @@ export function AppShell({
   return (
     <div className={`app-shell ${keyboardOpen ? 'keyboard-open' : ''}`}>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {trayCount ? `待点单已选 ${trayCount} 道菜` : '待点单已清空'}
+        {trayAnnouncement}
       </span>
       {syncIssue !== 'none' && (
         <div className={`sync-banner ${syncIssue === 'offline' ? 'offline' : ''}`}>
@@ -151,7 +181,7 @@ export function AppShell({
             </div>
           </div>
 
-          <nav className="sidebar-nav">
+          <nav className="sidebar-nav" aria-label="主导航菜单">
             {navItems.map(item => {
               const active = activeTab === item.key
               return (
