@@ -155,7 +155,7 @@ export function WishesPage({ onOpenDish }: Props) {
           pendingWishes.length === 0 ? (
             <div className="paper-block" style={{ padding: '30px 18px', textAlign: 'center' }}>
               <h2 className="serif" style={{ margin: '0 0 8px', fontSize: 19 }}>
-                想吃清单还是空的
+                {unlockedWishes.length ? '之前许的愿都学会了' : '想吃清单还是空的'}
               </h2>
               <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink-secondary)' }}>
                 在外吃到惊艳的菜、或者忽然馋某个味道时，随时记在这里让主厨去学。
@@ -166,7 +166,7 @@ export function WishesPage({ onOpenDish }: Props) {
                 onClick={() => setWishOpen(true)}
               >
                 <PlusIcon size={16} />
-                <span>许第一个愿</span>
+                <span>{unlockedWishes.length ? '再许一个愿' : '许第一个愿'}</span>
               </button>
             </div>
           ) : (
