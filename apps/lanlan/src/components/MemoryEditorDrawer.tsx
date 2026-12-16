@@ -8,13 +8,18 @@ import {
   isChef,
 } from '../lib/domainView'
 import {
+  decideScopedDraftWrite,
+  emptyDraftWriteGuard,
   readScopedJson,
   removeScopedKey,
+  scopedStorageKey,
   storageIdentityOf,
   writeScopedJson,
+  type DraftWriteGuard,
 } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/dinner-flow.css'
+import '../styles/ux-polish.css'
 import { DishFallbackCard } from './DishFallbackCard'
 import { Drawer } from './Drawer'
 import { PhotoFrame } from './PhotoFrame'
@@ -63,6 +68,16 @@ function isDraftDirtyForMeal(
   )
 }
 
+function serializeMemoryDrafts(map: Record<string, DishMemoryDraft>): string {
+  const keys = Object.keys(map).sort()
+  if (keys.length === 0) return ''
+  const ordered: Record<string, DishMemoryDraft> = {}
+  for (const key of keys) {
+    ordered[key] = map[key]
+  }
+  return JSON.stringify(ordered)
+}
+
 function parseStoredMemoryDrafts(raw: unknown): Record<string, DishMemoryDraft> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: Record<string, DishMemoryDraft> = {}
@@ -99,14 +114,28 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
 
   const mealDishes = useMemo(() => {
     if (!state || !meal) return []
-    const ids = meal.dishIds.length > 0 ? meal.dishIds : meal.snapshots.map(s => s.id)
+    const ids: string[] = []
+    const seen = new Set<string>()
+    for (const id of meal.dishIds) {
+      if (!seen.has(id)) {
+        seen.add(id)
+        ids.push(id)
+      }
+    }
+    for (const snap of meal.snapshots) {
+      if (!seen.has(snap.id)) {
+        seen.add(snap.id)
+        ids.push(snap.id)
+      }
+    }
     return ids.map(id => {
       const live = state.dishes.find(d => d.id === id)
       const snap = meal.snapshots.find(s => s.id === id)
       return {
         id,
-        title: live?.title ?? snap?.title ?? '已记录菜品',
-        photo: live?.photo ?? snap?.photo ?? null,
+        // 餐后记忆抽屉的菜名与配图优先使用点餐当时的快照，防止菜谱修改后记录错位
+        title: snap?.title?.trim() || live?.title?.trim() || '已记录菜品',
+        photo: snap?.photo ?? live?.photo ?? null,
         liveDish: live ?? null,
       }
     })
@@ -123,24 +152,29 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   const [closeGuardOpen, setCloseGuardOpen] = useState(false)
   const [coverCandidate, setCoverCandidate] = useState<{ dishId: string; photoId: string } | null>(null)
 
-  const hydratedKeyRef = useRef<string | null>(null)
-  const lastSavedStorageRef = useRef<string>('')
+  const draftGuardRef = useRef<DraftWriteGuard>(emptyDraftWriteGuard())
+  const loadedSessionRef = useRef<string | null>(null)
   const latestStateRef = useRef(state)
   latestStateRef.current = state
 
-  const identity = state ? storageIdentityOf(state) : null
+  const identity = useMemo(
+    () => (state ? storageIdentityOf(state) : null),
+    [state?.id, state?.me.id],
+  )
   const draftSuffix = meal ? `draft:memory:${encodeURIComponent(meal.id)}` : null
+  const draftStorageKey =
+    identity && draftSuffix ? scopedStorageKey(identity, draftSuffix) : null
   const currentSessionKey =
     target && meal && identity && draftSuffix
       ? `${identity.restaurantId}:${identity.memberId}:${meal.id}`
       : null
 
-  // 打开某餐时：定位初始菜并恢复该餐未保存的本地草稿（按餐厅+成员隔离）
+  // 打开某餐时：按餐水合本地草稿，并用写入守卫保护打开首帧与同餐切换不覆盖已存草稿
   useEffect(() => {
-    if (!target || !meal || !state || !identity || !draftSuffix) {
-      hydratedKeyRef.current = null
-      lastSavedStorageRef.current = ''
-      setDraftsByDish({})
+    if (!target || !meal || !state || !identity || !draftSuffix || !draftStorageKey || !currentSessionKey) {
+      draftGuardRef.current = emptyDraftWriteGuard()
+      loadedSessionRef.current = null
+      setDraftsByDish(prev => (Object.keys(prev).length === 0 ? prev : {}))
       setCloseGuardOpen(false)
       setRestoredNotice(false)
       setSavedBanner(null)
@@ -149,6 +183,8 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
       setCoverCandidate(null)
       return
     }
+
+    if (loadedSessionRef.current === currentSessionKey) return
 
     const validIds = new Set(mealDishes.map(d => d.id))
     const firstId =
@@ -170,17 +206,30 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
         restored[dishId] = draft
       }
     }
+    const restoredSerialized = serializeMemoryDrafts(restored)
+    draftGuardRef.current = {
+      loadedKey: draftStorageKey,
+      loadedSerialized: restoredSerialized,
+      pendingKey: draftStorageKey,
+      pendingSerialized: restoredSerialized,
+    }
+    loadedSessionRef.current = currentSessionKey
     setDraftsByDish(restored)
     setRestoredNotice(Object.keys(restored).length > 0)
-    hydratedKeyRef.current = currentSessionKey
-    lastSavedStorageRef.current =
-      Object.keys(restored).length > 0 ? JSON.stringify(restored) : ''
-  }, [target?.mealId, target?.dishId, state?.id, state?.me.id])
+  }, [currentSessionKey])
 
-  // 仅当真正存在脏草稿且已完成水合时落盘；干净时清除本地草稿键
+  // 同餐内外部指定切换菜品时只切标签页，不清空或重覆盖尚未保存的草稿
   useEffect(() => {
-    if (!currentSessionKey || hydratedKeyRef.current !== currentSessionKey) return
-    if (!identity || !draftSuffix || !meal || !state) return
+    if (!target?.dishId || !currentSessionKey || loadedSessionRef.current !== currentSessionKey) return
+    if (mealDishes.some(d => d.id === target.dishId)) {
+      setActiveDishId(target.dishId)
+    }
+  }, [target?.dishId, currentSessionKey, mealDishes])
+
+  // 仅当完成水合且用户产生真实改动时写回存储，首帧或未改状态绝不覆盖/误删已有草稿
+  useEffect(() => {
+    if (!currentSessionKey || loadedSessionRef.current !== currentSessionKey) return
+    if (!identity || !draftSuffix || !draftStorageKey || !meal || !state) return
 
     const dirtyOnly: Record<string, DishMemoryDraft> = {}
     for (const [dishId, draft] of Object.entries(draftsByDish)) {
@@ -188,15 +237,16 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
         dirtyOnly[dishId] = draft
       }
     }
-    const serialized = Object.keys(dirtyOnly).length > 0 ? JSON.stringify(dirtyOnly) : ''
-    if (serialized === lastSavedStorageRef.current) return
-    lastSavedStorageRef.current = serialized
+    const serialized = serializeMemoryDrafts(dirtyOnly)
+    const decision = decideScopedDraftWrite(draftGuardRef.current, draftStorageKey, serialized)
+    draftGuardRef.current = decision.guard
+    if (!decision.write) return
     if (serialized) {
       writeScopedJson(identity, draftSuffix, dirtyOnly)
     } else {
       removeScopedKey(identity, draftSuffix)
     }
-  }, [draftsByDish, currentSessionKey, meal, state])
+  }, [draftsByDish, currentSessionKey, draftStorageKey, meal, state])
 
   if (!target || !state || !meal) return null
 
@@ -399,7 +449,14 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
         }
       }
       if (identity && draftSuffix) removeScopedKey(identity, draftSuffix)
-      lastSavedStorageRef.current = ''
+      if (draftStorageKey) {
+        draftGuardRef.current = {
+          loadedKey: draftStorageKey,
+          loadedSerialized: '',
+          pendingKey: null,
+          pendingSerialized: null,
+        }
+      }
       setCloseGuardOpen(false)
       if (closeAfter) onClose()
     } finally {
@@ -426,9 +483,10 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
   }
 
   function handleDiscardAndClose() {
+    draftGuardRef.current = emptyDraftWriteGuard()
+    loadedSessionRef.current = null
     setDraftsByDish({})
     if (identity && draftSuffix) removeScopedKey(identity, draftSuffix)
-    lastSavedStorageRef.current = ''
     setCloseGuardOpen(false)
     onClose()
   }
@@ -578,7 +636,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
             <button
               key={item.id}
               type="button"
-              className={`df-mem-tab ${active ? 'active' : ''}`}
+              className={`df-mem-tab ux-mem-tab ${active ? 'active' : ''}`}
               onClick={() => handleSwitchDish(item.id)}
             >
               <span>{item.title}</span>
@@ -614,7 +672,7 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
             <div className="serif" style={{ fontSize: 17, fontWeight: 600 }}>
               {currentDishEntry.title}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
+            <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
               {currentIsDirty
                 ? '有未保存的改动（切换菜品也不会丢）'
                 : meal.memories.some(m => m.by === state.me.id && m.dishId === currentId)
