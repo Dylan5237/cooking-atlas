@@ -1,9 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="兰兰餐厅">
-  <rect width="512" height="512" fill="#F6F3EC" rx="88" />
-  <rect x="28" y="28" width="456" height="456" rx="68" fill="none" stroke="#231D18" stroke-opacity="0.16" stroke-width="3" />
-  <circle cx="256" cy="256" r="154" fill="#FCFBF8" stroke="#B33F2A" stroke-width="6" />
-  <circle cx="256" cy="256" r="126" fill="none" stroke="#231D18" stroke-opacity="0.14" stroke-width="2" />
-  <path d="M188 150v212M188 150c0-10 8-18 18-18M174 150v58c0 18 14 28 14 28s14-10 14-28v-58" fill="none" stroke="#B33F2A" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" />
-  <text x="256" y="282" text-anchor="middle" font-family="'Songti SC','Noto Serif SC','STSong',Georgia,serif" font-size="148" font-weight="600" fill="#231D18" letter-spacing="6">兰</text>
-  <line x1="212" y1="330" x2="300" y2="330" stroke="#B33F2A" stroke-width="5" stroke-linecap="round" />
+  <rect width="512" height="512" rx="96" fill="#F6F3EC" />
+  <rect
+    x="32"
+    y="32"
+    width="448"
+    height="448"
+    rx="70"
+    fill="none"
+    stroke="#231D18"
+    stroke-opacity="0.12"
+    stroke-width="2.5"
+  />
+  <rect x="108" y="108" width="296" height="296" rx="40" fill="#B33F2A" />
+  <rect
+    x="126"
+    y="126"
+    width="260"
+    height="260"
+    rx="28"
+    fill="none"
+    stroke="#FCFBF8"
+    stroke-opacity="0.34"
+    stroke-width="2.5"
+  />
+  <g fill="none" stroke="#FCFBF8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M218 176 L236 204" stroke-width="18" />
+    <path d="M296 172 L274 206" stroke-width="18" />
+    <path d="M182 232 L330 232" stroke-width="18" />
+    <path d="M198 282 L314 282" stroke-width="17" />
+    <path d="M164 336 L348 336" stroke-width="19" />
+  </g>
 </svg>

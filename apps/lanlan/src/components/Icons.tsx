@@ -1,6 +1,7 @@
 import type { SVGProps } from 'react'
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number }
+type TabIconProps = IconProps & { active?: boolean }
 
 function BaseIcon({ size = 20, children, ...rest }: IconProps) {
   return (
@@ -10,7 +11,7 @@ function BaseIcon({ size = 20, children, ...rest }: IconProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.6}
+      strokeWidth={1.55}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -21,39 +22,59 @@ function BaseIcon({ size = 20, children, ...rest }: IconProps) {
   )
 }
 
-export function MenuTabIcon(props: IconProps) {
+export function MenuTabIcon({ active = false, ...rest }: TabIconProps) {
   return (
-    <BaseIcon {...props}>
-      <path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H19v18H7.5A2.5 2.5 0 0 0 5 22z" />
-      <path d="M5 4.5V22" />
-      <path d="M9.5 7.5h5.5M9.5 11.5h4" />
+    <BaseIcon {...rest}>
+      <path
+        d="M5.5 4.75A2.25 2.25 0 0 1 7.75 2.5H18.5v17.25H7.75A2.25 2.25 0 0 0 5.5 22z"
+        fill={active ? 'currentColor' : 'none'}
+        fillOpacity={active ? 0.12 : 0}
+      />
+      <path d="M5.5 4.75V22" />
+      <path d="M9.5 7.75h5.5M9.5 11.5h4" />
     </BaseIcon>
   )
 }
 
-export function TonightTabIcon(props: IconProps) {
+export function TonightTabIcon({ active = false, ...rest }: TabIconProps) {
   return (
-    <BaseIcon {...props}>
-      <circle cx="12" cy="12" r="8" />
-      <circle cx="12" cy="12" r="4" />
-      <path d="M3 12h1M20 12h1" />
+    <BaseIcon {...rest}>
+      <path d="M9 5.5c-.6-1 .5-1.9 0-2.8M12 5c-.6-1 .5-1.9 0-2.8M15 5.5c-.6-1 .5-1.9 0-2.8" />
+      <path
+        d="M4 11h16c0 4.6-3.4 8-8 8s-8-3.4-8-8z"
+        fill={active ? 'currentColor' : 'none'}
+        fillOpacity={active ? 0.12 : 0}
+      />
+      <path d="M9.2 19v1.8h5.6V19" />
     </BaseIcon>
   )
 }
 
-export function WishTabIcon(props: IconProps) {
+export function WishTabIcon({ active = false, ...rest }: TabIconProps) {
   return (
-    <BaseIcon {...props}>
-      <path d="M12 3l1.9 5.3 5.6.2-4.4 3.5 1.5 5.5L12 14.3l-4.6 3.2 1.5-5.5L4.5 8.5l5.6-.2z" />
+    <BaseIcon {...rest}>
+      <path
+        d="M12 3.2l2.1 5 5.4.4-4.1 3.5 1.3 5.3-4.7-2.9-4.7 2.9 1.3-5.3-4.1-3.5 5.4-.4z"
+        fill={active ? 'currentColor' : 'none'}
+        fillOpacity={active ? 0.14 : 0}
+      />
     </BaseIcon>
   )
 }
 
-export function JournalTabIcon(props: IconProps) {
+export function JournalTabIcon({ active = false, ...rest }: TabIconProps) {
   return (
-    <BaseIcon {...props}>
-      <rect x="4" y="4" width="16" height="16" rx="2" />
-      <path d="M8 9h8M8 13h8M8 17h5" />
+    <BaseIcon {...rest}>
+      <rect
+        x="4.5"
+        y="3.5"
+        width="15"
+        height="17"
+        rx="2"
+        fill={active ? 'currentColor' : 'none'}
+        fillOpacity={active ? 0.12 : 0}
+      />
+      <path d="M8.5 3.5v17M11.5 8.5h4.5M11.5 12.5h4.5M13.5 3.5v4l1.2-.9 1.3.9v-4" />
     </BaseIcon>
   )
 }

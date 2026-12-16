@@ -190,7 +190,7 @@
   border-bottom: 1px solid var(--line-hairline);
   overflow-x: auto;
   scrollbar-width: none;
-  padding-left: 16px;
+  padding: 0 var(--space-page-x);
 }
 
 .tab-underline-bar::-webkit-scrollbar {
@@ -209,6 +209,11 @@
   color: var(--ink-secondary);
   white-space: nowrap;
   flex-shrink: 0;
+  transition: color 160ms var(--ease-bistro);
+}
+
+.tab-underline-item:hover {
+  color: var(--ink-primary);
 }
 
 .tab-underline-item.active {
@@ -232,14 +237,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 横向分类文字条（左侧留白 16px 防微信右滑误触） */
+/* 横向分类文字条（两侧留白 16px 防微信右滑误触） */
 .cat-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 8px 16px 8px 16px;
+  padding: 8px var(--space-page-x);
 }
 
 .cat-strip::-webkit-scrollbar {
@@ -258,6 +263,7 @@
   white-space: nowrap;
   position: relative;
   flex-shrink: 0;
+  transition: background-color 160ms var(--ease-bistro), color 160ms var(--ease-bistro), border-color 160ms var(--ease-bistro);
 }
 
 .cat-chip::after {
@@ -376,12 +382,13 @@
   color: var(--ink-secondary);
 }
 
-/* 照片框与手写私厨餐牌卡 */
+/* 照片框与手写私厨餐牌卡（保持食物色彩真实不加滤镜） */
 .photo-box {
   position: relative;
   overflow: hidden;
   background: var(--bg-subtle);
   border-radius: var(--radius-media);
+  box-shadow: inset 0 0 0 1px rgba(35, 29, 24, 0.07);
 }
 
 .photo-box.ratio-4x3 { aspect-ratio: 4 / 3; }
@@ -392,7 +399,14 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: opacity 220ms var(--ease-bistro);
+  transition: opacity 220ms var(--ease-bistro), transform 320ms var(--ease-bistro);
+}
+
+@media (hover: hover) {
+  .dish-card-thumb:hover .photo-box img,
+  .dish-feature-media:hover .photo-box img {
+    transform: scale(1.02);
+  }
 }
 
 .photo-corner-tag {
@@ -401,12 +415,13 @@
   left: 8px;
   padding: 2px 7px;
   border-radius: var(--radius-tag);
-  background: rgba(35, 29, 24, 0.72);
+  background: rgba(35, 29, 24, 0.78);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   color: var(--ink-inverse);
   font-size: 12px;
   font-weight: 500;
+  letter-spacing: 0.06em;
   line-height: 1.35;
 }
 
@@ -415,14 +430,14 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px;
-  background: var(--bg-card-fallback);
-  border: 1px solid var(--line-hairline);
+  padding: 13px 13px 12px;
+  background: linear-gradient(160deg, #f5f1e7 0%, #ede7da 100%);
+  border: 1px solid rgba(35, 29, 24, 0.14);
   border-radius: var(--radius-media);
   overflow: hidden;
 }
 
-.fallback-plaque::after {
+.fallback-plaque::before {
   content: "";
   position: absolute;
   inset: 5px;
@@ -431,8 +446,20 @@
   pointer-events: none;
 }
 
+.fallback-plaque::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 8px;
+  height: 8px;
+  border-right: 1px solid rgba(179, 63, 42, 0.35);
+  border-bottom: 1px solid rgba(179, 63, 42, 0.35);
+  pointer-events: none;
+}
+
 .fallback-plaque.ratio-4x3 { aspect-ratio: 4 / 3; }
-.fallback-plaque.ratio-16x10 { aspect-ratio: 16 / 10; padding: 18px 20px; }
+.fallback-plaque.ratio-16x10 { aspect-ratio: 16 / 10; padding: 18px 22px; }
 .fallback-plaque.ratio-1x1 {
   aspect-ratio: 1 / 1;
   padding: 4px;
@@ -440,9 +467,35 @@
   justify-content: center;
 }
 
+.fallback-plaque.ratio-1x1::before {
+  inset: 3px;
+}
+
+.fallback-plaque.ratio-1x1::after {
+  display: none;
+}
+
+.fallback-plaque-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
 .fallback-plaque-cat {
   font-size: 12px;
   color: var(--ink-tertiary);
+  letter-spacing: 0.05em;
+}
+
+.fallback-plaque-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .fallback-plaque-title {
@@ -455,6 +508,17 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  word-break: break-word;
+}
+
+.fallback-plaque-rule {
+  width: 20px;
+  height: 1px;
+  background: rgba(179, 63, 42, 0.42);
+}
+
+.fallback-plaque.ratio-16x10 .fallback-plaque-center {
+  align-items: center;
 }
 
 .fallback-plaque.ratio-16x10 .fallback-plaque-title {
@@ -462,7 +526,13 @@
   text-align: center;
 }
 
+.fallback-plaque.ratio-16x10 .fallback-plaque-sub {
+  text-align: center;
+}
+
 .fallback-plaque-sub {
+  position: relative;
+  z-index: 1;
   font-size: 12px;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -470,17 +540,38 @@
   text-overflow: ellipsis;
 }
 
-/* 菜单双列画册 & 高密度目录 */
+.fallback-plaque-mini {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-serif);
+  font-synthesis-weight: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  letter-spacing: 0.04em;
+}
+
+.fallback-plaque-mini-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* 菜单双列画册 & 目录 */
 .dish-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px var(--space-gap);
+  gap: 16px var(--space-gap);
 }
 
 @media (min-width: 640px) {
   .dish-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px 14px;
+    gap: 18px 14px;
   }
 }
 
@@ -503,9 +594,9 @@
 
 .dish-card-meta {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   padding: 0 2px;
 }
 
@@ -524,10 +615,11 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  word-break: break-word;
 }
 
 .dish-card-sub {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 12px;
   color: var(--ink-tertiary);
   white-space: nowrap;
@@ -547,7 +639,11 @@
   border: 1px solid var(--line-strong);
   background: var(--bg-surface);
   color: var(--ink-primary);
-  transition: background-color 160ms var(--ease-bistro), border-color 160ms var(--ease-bistro), color 160ms var(--ease-bistro);
+  transition:
+    background-color 160ms var(--ease-bistro),
+    border-color 160ms var(--ease-bistro),
+    color 160ms var(--ease-bistro),
+    transform 140ms var(--ease-bistro);
 }
 
 .order-pill-btn::after {
@@ -556,13 +652,25 @@
   inset: -4px;
 }
 
+.order-pill-btn:hover {
+  background: var(--bg-subtle);
+}
+
+.order-pill-btn:active {
+  transform: scale(0.92);
+}
+
 .order-pill-btn.selected {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--ink-inverse);
 }
 
-/* 高密度目录行 */
+.order-pill-btn.selected:hover {
+  background: var(--accent-press);
+}
+
+/* 精简目录行 */
 .dish-list {
   display: flex;
   flex-direction: column;
@@ -574,7 +682,7 @@
   align-items: center;
   gap: 12px;
   min-height: 68px;
-  padding: 8px 0;
+  padding: 9px 0;
   border-bottom: 1px solid var(--line-hairline);
 }
 
