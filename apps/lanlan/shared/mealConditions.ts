@@ -3,6 +3,8 @@
  * 不依赖 Node、浏览器、网络、环境变量或任何凭据。
  */
 
+import type { Dish } from '../contract'
+
 export type RecommendConstraints = {
   servings: number
   maxMinutes: number | null
@@ -55,6 +57,56 @@ export function ingredientMatches(term: string, ingredientName: string): boolean
   if (target === ing) return true
   const group = aliasGroupFor(target)
   return group ? group.some(alias => normalizeName(alias) === ing) : false
+}
+
+const SPICY_RE = /辣|麻婆|剁椒|泡椒|麻辣|水煮鱼|水煮肉|花椒|藤椒|小米椒|朝天椒|红油/
+
+function aliasAppearsInText(alias: string, text: string): boolean {
+  if (!alias) return false
+  if (alias === '葱') return text.replace(/洋葱|圆葱/g, '').includes('葱')
+  if (alias === '米') {
+    return text.replace(/小米|糯米|玉米|薏米|高粱米|花生米|虾米/g, '').includes('米')
+  }
+  return text.includes(alias)
+}
+
+function avoidanceTermInText(term: string, text: string): boolean {
+  if (!term) return false
+  if (term === '葱' || term === '米') return aliasAppearsInText(term, text)
+  if (text.includes(term)) return true
+  const group = aliasGroupFor(term)
+  if (!group) return false
+  return group.some(alias => aliasAppearsInText(normalizeName(alias), text))
+}
+
+/**
+ * 只按菜名、分类、用料与备注识别明确忌口；口味辅助，不构成医疗建议或安全保证。
+ * 照片轻录等没有用料记录的菜仍可由菜名/分类命中。
+ */
+export function conflictsWithAvoidance(
+  dish: Pick<Dish, 'title' | 'category' | 'ingredients'>,
+  c: Pick<RecommendConstraints, 'avoidSpicy' | 'avoidTerms'>,
+): boolean {
+  const ingredients = Array.isArray(dish.ingredients) ? dish.ingredients : []
+  const parts = [
+    dish.title,
+    dish.category,
+    ...ingredients.flatMap(item => [item?.name, item?.note]),
+  ].filter((value): value is string => typeof value === 'string')
+  const search = normalizeText(parts.join(' '))
+  const terms = (Array.isArray(c.avoidTerms) ? c.avoidTerms : [])
+    .map(term => normalizeText(typeof term === 'string' ? term : '').trim())
+    .filter(Boolean)
+  if (!search) return false
+  const avoidSpicy = c.avoidSpicy || terms.some(term => term.includes('辣'))
+  if (avoidSpicy && SPICY_RE.test(search)) return true
+  if (!terms.length) return false
+  const names = ingredients
+    .map(item => (item && typeof item.name === 'string' ? item.name : ''))
+    .filter(Boolean)
+  return terms.some(term =>
+    avoidanceTermInText(term, search) || names.some(name => ingredientMatches(term, name)),
+  )
 }
 
 export function parseChineseNumber(token: string): number | null {
@@ -116,16 +168,21 @@ export function parseConstraints(text: string): RecommendConstraints {
 
   let avoidSpicy = /不吃辣|不要辣|不能吃辣|忌辣|少辣|免辣|不辣/.test(working)
   const avoidTerms: string[] = []
-  const avoidPattern = /(?:不想吃|不吃|不要|不能吃|别放|不放|忌口?)\s*([一-龥A-Za-z、]{1,40})/g
-  let avoidMatch: RegExpExecArray | null
-  while ((avoidMatch = avoidPattern.exec(working))) {
-    const raw = avoidMatch[1]
-    const stopIndex = raw.search(/(?:就行|即可|就好|也可以|都行|但是|不过|然后|另外|还有|家里|家中|冰箱|厨房|想|要|吃)/)
-    const head = stopIndex > 0 ? raw.slice(0, stopIndex) : raw
+  const avoidPattern = /(?:不想吃|不要吃|不能吃|不吃|别吃|不要|别放|不放|不加|别加|忌口?)/g
+  const avoidStop = /[，。；,.;:：!?！？\n\s0-9]|就行|即可|就好|也可以|都行|但是|不过|然后|另外|还有|家里|家中|冰箱|厨房|想|要|吃/
+  const avoidMatches = [...working.matchAll(avoidPattern)]
+  for (let i = 0; i < avoidMatches.length; i++) {
+    const match = avoidMatches[i]
+    const start = (match.index ?? 0) + match[0].length
+    const end = avoidMatches[i + 1]?.index ?? working.length
+    const raw = working.slice(start, end)
+    const stopIndex = raw.search(avoidStop)
+    const head = stopIndex >= 0 ? raw.slice(0, stopIndex) : raw
     for (const piece of head.split(/和|跟|与|及|、/)) {
-      let term = piece.trim().replace(/(?:吧|了|的|啊|呀|哦)$/, '')
+      let term = piece.trim().replace(/(?:吧|了|的|啊|呀|哦|也|都|还|又)+$/, '')
       if (term.includes('辣')) avoidSpicy = true
       if (!term || STOP_AVOID_TERMS.has(term)) continue
+      if (!/^[一-龥A-Za-z]+$/.test(term)) continue
       if (/的|了|^太|^多|^什么/.test(term)) continue
       const normalized = term.normalize('NFKC').toLowerCase()
       if (!avoidTerms.includes(normalized)) avoidTerms.push(normalized)

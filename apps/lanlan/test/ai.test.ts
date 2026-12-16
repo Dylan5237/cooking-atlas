@@ -1937,3 +1937,153 @@ describe('配餐时间约束：候选预筛、剩余时间外发与零外发边�
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
+
+describe('待点单保留菜与明确忌口冲突', () => {
+  it('待点单含明确忌口菜时在拼推荐与调用模型前抛 400 KEPT_AVOID_CONFLICT，不改数据', async () => {
+    configureAi()
+    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [1] }))
+    const store = makeStore({
+      dishes: [
+        makeDish('d-onion-egg', '洋葱炒鸡蛋', '家常菜', 12, [['洋葱', 1, '个'], ['鸡蛋', 2, '个']]),
+        makeDish('d-onion-pork', '洋葱炒瘦肉', '荤菜', 15, [['洋葱', 1, '个'], ['瘦肉', 150, '克']]),
+        makeDish('d-photo-tomato', '西红柿炒蛋', '家常菜', 10, []),
+        makeDish('d-mapotofu', '麻婆豆腐', '川菜', 12, []),
+      ],
+      pantry: [],
+    })
+    const before = JSON.stringify(store)
+    let caught: unknown
+    try {
+      await assist(store, CHEF, {
+        task: 'recommend',
+        text: '今天不吃鸡蛋，想吃清淡点',
+        keepIds: ['d-onion-pork', 'd-onion-egg'],
+        consent: true,
+      }, noPhoto)
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({ statusCode: 400, code: 'KEPT_AVOID_CONFLICT' })
+    const message = (caught as Error).message
+    expect(message).toContain('洋葱炒鸡蛋')
+    expect(message).toContain('带上待点单')
+    expect(message).toContain('待点单保持不变')
+    expect(message).not.toContain('洋葱炒瘦肉')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(JSON.stringify(store)).toBe(before)
+
+    for (const item of [
+      { text: '不吃番茄', keepId: 'd-photo-tomato', title: '西红柿炒蛋' },
+      { text: '不吃鸡蛋和大蒜', keepId: 'd-photo-tomato', title: '西红柿炒蛋' },
+      { text: '不要鸡蛋也不要辣', keepId: 'd-mapotofu', title: '麻婆豆腐' },
+    ]) {
+      const callFetch = mockFetch(() => aiResponse({ dishIndexes: [1] }))
+      let error: unknown
+      try {
+        await assist(store, CHEF, {
+          task: 'recommend', text: item.text, keepIds: [item.keepId], consent: true,
+        }, noPhoto)
+      } catch (caughtError) {
+        error = caughtError
+      }
+      expect(error).toMatchObject({ statusCode: 400, code: 'KEPT_AVOID_CONFLICT' })
+      expect((error as Error).message).toContain(item.title)
+      expect(callFetch).not.toHaveBeenCalled()
+      expect(JSON.stringify(store)).toBe(before)
+    }
+  })
+
+  it('保留项已被排除或已归档时忽略，不触发忌口冲突', async () => {
+    const store = makeStore({
+      dishes: [
+        makeDish('d-onion-egg', '洋葱炒鸡蛋', '家常菜', 12, []),
+        makeDish('d-archived-egg', '鸡蛋羹', '汤羹', 8, [], { archived: true }),
+        makeDish('d-onion-pork', '洋葱炒瘦肉', '荤菜', 15, [['洋葱', 1, '个'], ['瘦肉', 150, '克']]),
+      ],
+      pantry: [],
+    })
+    const excluded = await assist(store, CHEF, {
+      task: 'recommend', text: '今天不吃鸡蛋，想吃清淡点',
+      keepIds: ['d-onion-egg'], excludeIds: ['d-onion-egg'], consent: false,
+    }, noPhoto)
+    expect(excluded.source).toBe('local')
+    expect(excluded.dishIds).not.toContain('d-onion-egg')
+    expect(excluded.message).toContain('排除项不能复活')
+
+    const archived = await assist(store, CHEF, {
+      task: 'recommend', text: '今天不吃鸡蛋，想吃清淡点',
+      keepIds: ['d-archived-egg'], consent: false,
+    }, noPhoto)
+    expect(archived.source).toBe('local')
+    expect(archived.dishIds).not.toContain('d-archived-egg')
+    expect(archived.message).toContain('已归档或不存在')
+  })
+
+  it('仅耗时过长或耗时未知时仍保留，swapOne 与时间约束不被拆散', async () => {
+    configureAi()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const store = makeStore({
+      dishes: [
+        makeDish('d-long', '红烧肉', '荤菜', 60, [['五花肉', 500, '克']]),
+        makeDish('d-unknown', '神秘菜', '家常菜', null, [['番茄', 1, '个']]),
+        makeDish('d-onion-pork', '洋葱炒瘦肉', '荤菜', 15, [['洋葱', 1, '个'], ['瘦肉', 150, '克']]),
+        makeDish('d-onion-egg', '洋葱炒鸡蛋', '家常菜', 12, [['洋葱', 1, '个'], ['鸡蛋', 2, '个']]),
+        makeDish('d-cucumber', '凉拌黄瓜', '素菜', 5, [['黄瓜', 1, '根']]),
+      ],
+      pantry: [],
+    })
+    const over = await assist(store, CHEF, {
+      task: 'recommend', text: '最近不想吃太油腻的，半小时内，换一道',
+      keepIds: ['d-long'], consent: true,
+    }, noPhoto)
+    expect(over.source).toBe('local')
+    expect(over.dishIds).toContain('d-long')
+    expect(over.message).toContain('超过整桌 30 分钟上限')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const unknown = await assist(store, CHEF, {
+      task: 'recommend', text: '半小时内，换一道', keepIds: ['d-unknown'], consent: true,
+    }, noPhoto)
+    expect(unknown.source).toBe('local')
+    expect(unknown.dishIds).toContain('d-unknown')
+    expect(unknown.message).toContain('缺少耗时')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const swapped = await assist(store, CHEF, {
+      task: 'recommend', text: '不吃鸡蛋，换一道', keepIds: ['d-onion-pork'], swapOne: true, consent: false,
+    }, noPhoto)
+    expect(swapped.source).toBe('local')
+    expect(swapped.dishIds).toContain('d-onion-pork')
+    expect(swapped.dishIds).not.toContain('d-onion-egg')
+    expect(swapped.dishIds!.length).toBeLessThanOrEqual(2)
+  })
+
+  it('未保留时冲突菜被硬过滤，本地不选且不进入外发候选', async () => {
+    configureAi()
+    const store = makeStore({
+      dishes: [
+        makeDish('d-photo-tomato', '西红柿炒蛋', '家常菜', 10, []),
+        makeDish('d-photo-egg', '洋葱炒鸡蛋', '家常菜', 12, []),
+        makeDish('d-pork', '青椒瘦肉', '荤菜', 15, [['瘦肉', 150, '克'], ['青椒', 1, '个']]),
+      ],
+      pantry: [],
+    })
+    const local = await assist(store, CHEF, {
+      task: 'recommend', text: '今天不吃鸡蛋，想吃清淡点', consent: false,
+    }, noPhoto)
+    expect(local.dishIds).toEqual(['d-pork'])
+
+    const fetchMock = mockFetch(() => aiResponse({ dishIndexes: [1, 2] }))
+    const external = await assist(store, CHEF, {
+      task: 'recommend', text: '今天不吃鸡蛋，想吃清淡点', consent: true,
+    }, noPhoto)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const payload = recommendPayload(fetchMock)
+    expect(payload.candidates.map((c: any) => c.title)).toEqual(['青椒瘦肉'])
+    const bodyText = JSON.stringify(requestBody(fetchMock))
+    expect(bodyText).not.toContain('西红柿炒蛋')
+    expect(bodyText).not.toContain('洋葱炒鸡蛋')
+    expect(external.dishIds).toEqual(['d-pork'])
+  })
+})

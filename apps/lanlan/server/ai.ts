@@ -2,6 +2,7 @@ import type { AiResult, Dish, DishInput, Ingredient, Person, Restaurant, State }
 import { dishRole, recommendMeal, type MealInput } from '@cooking-atlas/meal-engine'
 import {
   aliasGroupFor,
+  conflictsWithAvoidance,
   extractMentionedPantry,
   extractMinutesFromText,
   ingredientMatches,
@@ -763,7 +764,6 @@ function describeConstraints(c: RecommendConstraints): string {
 
 // ---------- 本地配餐规则 ----------
 
-const SPICY_RE = /辣|麻婆|剁椒|泡椒|麻辣|水煮鱼|水煮肉/
 const LIGHT_COOK_RE = /蒸|煮|炖|拌|白灼|清炒|焯|汤|羹/
 const HEAVY_COOK_RE = /炸|酥|干锅|干煸|油焖|油泼|煎炸|红烧|糖醋|烤/
 
@@ -782,16 +782,6 @@ function ingredientNames(dish: Dish): string[] {
   return ingredients
     .map(item => (item && typeof item.name === 'string' ? item.name : ''))
     .filter(Boolean)
-}
-
-function dishSearchText(dish: Dish): string {
-  const ingredients = Array.isArray(dish.ingredients) ? dish.ingredients : []
-  const parts = [
-    dish.title,
-    dish.category,
-    ...ingredients.flatMap(item => [item?.name, item?.note]),
-  ].filter((value): value is string => typeof value === 'string')
-  return normalizeText(parts.join(' '))
 }
 
 function minutesOf(dish: Dish): number | null {
@@ -818,15 +808,29 @@ function satisfiesHard(dish: Dish, c: RecommendConstraints): boolean {
     const minutes = minutesOf(dish)
     if (minutes === null || minutes > c.maxMinutes) return false
   }
-  const search = dishSearchText(dish)
-  if (c.avoidSpicy && SPICY_RE.test(search)) return false
-  if (c.avoidTerms.some(term => search.includes(term))) return false
-  // 用户说青瓜，菜谱可能写黄瓜。仅用完整食材名匹配别名，避免把洋葱当作葱。
-  if (c.avoidTerms.length) {
-    const names = ingredientNames(dish)
-    if (c.avoidTerms.some(term => names.some(name => ingredientMatches(term, name)))) return false
+  return !conflictsWithAvoidance(dish, c)
+}
+
+function assertKeptCompatibleWithAvoidance(
+  keepIds: string[],
+  activeById: Map<string, Dish>,
+  excluded: Set<string>,
+  c: RecommendConstraints,
+): void {
+  if (!c.avoidSpicy && !c.avoidTerms.length) return
+  const conflicted: string[] = []
+  for (const id of keepIds) {
+    const dish = activeById.get(id)
+    if (!dish || excluded.has(id) || !conflictsWithAvoidance(dish, c)) continue
+    if (!conflicted.includes(dish.title)) conflicted.push(dish.title)
   }
-  return true
+  if (!conflicted.length) return
+  const titles = conflicted.map(title => `「${title}」`).join('、')
+  fail(
+    400,
+    'KEPT_AVOID_CONFLICT',
+    `待点单里的${titles}与本次忌口冲突；如需重新配餐，请取消“带上待点单”后再试，待点单保持不变。`,
+  )
 }
 
 function toRecipe(dish: Dish): EngineRecipe {
@@ -1348,6 +1352,7 @@ async function runRecommend(store: Restaurant, member: Person, raw: Record<strin
   const c: RecommendConstraints = { ...parsed, maxMinutes }
   const excluded = new Set(input.excludeIds)
   const activeById = activeDishMap(store)
+  assertKeptCompatibleWithAvoidance(input.keepIds, activeById, excluded, c)
   const historyData = input.useHistory
     ? deriveHistory(store, member.id)
     : { favorites: [], recent: [], liked: new Set<string>(), disliked: new Set<string>(), categories: [], hasData: false }
