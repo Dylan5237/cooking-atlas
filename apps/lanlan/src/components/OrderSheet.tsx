@@ -162,12 +162,19 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
     >
       <div className="order-sheet-content">
         <div className="order-sheet-summary" role="status">
-          <span className="order-sheet-summary-label">本次核对</span>
-          <span className="tabular">
-            {dateLabel} · {slotLabel} · 固定 2 人份 · {selectedDishes.length} 道菜
-          </span>
+          <div className="order-sheet-summary-head">
+            <span className="order-sheet-summary-label">本次核对</span>
+            <span className="tag order-sheet-summary-servings tabular">固定 2 人份</span>
+          </div>
+          <div className="order-sheet-summary-meta tabular">
+            <span className="order-sheet-meta-item">{dateLabel}</span>
+            <span className="order-sheet-meta-dot" aria-hidden="true">·</span>
+            <span className="order-sheet-meta-item">{slotLabel}</span>
+            <span className="order-sheet-meta-dot" aria-hidden="true">·</span>
+            <span className="order-sheet-meta-item">{selectedDishes.length} 道菜</span>
+          </div>
           <span className="order-sheet-summary-hint">
-            点单、采购清单与整桌热量固定按 2 人份计算（详情页份数切换仅作换算预览）。
+            采购与整桌热量同按 2 人份，详情页份数仅作预览
           </span>
         </div>
 

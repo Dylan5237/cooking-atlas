@@ -26,14 +26,21 @@ test.each([true, false])('热量显示区分未知、零和部分结果，并按
     expect(partialText).toContain('仅已知部分')
     expect(partialText).toContain('热量未算全')
     expect(partialText).toContain('鲈鱼、大葱')
-    expect(partialText).toContain('小计')
+    expect(partialText).toContain('已知小计')
+    expect(partialText).toContain('非整份')
     expect(partialText).not.toContain('每人平均')
     expect(partialText).toMatch(/9\s*千卡/)
     expect(partialText).toMatch(/4\s*千卡/)
     expect(partialText.indexOf('未计入')).toBeLessThan(partialText.indexOf('9 千卡'))
     expect(partialText.indexOf('鲈鱼、大葱')).toBeLessThan(partialText.indexOf('9 千卡'))
     expect(host.querySelector('.energy-metrics')).toBeNull()
+    expect(host.querySelectorAll('.energy-nowrap').length).toBeGreaterThanOrEqual(2)
+    if (compact) {
+      expect(host.querySelector('.energy-compact-head')).not.toBeNull()
+      expect(host.querySelector('.energy-compact-head .energy-compact-side')).not.toBeNull()
+    }
     await act(async () => host.querySelector('button')!.click())
+    expect(host.textContent).toContain('明显偏低')
     expect(host.textContent).toContain('USDA')
     expect(host.querySelector('button')!.getAttribute('aria-expanded')).toBe('true')
 

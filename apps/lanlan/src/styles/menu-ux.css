@@ -235,7 +235,7 @@
 .order-sheet-summary {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   padding: 10px 12px;
   margin-bottom: 14px;
   border-radius: var(--radius-control);
@@ -243,8 +243,15 @@
   border: 1px solid var(--line-hairline);
   border-left: 2.5px solid var(--accent);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--ink-primary);
+}
+
+.order-sheet-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .order-sheet-summary-label {
@@ -253,10 +260,35 @@
   color: var(--accent-ink);
 }
 
+.order-sheet-summary-servings {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.order-sheet-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-weight: 500;
+}
+
+.order-sheet-meta-item {
+  white-space: nowrap;
+}
+
+.order-sheet-meta-dot {
+  color: var(--ink-tertiary);
+}
+
 .order-sheet-summary-hint {
   font-size: 13px;
   line-height: 1.45;
   color: var(--ink-secondary);
+}
+
+.order-sheet-content .energy-compact {
+  margin-bottom: 10px;
 }
 
 .order-sheet-content .energy-compact-trigger {
@@ -455,6 +487,13 @@
   margin-bottom: 8px;
 }
 
+.dish-servings-caption {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-tertiary);
+}
+
 .dish-servings-note {
   margin-bottom: 12px;
   padding: 8px 10px;
@@ -462,13 +501,12 @@
   background: var(--bg-paper);
   border: 1px solid var(--line-hairline);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--ink-secondary);
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px 10px;
+  gap: 8px 10px;
 }
 
 .dish-servings-note.is-preview {
@@ -478,8 +516,22 @@
   color: var(--amber-ink);
 }
 
+.dish-servings-note-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dish-servings-note-title {
+  font-weight: 600;
+  color: var(--amber-ink);
+}
+
 .dish-servings-reset {
-  padding: 0 8px;
+  flex-shrink: 0;
+  padding: 0 10px;
   font-size: 13px;
   font-weight: 600;
   color: var(--accent-ink);

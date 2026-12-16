@@ -403,21 +403,22 @@ export function DishDetailPage({
               {(dish.ingredients.length > 0 || hasManualKcal) && (
                 servings !== 2 ? (
                   <div className="dish-servings-note is-preview tabular" role="status">
-                    <span>
-                      当前按 {servings} 人份预览食材与热量换算；实际点单、采购与餐单热量仍固定按 2 人份。
-                    </span>
+                    <div className="dish-servings-note-copy">
+                      <strong className="dish-servings-note-title">当前按 {servings} 人份预览</strong>
+                      <span>点单与采购仍固定按 2 人份</span>
+                    </div>
                     <button
                       type="button"
-                      className="btn btn-compact btn-ghost dish-servings-reset"
+                      className="btn btn-compact btn-secondary dish-servings-reset"
                       onClick={() => setServings(2)}
                     >
                       切回 2 人份
                     </button>
                   </div>
                 ) : (
-                  <div className="dish-servings-note tabular">
-                    份数切换仅用于预览食材与热量换算；实际点单与采购固定按 2 人份。
-                  </div>
+                  <p className="dish-servings-caption tabular">
+                    仅预览换算，点单与采购固定按 2 人份
+                  </p>
                 )
               )}
 
@@ -429,7 +430,7 @@ export function DishDetailPage({
 
                   {hasManualKcal && dish.ingredients.length > 0 && (
                     <div className="energy-manual-banner">
-                      当前以手填整份总热量（原 {dish.servings} 人份 {formatKcal(dish.manualKcal!)}）为准并按份数折算，下列食材仅作备料参考，不重复计入热量。
+                      按手填热量折算（原 {dish.servings} 人份 {formatKcal(dish.manualKcal!)}），下列食材仅作备料参考，不重复计算。
                     </div>
                   )}
 

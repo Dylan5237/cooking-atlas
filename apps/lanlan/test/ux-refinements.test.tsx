@@ -225,7 +225,7 @@ test('DishDetailPage 统一单一点单入口、按有意义字段折行元信�
   expect(primaryBtn!.getAttribute('aria-pressed')).toBe('true')
   expect(primaryBtn!.textContent).toContain('已选 · 移出')
 
-  expect(host.textContent).toContain('份数切换仅用于预览食材与热量换算；实际点单与采购固定按 2 人份')
+  expect(host.textContent).toContain('仅预览换算，点单与采购固定按 2 人份')
 
   const incBtn = host.querySelector<HTMLButtonElement>('button[aria-label="增加份数"]')!
   await act(async () => {
@@ -234,7 +234,8 @@ test('DishDetailPage 统一单一点单入口、按有意义字段折行元信�
   expect(host.textContent).toContain('3 人份')
   const previewStatus = host.querySelector<HTMLElement>('.dish-servings-note.is-preview[role="status"]')
   expect(previewStatus).not.toBeNull()
-  expect(previewStatus!.textContent).toContain('当前按 3 人份预览食材与热量换算；实际点单、采购与餐单热量仍固定按 2 人份')
+  expect(previewStatus!.textContent).toContain('当前按 3 人份预览')
+  expect(previewStatus!.textContent).toContain('点单与采购仍固定按 2 人份')
 
   await act(async () => {
     buttonWithText(host, '切回 2 人份').click()
@@ -336,7 +337,9 @@ test('OrderSheet 明示固定 2 人份点单规则，且未分类菜品不伪装
 
   const text = host.textContent ?? ''
   expect(text).toContain('固定 2 人份')
-  expect(text).toContain('详情页份数切换仅作换算预览')
+  expect(text).toContain('详情页份数仅作预览')
+  const metaItems = Array.from(host.querySelectorAll('.order-sheet-meta-item')).map(el => el.textContent?.trim())
+  expect(metaItems).toContain('1 道菜')
   expect(text).toContain('未分类')
   expect(text).not.toContain('家常菜')
 })

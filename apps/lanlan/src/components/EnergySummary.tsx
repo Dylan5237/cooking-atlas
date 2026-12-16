@@ -99,24 +99,24 @@ export function EnergySummary({
   const statusText = (() => {
     if (isUnknown) {
       return missing.length > 0
-        ? '缺少重量或热量参考值。可在菜谱中补上净重或手填总热量。'
-        : '还没有食材重量或整份热量，可以先存菜，以后再补。'
+        ? '缺少克重或热量参考值，可在菜谱中补克重或手填总热量。'
+        : '尚未填克重或总热量，可先存菜稍后补充。'
     }
     if (isPartial) {
-      return '热量尚未算全，以上小计仅汇总了能算出的食材，不能代表整份热量。'
+      return '以上小计仅含已算出的食材，缺项会导致明显偏低，不能当作整份热量。'
     }
     if (isTrueZero) {
       return energy.source === 'manual'
-        ? '这道菜手填了 0 千卡。改配方时请记得核对。'
-        : '所有已记录的用料或手填热量都已计入。'
+        ? '按手填 0 千卡计入，改配方时请同步核对。'
+        : '已计入全部记录的食材或手填热量。'
     }
     if (energy.source === 'manual') {
-      return '按菜谱手填的总热量折算，已计入全部份量。改配方时记得核对这个数。'
+      return '按菜谱手填总热量折算并计入全部份量，改配方时请同步核对。'
     }
     if (energy.source === 'ingredients') {
-      return '按每种食材的可食重量换算，已计入全部记录的食材。'
+      return '按各食材可食重量换算，已计入全部记录的食材。'
     }
-    return '合计包括手填的热量和按食材估算的热量。'
+    return '合计包含手填热量与按食材估算的热量。'
   })()
 
   const detailsBlock = (
@@ -149,60 +149,75 @@ export function EnergySummary({
           aria-controls={detailsId}
           onClick={() => setExpanded(v => !v)}
         >
-          <span className="energy-compact-content">
-            {isUnknown ? (
-              <>
-                <span className="energy-compact-main">
+          <span className="energy-compact-head">
+            <span className="energy-compact-main">
+              {isUnknown ? (
+                <>
                   {scopeLabel && <span className="tag">{scopeLabel}</span>}
                   <span className="tag">热量未知</span>
                   <span className="energy-compact-figures">暂时算不出</span>
-                </span>
-                {missingPreview && (
-                  <span className="energy-compact-missing">
-                    未计入（{missing.length} 项）：{missingPreview}
-                  </span>
-                )}
-              </>
-            ) : isPartial ? (
-              <>
-                <span className="energy-compact-main">
+                </>
+              ) : isPartial ? (
+                <>
                   {scopeLabel && <span className="tag">{scopeLabel}</span>}
                   <span className="tag tag-amber">仅已知部分</span>
                   <span className="energy-compact-partial-title">热量未算全</span>
+                </>
+              ) : isTrueZero ? (
+                <>
+                  {scopeLabel && <span className="tag">{scopeLabel}</span>}
+                  <span className="tag tag-olive">
+                    {energy.source === 'manual' ? '手填 0 千卡' : '确认 0 千卡'}
+                  </span>
+                  <span className="energy-compact-figures tabular">
+                    <span className="energy-nowrap">{safeServings} 人份 0 千卡</span>
+                    <span aria-hidden="true"> · </span>
+                    <span className="energy-nowrap">每人 0 千卡</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  {scopeLabel && <span className="tag">{scopeLabel}</span>}
+                  <span className="energy-compact-figures tabular">
+                    <span className="energy-nowrap">
+                      {safeServings} 人份 {formatApproxKcal(energy.kcal!, exactManual)}
+                    </span>
+                    <span aria-hidden="true"> · </span>
+                    <span className="energy-nowrap">
+                      每人 {formatApproxKcal(perServingKcal!, exactManual)}
+                    </span>
+                  </span>
+                  {energy.source === 'manual' && <span className="tag tag-olive">手填</span>}
+                </>
+              )}
+            </span>
+            <span className="energy-compact-side">
+              <span>{expanded ? '收起' : '怎么算的'}</span>
+              <EnergyChevron />
+            </span>
+          </span>
+          {isUnknown && missingPreview && (
+            <span className="energy-compact-missing">
+              未计入（{missing.length} 项）：{missingPreview}
+            </span>
+          )}
+          {isPartial && (
+            <>
+              <span className="energy-compact-missing">
+                未计入（{missing.length} 项）：{missingPreview}
+              </span>
+              <span className="energy-compact-subtotal tabular">
+                <span className="energy-partial-subtotal-label">
+                  已知小计（{safeServings} 人份，非整份）
                 </span>
-                <span className="energy-compact-missing">
-                  未计入（{missing.length} 项）：{missingPreview}
-                </span>
-                <span className="energy-compact-subtotal tabular">
-                  已知部分小计（{safeServings} 人份，非整份）：{formatApproxKcal(energy.kcal!, false)} · 人均小计{' '}
-                  {formatApproxKcal(perServingKcal!, false)}
-                </span>
-              </>
-            ) : isTrueZero ? (
-              <span className="energy-compact-main">
-                {scopeLabel && <span className="tag">{scopeLabel}</span>}
-                <span className="tag tag-olive">
-                  {energy.source === 'manual' ? '手填 0 千卡' : '确认 0 千卡'}
-                </span>
-                <span className="energy-compact-figures tabular">
-                  {safeServings} 人份 0 千卡 · 每人 0 千卡（已全部计入）
+                <span className="energy-partial-subtotal-values">
+                  <span className="energy-nowrap">{formatApproxKcal(energy.kcal!, false)}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span className="energy-nowrap">人均 {formatApproxKcal(perServingKcal!, false)}</span>
                 </span>
               </span>
-            ) : (
-              <span className="energy-compact-main">
-                {scopeLabel && <span className="tag">{scopeLabel}</span>}
-                <span className="energy-compact-figures tabular">
-                  {safeServings} 人份 {formatApproxKcal(energy.kcal!, exactManual)} · 每人{' '}
-                  {formatApproxKcal(perServingKcal!, exactManual)}
-                </span>
-                {energy.source === 'manual' && <span className="tag tag-olive">手填</span>}
-              </span>
-            )}
-          </span>
-          <span className="energy-compact-side">
-            <span>{expanded ? '收起' : '怎么算的'}</span>
-            <EnergyChevron />
-          </span>
+            </>
+          )}
         </button>
         {expanded && detailsBlock}
       </div>
@@ -235,34 +250,34 @@ export function EnergySummary({
           <div className="energy-unknown-main">暂时算不出热量</div>
           {missing.length > 0 ? (
             <div className="energy-missing-strip">
-              <strong>未计入（{missing.length} 项）：</strong>
-              {missingPreview}。可以先存下这道菜，以后再补。
+              <div>
+                <strong>未计入（{missing.length} 项）：</strong>
+                {missingPreview}
+              </div>
             </div>
           ) : (
             <div className="energy-unknown-sub">
-              还没有填写带克重的食材或总热量，可以先存菜，以后随时补充。
+              尚未填写克重或总热量，可先存菜稍后补。
             </div>
           )}
         </div>
       ) : isPartial ? (
         <div className="energy-partial-body">
-          <div className="energy-partial-headline">热量未算全，请勿当作整份热量</div>
+          <div className="energy-partial-headline">热量未算全，请勿当作整份</div>
           <div className="energy-missing-strip" role="note">
             <div>
               <strong>未计入（{missing.length} 项）：</strong>
-              {missingPreview}。
-            </div>
-            <div className="energy-missing-warn">
-              缺项会让小计明显偏低，不能代表整份热量。
+              {missingPreview}
             </div>
           </div>
           <div className="energy-partial-subtotal tabular">
             <span className="energy-partial-subtotal-label">
-              已知部分小计（{safeServings} 人份，非整份）：
+              已知小计（{safeServings} 人份，非整份）
             </span>
-            <span>
-              {formatApproxKcal(energy.kcal!, false)} · 人均小计{' '}
-              {formatApproxKcal(perServingKcal!, false)}
+            <span className="energy-partial-subtotal-values">
+              <span className="energy-nowrap">{formatApproxKcal(energy.kcal!, false)}</span>
+              <span aria-hidden="true"> · </span>
+              <span className="energy-nowrap">人均 {formatApproxKcal(perServingKcal!, false)}</span>
             </span>
           </div>
         </div>
@@ -297,8 +312,8 @@ export function EnergySummary({
           {isTrueZero && (
             <div className="energy-zero-strip" role="note">
               {energy.source === 'manual'
-                ? '已按手填的 0 千卡计入。'
-                : '所有已记录的用料或手填热量都已计入。'}
+                ? '按手填 0 千卡计入。'
+                : '已计入全部记录的食材。'}
             </div>
           )}
         </>
