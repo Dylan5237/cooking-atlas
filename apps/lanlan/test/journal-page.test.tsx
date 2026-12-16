@@ -76,11 +76,90 @@ afterEach(async () => {
   }
   sessionStorage.clear()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.clearAllMocks()
 })
 
+async function waitFrames(count = 2) {
+  for (let i = 0; i < count; i += 1) {
+    await act(async () => {
+      await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()))
+    })
+  }
+}
+
+function makeRect(top: number, height: number): DOMRect {
+  return {
+    top,
+    bottom: top + height,
+    left: 0,
+    right: 375,
+    width: 375,
+    height,
+    x: 0,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
+function installScrollGeometry(
+  options: { topbarPosition?: 'sticky' | 'static'; topbarHeight?: number } = {},
+) {
+  const topbarPosition = options.topbarPosition ?? 'sticky'
+  const topbarHeight = options.topbarHeight ?? 64.7
+  let scrollY = 0
+  const docTops = new Map<string, number>()
+  const cardHeight = 760
+  const defaultCardTop = (mealId: string) => {
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-meal-id]')]
+    const index = cards.findIndex(card => card.dataset.mealId === mealId)
+    return index >= 0 ? 360 + index * 430 : 0
+  }
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrollY)
+  vi.stubGlobal('scrollTo', (arg: ScrollToOptions | number) => {
+    const top = typeof arg === 'number' ? arg : arg.top ?? 0
+    scrollY = Math.max(0, top)
+  })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.classList.contains('page-topbar')) return makeRect(0, topbarHeight)
+    const mealId = this.dataset?.mealId
+    if (mealId) {
+      const docTop = docTops.get(mealId) ?? defaultCardTop(mealId)
+      return makeRect(docTop - scrollY, cardHeight)
+    }
+    return makeRect(0, 0)
+  })
+  const realGetComputedStyle = window.getComputedStyle.bind(window)
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+    const style = realGetComputedStyle(el, pseudo)
+    if (el instanceof HTMLElement && el.classList.contains('page-topbar')) {
+      return new Proxy(style, {
+        get(target, prop) {
+          if (prop === 'position') return topbarPosition
+          return Reflect.get(target, prop)
+        },
+      }) as CSSStyleDeclaration
+    }
+    return style
+  })
+  return {
+    get scrollY() {
+      return scrollY
+    },
+    shiftCard(mealId: string, delta: number) {
+      docTops.set(mealId, (docTops.get(mealId) ?? defaultCardTop(mealId)) + delta)
+    },
+    cardDocTop(mealId: string) {
+      return docTops.get(mealId) ?? defaultCardTop(mealId)
+    },
+  }
+}
+
 async function setupJournal(meals: Meal[], initialDishId: string | null = null) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('scrollTo', vi.fn())
   const state: State = {
     id: 'rest-j1',
     me: TASTER,
@@ -262,5 +341,115 @@ describe('JournalPage LL-22/23 按顿按次计数、同桌原餐入口、照片�
     const fullImgs = [...focusedCard.querySelectorAll('img')].map(img => img.getAttribute('src') ?? '')
     expect(fullImgs.some(src => src.includes('ribs-only-photo'))).toBe(true)
     expect(fullImgs.some(src => src.includes('fish-only-photo'))).toBe(true)
+  })
+})
+
+describe('JournalPage 查看原餐定位回归', () => {
+  test('筛选后查看原餐：对齐目标卡到粘性顶栏下方，异步重排后追焦且用户滚动后不再抢占', async () => {
+    const meals: Meal[] = []
+    const baseDay = Date.parse('2026-12-10T00:00:00Z')
+    for (let i = 0; i < 40; i += 1) {
+      const date = new Date(baseDay - i * 86400000).toISOString().slice(0, 10)
+      if (i === 3) {
+        meals.push(
+          makeMeal('m-fish-new', date, ['d-fish', 'd-greens'], [
+            {
+              dishId: 'd-fish',
+              by: CHEF.id,
+              note: '清蒸',
+              rating: 4,
+              again: true,
+              photo: null,
+              updatedAt: `${date}T12:00:00Z`,
+            },
+          ]),
+        )
+      } else if (i === 32) {
+        meals.push(
+          makeMeal('m-fish-old', date, ['d-fish', 'd-ribs'], [
+            {
+              dishId: 'd-fish',
+              by: TASTER.id,
+              note: '11月8日的清蒸鲈鱼',
+              rating: 5,
+              again: true,
+              photo: 'fish-photo-old',
+              updatedAt: `${date}T12:00:00Z`,
+            },
+          ]),
+        )
+      } else {
+        meals.push(makeMeal(`m-fill-${i}`, date, ['d-greens'], []))
+      }
+    }
+
+    const { host } = await setupJournal(meals, 'd-fish')
+    expect(host.textContent).toContain('本菜全部2 次')
+    const photoChip = [
+      ...host.querySelectorAll<HTMLButtonElement>('button.ux-journal-filter-chip'),
+    ].find(btn => btn.textContent?.includes('本菜实拍'))!
+    await act(async () => photoChip.click())
+    expect(host.querySelectorAll('[data-meal-id]')).toHaveLength(1)
+
+    const geo = installScrollGeometry()
+    const oldCard = host.querySelector('[data-meal-id="m-fish-old"]')!
+    const viewOriginalBtn = oldCard.querySelector<HTMLButtonElement>('button.df-journal-orig-btn')!
+    await act(async () => viewOriginalBtn.click())
+    await waitFrames(4)
+
+    expect(host.querySelectorAll('[data-meal-id]')).toHaveLength(40)
+    const focused = host.querySelector('[data-meal-id="m-fish-old"]')!
+    expect(focused.classList.contains('df-journal-meal-focused')).toBe(true)
+    const topbarBottom = host.querySelector('.page-topbar')!.getBoundingClientRect().bottom
+    expect(topbarBottom).toBeCloseTo(64.7)
+    expect(focused.getBoundingClientRect().top).toBeCloseTo(topbarBottom + 12, 1)
+    expect(focused.getBoundingClientRect().top).toBeGreaterThanOrEqual(topbarBottom)
+    expect(geo.scrollY).toBeCloseTo(geo.cardDocTop('m-fish-old') - (topbarBottom + 12), 1)
+
+    const scrollBeforeShift = geo.scrollY
+    geo.shiftCard('m-fish-old', 585)
+    const img = focused.querySelector('img')!
+    expect(img).not.toBeNull()
+    await act(async () => {
+      img.dispatchEvent(new Event('load'))
+    })
+    await waitFrames(2)
+    expect(focused.getBoundingClientRect().top).toBeCloseTo(topbarBottom + 12, 1)
+    expect(geo.scrollY).toBeCloseTo(scrollBeforeShift + 585, 1)
+
+    await act(async () => {
+      window.dispatchEvent(new Event('wheel'))
+    })
+    const scrollAfterUser = geo.scrollY
+    geo.shiftCard('m-fish-old', 300)
+    await act(async () => {
+      img.dispatchEvent(new Event('load'))
+    })
+    await waitFrames(2)
+    expect(geo.scrollY).toBe(scrollAfterUser)
+    expect(focused.getBoundingClientRect().top).toBeCloseTo(topbarBottom + 12 + 300, 1)
+  })
+
+  test('桌面静态顶栏：查看原餐只对齐到视口上方，不预留顶栏高度', async () => {
+    const meals: Meal[] = Array.from({ length: 12 }, (_, idx) => {
+      const date = new Date(Date.parse('2026-12-20T00:00:00Z') - idx * 86400000)
+        .toISOString()
+        .slice(0, 10)
+      if (idx === 11) {
+        return makeMeal('m-old-fish', date, ['d-fish', 'd-ribs'], [])
+      }
+      return makeMeal(`m-fill-${idx}`, date, ['d-greens'], [])
+    })
+    const { host } = await setupJournal(meals, 'd-fish')
+    const geo = installScrollGeometry({ topbarPosition: 'static' })
+    const viewOriginalBtn = host.querySelector<HTMLButtonElement>('button.df-journal-orig-btn')!
+    await act(async () => viewOriginalBtn.click())
+    await waitFrames(4)
+
+    expect(host.querySelectorAll('[data-meal-id]')).toHaveLength(12)
+    const focused = host.querySelector('[data-meal-id="m-old-fish"]')!
+    expect(focused.classList.contains('df-journal-meal-focused')).toBe(true)
+    expect(focused.getBoundingClientRect().top).toBeCloseTo(12, 1)
+    expect(geo.scrollY).toBeCloseTo(geo.cardDocTop('m-old-fish') - 12, 1)
   })
 })

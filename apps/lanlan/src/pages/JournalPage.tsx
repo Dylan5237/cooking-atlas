@@ -14,8 +14,26 @@ import { ChevronRightIcon, SettingsIcon } from '../components/Icons'
 
 const JOURNAL_PAGE_SIZE = 10
 const JOURNAL_POS_TTL_MS = 30 * 60 * 1000
+const JOURNAL_FOCUS_TOP_GAP = 12
+const JOURNAL_FOCUS_MAX_REALIGNS = 20
 
 type FilterMode = 'all' | 'again' | 'photo'
+
+function findMealCard(mealId: string): HTMLElement | null {
+  const cards = document.querySelectorAll<HTMLElement>('[data-meal-id]')
+  for (const el of cards) {
+    if (el.dataset.mealId === mealId) return el
+  }
+  return null
+}
+
+function stickyTopbarBottom(): number {
+  const topbar = document.querySelector<HTMLElement>('.page-topbar')
+  if (!topbar) return 0
+  const position = window.getComputedStyle(topbar).position
+  if (position !== 'sticky' && position !== 'fixed' && position !== '-webkit-sticky') return 0
+  return Math.max(0, topbar.getBoundingClientRect().bottom)
+}
 
 type JournalViewSnapshot = {
   filterMode: FilterMode
@@ -129,6 +147,90 @@ export function JournalPage({
   )
   const pendingRestoreRef = useRef(saved)
   const lastPosKeyRef = useRef<string | null>(posKey)
+  const focusCleanupRef = useRef<(() => void) | null>(null)
+
+  const focusMealBelowTopbar = useCallback((mealId: string) => {
+    focusCleanupRef.current?.()
+    let stopped = false
+    let rafId = 0
+    let realigns = 0
+    let lastProgrammaticY: number | null = null
+    let resizeObserver: ResizeObserver | null = null
+
+    function stop() {
+      if (stopped) return
+      stopped = true
+      if (rafId) window.cancelAnimationFrame(rafId)
+      rafId = 0
+      window.removeEventListener('wheel', stop)
+      window.removeEventListener('touchstart', stop)
+      window.removeEventListener('pointerdown', stop)
+      window.removeEventListener('keydown', stop)
+      window.removeEventListener('resize', scheduleAlign)
+      window.removeEventListener('scroll', onScroll)
+      document.removeEventListener('load', scheduleAlign, true)
+      resizeObserver?.disconnect()
+      resizeObserver = null
+      if (focusCleanupRef.current === stop) focusCleanupRef.current = null
+    }
+
+    function align() {
+      if (stopped) return
+      const card = findMealCard(mealId)
+      if (!card) return
+      const desiredTop = stickyTopbarBottom() + JOURNAL_FOCUS_TOP_GAP
+      const delta = card.getBoundingClientRect().top - desiredTop
+      if (Math.abs(delta) <= 1) {
+        lastProgrammaticY = window.scrollY
+        return
+      }
+      if (realigns >= JOURNAL_FOCUS_MAX_REALIGNS) {
+        stop()
+        return
+      }
+      realigns += 1
+      const nextY = Math.max(0, window.scrollY + delta)
+      if (Math.abs(nextY - window.scrollY) < 0.5) return
+      lastProgrammaticY = nextY
+      window.scrollTo({ top: nextY, behavior: 'auto' })
+    }
+
+    function scheduleAlign() {
+      if (stopped || rafId) return
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0
+        align()
+      })
+    }
+
+    function onScroll() {
+      if (stopped) return
+      if (lastProgrammaticY !== null && Math.abs(window.scrollY - lastProgrammaticY) <= 2) return
+      stop()
+    }
+
+    align()
+    if (stopped) return
+    window.addEventListener('wheel', stop, { passive: true })
+    window.addEventListener('touchstart', stop, { passive: true })
+    window.addEventListener('pointerdown', stop, { passive: true })
+    window.addEventListener('keydown', stop)
+    window.addEventListener('resize', scheduleAlign)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    document.addEventListener('load', scheduleAlign, true)
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(scheduleAlign)
+      if (document.body) resizeObserver.observe(document.body)
+      const card = findMealCard(mealId)
+      if (card) resizeObserver.observe(card)
+    }
+    focusCleanupRef.current = stop
+  }, [])
+
+  useEffect(() => () => {
+    focusCleanupRef.current?.()
+    focusCleanupRef.current = null
+  }, [])
 
   useEffect(() => {
     if (lastPosKeyRef.current === posKey) return
@@ -251,20 +353,21 @@ export function JournalPage({
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
         pendingRestoreRef.current = null
+        if (target.highlightAnchor && target.anchorMealId) {
+          focusMealBelowTopbar(target.anchorMealId)
+          return
+        }
         if (target.scrollY > 0) {
           window.scrollTo({ top: target.scrollY, behavior: 'auto' })
         }
         if (target.anchorMealId) {
-          const cards = document.querySelectorAll<HTMLElement>('[data-meal-id]')
-          for (const el of cards) {
-            if (el.dataset.mealId === target.anchorMealId) {
-              const rect = el.getBoundingClientRect()
-              if (target.highlightAnchor || rect.bottom < 0 || rect.top > window.innerHeight) {
-                if (typeof el.scrollIntoView === 'function') {
-                  el.scrollIntoView({ block: 'center', behavior: 'auto' })
-                }
+          const el = findMealCard(target.anchorMealId)
+          if (el) {
+            const rect = el.getBoundingClientRect()
+            if (rect.bottom < 0 || rect.top > window.innerHeight) {
+              if (typeof el.scrollIntoView === 'function') {
+                el.scrollIntoView({ block: 'center', behavior: 'auto' })
               }
-              break
             }
           }
         }
@@ -274,7 +377,7 @@ export function JournalPage({
       window.cancelAnimationFrame(raf1)
       if (raf2) window.cancelAnimationFrame(raf2)
     }
-  }, [state, posKey, visibleMeals.length])
+  }, [state, posKey, visibleMeals.length, focusMealBelowTopbar])
 
   if (!state) return null
 
