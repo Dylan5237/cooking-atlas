@@ -33,7 +33,7 @@ export function parseRoute(pathname: string, search: string): RouteMatch {
   if (clean === '/tonight/cook') return { name: 'cook' }
   if (clean.startsWith('/tonight/cook/')) {
     const mealId = decodeSegment(clean.slice('/tonight/cook/'.length))
-    return { name: 'cook', mealId: mealId || undefined }
+    return mealId ? { name: 'cook', mealId } : { name: 'tonight', query }
   }
   if (clean === '/wishes') return { name: 'wishes' }
   if (clean === '/journal') return { name: 'journal', query }

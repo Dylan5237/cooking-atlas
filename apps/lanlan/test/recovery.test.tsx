@@ -20,7 +20,7 @@ test('异常编码链接回退菜单或餐桌，正常编码仍定位到对应�
 
   for (const bad of ['/tonight/cook/%', '/tonight/cook/%E2%82', '/tonight/cook/%ZZ']) {
     expect(() => parseRoute(bad, '')).not.toThrow()
-    expect(parseRoute(bad, '')).toEqual({ name: 'cook', mealId: undefined })
+    expect(parseRoute(bad, '')).toEqual({ name: 'tonight', query: new URLSearchParams() })
   }
   expect(parseRoute(`/tonight/cook/${encodeURIComponent('dinner')}`, '')).toEqual({
     name: 'cook',
