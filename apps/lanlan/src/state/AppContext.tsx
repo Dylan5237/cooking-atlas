@@ -102,7 +102,18 @@ type AppContextValue = {
 }
 
 const TRAY_STORAGE_SUFFIX = 'tray'
+const PROCUREMENT_FOLLOW_UP_MS = 900
 const AppContext = createContext<AppContextValue | null>(null)
+
+/** 会真实改动采购清单的命令成功后才安排一次短延迟 revision 核对。 */
+function isProcurementChange(command: Command): boolean {
+  return (
+    command.type === 'shop' ||
+    command.type === 'extra' ||
+    command.type === 'confirm' ||
+    command.type === 'adjust'
+  )
+}
 
 export function sessionIdentityKey(state: Pick<State, 'id' | 'me'>): string {
   return JSON.stringify([state.id, state.me.id])
@@ -184,6 +195,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const lockTokensRef = useRef<Map<string, symbol>>(new Map())
   const syncInFlightRef = useRef<Promise<State | null> | null>(null)
+  const scheduledSyncRef = useRef<{ schedule: (session: SessionToken) => void; cancel: () => void } | null>(null)
   const failCountRef = useRef(0)
   const navRef = useRef<(to: string) => void>(() => {})
 
@@ -264,6 +276,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setExpectedMemberId(null)
     lockTokensRef.current.clear()
     setBusyLocks({})
+    scheduledSyncRef.current?.cancel()
     syncInFlightRef.current = null
     setToasts([])
     failCountRef.current = 0
@@ -415,56 +428,94 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return promise
   }, [applySyncedState, handleUnauthorized])
 
-  // 5 秒 revision 轮询 + 回前台/恢复联网立即同步
+  // 5 秒 revision 轮询 + 回前台/恢复联网立即同步；采购变更成功后追加一次合并的短延迟核对
   useEffect(() => {
     if (bootStatus !== 'ready') return
 
     let disposed = false
+    let followUpTimer: number | null = null
+    let revisionCheck: Promise<void> | null = null
     const currentSession = () => ({
       epoch: sessionEpochRef.current,
       identityKey: sessionIdentityRef.current,
     })
 
-    const pollRevision = async () => {
-      if (disposed || document.visibilityState !== 'visible' || !isOnlineRef.current) return
-      const current = stateRef.current
-      if (!current) return
-      const identity = sessionIdentityKey(current)
-      if (sessionIdentityRef.current !== identity) return
-      const session: SessionToken = { epoch: sessionEpochRef.current, identityKey: identity }
-      try {
-        const { revision } = await fetchRevision()
-        if (disposed || !isCurrentSession(session, currentSession())) return
-        const latest = stateRef.current
-        if (!latest) return
-        failCountRef.current = 0
-        setSyncIssue(isOnlineRef.current ? 'none' : 'offline')
-        if (revision !== latest.revision) {
-          await syncNow()
-        }
-      } catch (err) {
-        if (disposed || !isCurrentSession(session, currentSession())) return
-        if (err instanceof ApiError && err.status === 401) {
-          await handleUnauthorized('会话已过期，请重新登录')
-          return
-        }
-        failCountRef.current += 1
-        if (!isOnlineRef.current) setSyncIssue('offline')
-        else if (failCountRef.current >= 2) setSyncIssue('slow')
+    const clearFollowUp = () => {
+      if (followUpTimer !== null) {
+        window.clearTimeout(followUpTimer)
+        followUpTimer = null
       }
     }
+
+    const pollRevision = (): Promise<void> => {
+      if (disposed) return Promise.resolve()
+      if (document.visibilityState !== 'visible' || !isOnlineRef.current) return Promise.resolve()
+      const current = stateRef.current
+      if (!current) return Promise.resolve()
+      const identity = sessionIdentityKey(current)
+      if (sessionIdentityRef.current !== identity) return Promise.resolve()
+      if (revisionCheck) return revisionCheck
+      const session: SessionToken = { epoch: sessionEpochRef.current, identityKey: identity }
+      let task: Promise<void> | null = null
+      task = (async () => {
+        try {
+          const { revision } = await fetchRevision()
+          if (disposed || !isCurrentSession(session, currentSession())) return
+          if (document.visibilityState !== 'visible' || !isOnlineRef.current) return
+          const latest = stateRef.current
+          if (!latest) return
+          failCountRef.current = 0
+          setSyncIssue(isOnlineRef.current ? 'none' : 'offline')
+          if (revision !== latest.revision) {
+            await syncNow()
+          }
+        } catch (err) {
+          if (disposed || !isCurrentSession(session, currentSession())) return
+          if (err instanceof ApiError && err.status === 401) {
+            await handleUnauthorized('会话已过期，请重新登录')
+            return
+          }
+          failCountRef.current += 1
+          if (!isOnlineRef.current) setSyncIssue('offline')
+          else if (failCountRef.current >= 2) setSyncIssue('slow')
+        } finally {
+          if (task !== null && revisionCheck === task) revisionCheck = null
+        }
+      })()
+      revisionCheck = task
+      return task
+    }
+
+    const scheduleFollowUp = (session: SessionToken) => {
+      if (disposed) return
+      clearFollowUp()
+      if (!isOnlineRef.current || document.visibilityState !== 'visible') return
+      if (!isCurrentSession(session, currentSession())) return
+      followUpTimer = window.setTimeout(() => {
+        followUpTimer = null
+        if (disposed) return
+        if (!isCurrentSession(session, currentSession())) return
+        if (document.visibilityState !== 'visible' || !isOnlineRef.current) return
+        void pollRevision()
+      }, PROCUREMENT_FOLLOW_UP_MS)
+    }
+
+    const scheduledSync = { schedule: scheduleFollowUp, cancel: clearFollowUp }
+    scheduledSyncRef.current = scheduledSync
 
     const timer = window.setInterval(() => {
       void pollRevision()
     }, 5000)
 
     const onVisibility = () => {
+      clearFollowUp()
       if (document.visibilityState === 'visible') {
         void pollRevision()
       }
     }
 
     const onOnline = () => {
+      clearFollowUp()
       isOnlineRef.current = true
       setIsOnline(true)
       setSyncIssue('none')
@@ -472,6 +523,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const onOffline = () => {
+      clearFollowUp()
       isOnlineRef.current = false
       setIsOnline(false)
       setSyncIssue('offline')
@@ -483,6 +535,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     return () => {
       disposed = true
+      clearFollowUp()
+      if (scheduledSyncRef.current === scheduledSync) scheduledSyncRef.current = null
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('online', onOnline)
@@ -492,6 +546,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const loginOrJoin = useCallback(
     async (input: AuthInput): Promise<State> => {
+      scheduledSyncRef.current?.cancel()
       let next: State
       try {
         next = await authenticate(input)
@@ -526,6 +581,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const identity = storageIdentityOf(current)
     const identityKeyBefore = sessionIdentityKey(current)
     const startedEpoch = sessionEpochRef.current
+    scheduledSyncRef.current?.cancel()
     try {
       await apiLogout()
     } catch (err) {
@@ -614,6 +670,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         }
         const applied = applySyncedState(next, false, session)
+        if (isProcurementChange(mutation.command)) {
+          scheduledSyncRef.current?.schedule(session)
+        }
         if (applied && mutation.command.type === 'order') {
           const cmd = mutation.command
           // 服务端保证同一天同餐期最多只有一张活跃餐单。
