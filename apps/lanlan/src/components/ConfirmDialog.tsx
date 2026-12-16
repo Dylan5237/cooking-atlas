@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useModalFocus } from './useModalFocus'
 
 type Props = {
   open: boolean
@@ -23,19 +23,15 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: Props) {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onCancel()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, busy, onCancel])
+  const { dialogRef, panelRef } = useModalFocus(open, () => {
+    if (!busy) onCancel()
+  })
 
   if (!open) return null
 
   return (
     <div
+      ref={dialogRef}
       className="dialog-backdrop"
       role="alertdialog"
       aria-modal="true"
@@ -44,7 +40,7 @@ export function ConfirmDialog({
         if (e.target === e.currentTarget && !busy) onCancel()
       }}
     >
-      <div className="dialog-panel">
+      <div ref={panelRef} tabIndex={-1} className="dialog-panel">
         <h3 className="serif" style={{ margin: '0 0 8px', fontSize: 18 }}>
           {title}
         </h3>

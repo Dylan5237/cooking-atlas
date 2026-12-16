@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
 import { CloseIcon } from './Icons'
+import { useModalFocus } from './useModalFocus'
 
 type Props = {
   src: string | null
@@ -8,19 +8,14 @@ type Props = {
 }
 
 export function PhotoLightbox({ src, alt, onClose }: Props) {
-  useEffect(() => {
-    if (!src) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [src, onClose])
+  const { dialogRef } = useModalFocus(Boolean(src), onClose)
 
   if (!src) return null
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="lightbox-backdrop"
       role="dialog"
       aria-modal="true"
@@ -31,7 +26,10 @@ export function PhotoLightbox({ src, alt, onClose }: Props) {
         type="button"
         className="icon-btn"
         aria-label="关闭大图"
-        onClick={onClose}
+        onClick={e => {
+          e.stopPropagation()
+          onClose()
+        }}
         style={{
           position: 'fixed',
           top: 'calc(14px + env(safe-area-inset-top, 0px))',

@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { CloseIcon } from './Icons'
+import { useModalFocus } from './useModalFocus'
 
 type Props = {
   open: boolean
@@ -11,24 +12,13 @@ type Props = {
 }
 
 export function Drawer({ open, title, subtitle, onClose, footer, children }: Props) {
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    const prevOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = prevOverflow
-    }
-  }, [open, onClose])
+  const { dialogRef, panelRef } = useModalFocus(open, onClose)
 
   if (!open) return null
 
   return (
     <div
+      ref={dialogRef}
       className="drawer-backdrop"
       role="dialog"
       aria-modal="true"
@@ -37,7 +27,7 @@ export function Drawer({ open, title, subtitle, onClose, footer, children }: Pro
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="drawer-panel">
+      <div ref={panelRef} tabIndex={-1} className="drawer-panel">
         <div className="drawer-header">
           <div style={{ minWidth: 0 }}>
             <h2 className="drawer-title">{title}</h2>
