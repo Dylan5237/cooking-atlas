@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PANTRY_POSSIBLE_NOTE } from '@cooking-atlas/shopping-engine'
 import type { Dish, DishInput, Meal, Person, Restaurant } from '../contract'
 import { dishEnergy } from '../shared/energy'
@@ -487,6 +487,25 @@ describe('点餐、日期与状态机', () => {
       409,
       'INVALID_STATE',
     )
+  })
+})
+
+describe('按中国日历记录用餐日期', () => {
+  it('提前开饭记到今天并保留原计划，午夜过后也可以补记昨天', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-16T16:01:00Z'))
+      const store = makeStore()
+      const dish = addDish(store, { title: '热汤' })
+      for (const date of ['2026-12-16', '2026-12-17', '2026-12-18']) {
+        const meal = confirmMeal(store, [dish.id], { date })
+        run(store, chef, { type: 'complete', id: meal.id, version: meal.version })
+        expect(meal.date).toBe(date === '2026-12-18' ? '2026-12-17' : date)
+        expect(meal.scheduledDate).toBe(date === '2026-12-18' ? date : undefined)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

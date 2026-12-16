@@ -38,6 +38,8 @@ export type Memory = {
 }
 export type Meal = {
   id: string; date: string; slot: 'lunch' | 'dinner'; by: string; note: string
+  /** 提前开饭时保留原计划。date 始终用于日记与首做日期。 */
+  scheduledDate?: string
   requestedIds: string[]; dishIds: string[]; reply: string
   status: 'requested' | 'accepted' | 'confirmed' | 'completed' | 'cancelled'
   version: number; createdAt: string; updatedAt: string; completedAt: string | null

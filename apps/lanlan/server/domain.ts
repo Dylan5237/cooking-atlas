@@ -739,6 +739,12 @@ export function applyCommand(
       const meal = findMeal(store, id)
       requireVersion(meal, version)
       if (meal.status !== 'confirmed') fail(409, 'INVALID_STATE', '只有已确认的安排可以标记完成')
+      // 允许当天提前开饭，也允许次日补记昨晚的饭。以服务端收到请求的北京时间为准。
+      const today = new Date(Date.parse(now) + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      if (meal.date > today) {
+        meal.scheduledDate = meal.date
+        meal.date = today
+      }
       meal.status = 'completed'
       meal.completedAt = now
       meal.updatedAt = now
