@@ -1,5 +1,6 @@
 import { isChef, isMealActive } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
+import '../styles/menu-ux.css'
 import { PhotoFrame } from './PhotoFrame'
 import { ChevronRightIcon, PlusIcon, SparkleIcon, TrashIcon } from './Icons'
 
@@ -22,7 +23,8 @@ export function MobileOrderTray({ onOpenOrderSheet }: { onOpenOrderSheet: () => 
   if (dishes.length === 0) return null
 
   const first = dishes[0]
-  const restLabel = dishes.length > 1 ? ` 等 ${dishes.length} 道` : ''
+  const slotLabel = tray.slot === 'lunch' ? '午餐' : '晚餐'
+  const summaryNames = dishes.map(d => d.title).join('、')
 
   return (
     <div className="floating-tray" role="region" aria-label="今晚餐单托盘">
@@ -39,20 +41,7 @@ export function MobileOrderTray({ onOpenOrderSheet }: { onOpenOrderSheet: () => 
           minHeight: 44,
         }}
       >
-        <div
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: 'var(--radius-media)',
-            overflow: 'hidden',
-            flexShrink: 0,
-            background: 'var(--bg-card-fallback)',
-            border: '1px solid var(--line-hairline)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
+        <div className="floating-tray-thumb">
           {first.photo ? (
             <PhotoFrame photoId={first.photo} alt={first.title} size="thumb" ratio="1x1" />
           ) : (
@@ -61,23 +50,12 @@ export function MobileOrderTray({ onOpenOrderSheet }: { onOpenOrderSheet: () => 
             </span>
           )}
         </div>
-        <div style={{ minWidth: 0 }}>
-          <div
-            className="tabular"
-            style={{
-              fontSize: 14,
-              fontWeight: 600,
-              color: 'var(--ink-primary)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            已选 {dishes.length} 道 · {first.title}
-            {restLabel}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="floating-tray-title tabular">
+            已选 {dishes.length} 道 · {slotLabel}
           </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
-            {tray.slot === 'lunch' ? '午餐' : '晚餐'} · 点开核对并递单
+          <div className="floating-tray-sub">
+            {summaryNames}
           </div>
         </div>
       </button>
@@ -118,7 +96,7 @@ export function DesktopOrderAside({
           <h2 className="serif" style={{ margin: 0, fontSize: 17 }}>
             待点餐牌
           </h2>
-          <div className="tabular" style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginTop: 2 }}>
+          <div className="tabular" style={{ fontSize: 13, color: 'var(--ink-tertiary)', marginTop: 2 }}>
             {selectedDishes.length > 0 ? `已挑 ${selectedDishes.length} 道菜` : '从左侧菜牌点 + 加入'}
           </div>
         </div>
@@ -198,7 +176,6 @@ export function DesktopOrderAside({
                   className="icon-btn"
                   aria-label={`移出 ${dish.title}`}
                   onClick={() => toggleTrayDish(dish.id)}
-                  style={{ minWidth: 36, minHeight: 36 }}
                 >
                   <TrashIcon size={15} />
                 </button>

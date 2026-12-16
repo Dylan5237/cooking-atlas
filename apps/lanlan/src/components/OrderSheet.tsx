@@ -6,10 +6,11 @@ import { chinaDateOffset, chinaToday, formatChinaDateLabel } from '../lib/date'
 import { getChefMember, isChef, isMealActive } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
 import '../styles/dinner-flow.css'
+import '../styles/menu-ux.css'
 import { Drawer } from './Drawer'
 import { DishFallbackCard } from './DishFallbackCard'
 import { PhotoFrame } from './PhotoFrame'
-import { TrashIcon } from './Icons'
+import { CheckIcon, TrashIcon } from './Icons'
 
 type Props = {
   open: boolean
@@ -77,6 +78,8 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
   const chef = isChef(state)
   const busy = isCommandBusy('order')
   const durationLabel = formatTotalDuration(selectedDishes)
+  const slotLabel = tray.slot === 'lunch' ? '午餐' : '晚餐'
+  const dateLabel = formatChinaDateLabel(tray.date)
 
   function handleClearWithUndo() {
     if (selectedDishes.length === 0 && !tray.note.trim()) return
@@ -155,65 +158,85 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
         </>
       }
     >
-      <div className="field">
-        <span className="field-label">
-          <span>用餐日期</span>
-          <span className="field-hint">{formatChinaDateLabel(tray.date)}</span>
-        </span>
-        <div className="df-date-row">
-          <button
-            type="button"
-            className={`df-pill-btn ${tray.date === today ? 'active' : ''}`}
-            onClick={() => {
-              setConflictNotice(null)
-              updateTrayMeta({ date: today })
-            }}
-          >
-            今天
-          </button>
-          <button
-            type="button"
-            className={`df-pill-btn ${tray.date === tomorrow ? 'active' : ''}`}
-            onClick={() => {
-              setConflictNotice(null)
-              updateTrayMeta({ date: tomorrow })
-            }}
-          >
-            明天
-          </button>
-          <input
-            type="date"
-            aria-label="选择用餐日期"
-            className="input input-inline tabular df-date-input"
-            value={tray.date}
-            onChange={e => {
-              if (e.target.value) {
-                setConflictNotice(null)
-                updateTrayMeta({ date: e.target.value })
-              }
-            }}
-          />
+      <div className="order-sheet-content">
+        <div className="order-sheet-summary" role="status">
+          <span className="order-sheet-summary-label">本次核对</span>
+          <span className="tabular">
+            {dateLabel} · {slotLabel} · 2 人份 · {selectedDishes.length} 道菜
+          </span>
         </div>
-      </div>
 
-      <div className="field">
-        <span className="field-label">餐期</span>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          {(['dinner', 'lunch'] as const).map(slot => (
+        <div className="field">
+          <span className="field-label">
+            <span>用餐日期</span>
+            <span className="field-hint">已选：{dateLabel}</span>
+          </span>
+          <div className="df-date-row" role="group" aria-label="快捷选择用餐日期">
             <button
-              key={slot}
               type="button"
-              className={`df-pill-btn ${tray.slot === slot ? 'active' : ''}`}
+              aria-pressed={tray.date === today}
+              className={`df-pill-btn ${tray.date === today ? 'active' : ''}`}
               onClick={() => {
                 setConflictNotice(null)
-                updateTrayMeta({ slot })
+                updateTrayMeta({ date: today })
               }}
             >
-              {slot === 'dinner' ? '晚餐' : '午餐'}
+              {tray.date === today && <CheckIcon size={15} />}
+              <span>今天</span>
             </button>
-          ))}
+            <button
+              type="button"
+              aria-pressed={tray.date === tomorrow}
+              className={`df-pill-btn ${tray.date === tomorrow ? 'active' : ''}`}
+              onClick={() => {
+                setConflictNotice(null)
+                updateTrayMeta({ date: tomorrow })
+              }}
+            >
+              {tray.date === tomorrow && <CheckIcon size={15} />}
+              <span>明天</span>
+            </button>
+            <input
+              type="date"
+              aria-label="选择用餐日期"
+              className="input input-inline tabular df-date-input"
+              value={tray.date}
+              onChange={e => {
+                if (e.target.value) {
+                  setConflictNotice(null)
+                  updateTrayMeta({ date: e.target.value })
+                }
+              }}
+            />
+          </div>
         </div>
-      </div>
+
+        <div className="field">
+          <span className="field-label">
+            <span>餐期</span>
+            <span className="field-hint">已选：{slotLabel}</span>
+          </span>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }} role="group" aria-label="选择餐期">
+            {(['dinner', 'lunch'] as const).map(slot => {
+              const active = tray.slot === slot
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  aria-pressed={active}
+                  className={`df-pill-btn ${active ? 'active' : ''}`}
+                  onClick={() => {
+                    setConflictNotice(null)
+                    updateTrayMeta({ slot })
+                  }}
+                >
+                  {active && <CheckIcon size={15} />}
+                  <span>{slot === 'dinner' ? '晚餐' : '午餐'}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
 
       {existingActiveMeal && (
         <div className="df-inline-banner df-inline-banner-amber" style={{ marginBottom: 14 }}>
@@ -343,6 +366,7 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
           <span>{formError}</span>
         </div>
       )}
+      </div>
     </Drawer>
   )
 }

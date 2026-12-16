@@ -5,6 +5,7 @@ import { getFavoritesSet, isChef } from '../lib/domainView'
 import {
   clampScrollTarget,
   defaultMenuViewState,
+  formatHoursLabel,
   isMenuLocationPath,
   isSameMenuViewState,
   MENU_PAGE_BATCH,
@@ -18,6 +19,7 @@ import {
 import { storageIdentityOf, type StorageIdentity } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/editorial.css'
+import '../styles/menu-ux.css'
 import {
   EditorialDivider,
   EmptyMenuIllustration,
@@ -527,7 +529,21 @@ export function MenuPage({
 
   const displayedDishes = filteredDishes.slice(0, visibleLimit)
   const hasMore = filteredDishes.length > visibleLimit
-  const hasRestBanner = /休|停|关/.test(state.hours)
+  const hoursInfo = formatHoursLabel(state.hours)
+
+  function handleToggleTray(dish: Dish) {
+    const wasSelected = selectedSet.has(dish.id)
+    const activeDishIds = new Set(activeDishes.map(d => d.id))
+    const currentActiveCount = tray.dishIds.filter(id => activeDishIds.has(id)).length
+    const nextCount = wasSelected ? Math.max(0, currentActiveCount - 1) : currentActiveCount + 1
+    toggleTrayDish(dish.id)
+    pushToast(
+      wasSelected
+        ? { kind: 'info', text: `已从今晚待点单移出「${dish.title}」` }
+        : { kind: 'success', text: `已加入今晚待点单「${dish.title}」（共 ${nextCount} 道）` },
+      wasSelected ? 1800 : 2000,
+    )
+  }
 
   async function copyInviteText(code: string) {
     const text = `${state?.name ?? '兰兰餐厅'}今晚开张啦，凭邀请码 ${code} 入座点菜：${window.location.origin}/welcome`
@@ -592,10 +608,10 @@ export function MenuPage({
     return (
       <div className="menu-invite-strip">
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-primary)' }}>
             等待第二位入座 · 限时邀请码
           </div>
-          <div className="tabular" style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
+          <div className="tabular" style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
             邀请码{' '}
             <strong className="mono" style={{ fontSize: 14, color: 'var(--accent-ink)' }}>
               {state.invite.code}
@@ -652,6 +668,27 @@ export function MenuPage({
     return bits
   }
 
+  function buildCardMetaLines(dish: Dish): { primary: string; secondary: string | null } {
+    const stats = dishStats.get(dish.id)
+    const primaryParts: string[] = []
+    if (dish.category) primaryParts.push(dish.category)
+    if (dish.minutes) primaryParts.push(`${dish.minutes}分钟`)
+    const primary =
+      primaryParts.join(' · ') || (dish.steps.length > 0 ? '查看做法' : '家常菜牌')
+
+    const secondaryParts: string[] = []
+    if (stats && stats.cookedCount > 0) {
+      secondaryParts.push(
+        stats.wantAgainActive ? `${stats.cookedCount}次` : `做过${stats.cookedCount}次`,
+      )
+    }
+    if (stats?.wantAgainActive) secondaryParts.push('下次还想吃')
+    return {
+      primary,
+      secondary: secondaryParts.length > 0 ? secondaryParts.join(' · ') : null,
+    }
+  }
+
   function renderGridCard(
     dish: Dish,
     options: { ratio?: '4x3' | '16x10'; editorialClass?: string } = {},
@@ -659,7 +696,7 @@ export function MenuPage({
     const { ratio = '4x3', editorialClass = '' } = options
     const selected = selectedSet.has(dish.id)
     const fav = favSet.has(dish.id)
-    const metaBits = buildMetaBits(dish)
+    const metaLines = buildCardMetaLines(dish)
 
     return (
       <article
@@ -668,7 +705,7 @@ export function MenuPage({
       >
         <button
           type="button"
-          className="dish-card-thumb"
+          className="dish-card-main"
           onClick={() => handleOpenDishItem(dish.id)}
         >
           {dish.photo ? (
@@ -681,35 +718,32 @@ export function MenuPage({
           ) : (
             <DishFallbackCard dish={dish} ratio={ratio} />
           )}
+
+          <h3 className="dish-card-title">
+            {fav && (
+              <span
+                style={{
+                  color: 'var(--accent)',
+                  marginRight: 4,
+                  verticalAlign: '-2px',
+                  display: 'inline-flex',
+                }}
+                aria-label="已收藏"
+              >
+                <HeartIcon size={13} filled />
+              </span>
+            )}
+            {dish.title}
+          </h3>
         </button>
 
-        <div className="dish-card-meta">
-          <button
-            type="button"
-            className="dish-card-info"
-            style={{ textAlign: 'left', minHeight: 40 }}
-            onClick={() => handleOpenDishItem(dish.id)}
-          >
-            <h3 className="dish-card-title">
-              {fav && (
-                <span
-                  style={{
-                    color: 'var(--accent)',
-                    marginRight: 4,
-                    verticalAlign: '-2px',
-                    display: 'inline-flex',
-                  }}
-                  aria-label="已收藏"
-                >
-                  <HeartIcon size={13} filled />
-                </span>
-              )}
-              {dish.title}
-            </h3>
-            <div className="dish-card-sub tabular">
-              {metaBits.join(' · ') || '点击看做法'}
-            </div>
-          </button>
+        <div className="dish-card-foot">
+          <div className="dish-card-meta-lines tabular">
+            <span>{metaLines.primary}</span>
+            {metaLines.secondary && (
+              <span className="dish-card-meta-secondary">{metaLines.secondary}</span>
+            )}
+          </div>
 
           {dish.archived ? (
             chef && (
@@ -728,7 +762,7 @@ export function MenuPage({
               className={`order-pill-btn ${selected ? 'selected' : ''}`}
               aria-label={selected ? `从今晚点单移出 ${dish.title}` : `把 ${dish.title} 点进今晚`}
               aria-pressed={selected}
-              onClick={() => toggleTrayDish(dish.id)}
+              onClick={() => handleToggleTray(dish)}
             >
               {selected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
             </button>
@@ -800,7 +834,7 @@ export function MenuPage({
               style={{ paddingLeft: 2 }}
               onClick={() => handleOpenDishItem(dish.id)}
             >
-              <span>看做法</span>
+              <span>{dish.steps.length > 0 ? '看做法' : '看详情'}</span>
               <ChevronRightIcon size={15} />
             </button>
 
@@ -820,7 +854,7 @@ export function MenuPage({
                 type="button"
                 className={`btn btn-sm ${selected ? 'btn-olive' : 'btn-primary'}`}
                 aria-pressed={selected}
-                onClick={() => toggleTrayDish(dish.id)}
+                onClick={() => handleToggleTray(dish)}
               >
                 {selected ? <CheckIcon size={16} /> : <PlusIcon size={16} />}
                 <span>{selected ? '已在今晚' : '点进今晚'}</span>
@@ -834,22 +868,21 @@ export function MenuPage({
 
   return (
     <div>
-      {/* 顶部餐厅门面招牌 */}
-      <header className="page-topbar menu-masthead">
-        <div className="topbar-row">
-          <div className="menu-brand">
-            <LanlanSeal name={state.name} size={30} />
-            <div className="menu-brand-text">
-              <h1 className="menu-brand-title">{state.name}</h1>
-              <span className="topbar-hours">
-                <span className={`hours-dot ${hasRestBanner ? 'closed' : ''}`} />
-                <span>{state.hours}</span>
-              </span>
-            </div>
+      {/* 顶部餐厅门面招牌（移动端随页面滚动，避免 320 窄屏挤折及双固定遮挡） */}
+      <header className="menu-masthead-shell">
+        <div className="menu-masthead-top">
+          <div className="menu-masthead-brand">
+            <LanlanSeal name={state.name} size={28} />
+            <h1 className="menu-brand-title">{state.name}</h1>
           </div>
 
-          <div className="topbar-actions">
-            {!isPureEmpty && !isEarlyMenu && activeDishes.length > 0 && (
+          <span className="menu-masthead-hours">
+            <span className={`hours-dot ${hoursInfo.closed ? 'closed' : ''}`} />
+            <span>{hoursInfo.text}</span>
+          </span>
+
+          {!isPureEmpty && !isEarlyMenu && activeDishes.length > 0 && (
+            <div className="menu-masthead-ai">
               <button
                 type="button"
                 className="btn btn-compact btn-secondary"
@@ -858,7 +891,10 @@ export function MenuPage({
                 <SparkleIcon size={15} />
                 <span>配一桌</span>
               </button>
-            )}
+            </div>
+          )}
+
+          <div className="menu-masthead-primary">
             {chef && !isPureEmpty && (
               <button
                 type="button"
@@ -879,9 +915,11 @@ export function MenuPage({
             </button>
           </div>
         </div>
+      </header>
 
-        {/* 检索槽 + 画册/目录切换（0 菜时不出现，1-3 菜时默认收进下方轻量条） */}
-        {showFullSearchBar && (
+      {/* 检索槽 + 画册/目录切换（0 菜时不出现，1-3 菜时默认收进下方轻量条；吸顶仅保留这一条） */}
+      {showFullSearchBar && (
+        <div className="menu-sticky-search">
           <div className="menu-search-row">
             <div className="menu-search-box">
               <span className="menu-search-icon">
@@ -926,8 +964,8 @@ export function MenuPage({
 
             {renderViewToggle()}
           </div>
-        )}
-      </header>
+        </div>
+      )}
 
       {/* 非空态下：早期 1-3 道菜使用轻巧单行条，4+ 道菜使用完整分段和分类条 */}
       {state.dishes.length > 0 && !isPureEmpty && (
@@ -975,6 +1013,7 @@ export function MenuPage({
                 type="button"
                 className="menu-tool-icon"
                 aria-label={viewMode === 'grid' ? '切换为目录视图' : '切换为画册视图'}
+                aria-pressed={viewMode === 'list'}
                 title={viewMode === 'grid' ? '目录视图' : '画册视图'}
                 onClick={() => handleSetViewMode(viewMode === 'grid' ? 'list' : 'grid')}
               >
@@ -1006,6 +1045,7 @@ export function MenuPage({
                   <button
                     key={cat}
                     type="button"
+                    aria-pressed={category === cat}
                     className={`cat-chip ${category === cat ? 'active' : ''}`}
                     onClick={() => handleSelectCategory(cat)}
                   >
@@ -1104,7 +1144,7 @@ export function MenuPage({
               </div>
 
               <div className="menu-empty-colophon tabular">
-                <span>{state.hours}</span>
+                <span>{hoursInfo.text}</span>
                 {state.members.length > 0 && (
                   <span>在席：{state.members.map(m => m.name).join(' · ')}</span>
                 )}
@@ -1224,17 +1264,7 @@ export function MenuPage({
                           {dish.title}
                         </span>
                       </div>
-                      <div
-                        className="tabular"
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--ink-tertiary)',
-                          marginTop: 2,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
+                      <div className="dish-list-sub tabular">
                         {subParts.join(' · ')}
                       </div>
                     </div>
@@ -1255,9 +1285,9 @@ export function MenuPage({
                     <button
                       type="button"
                       className={`order-pill-btn ${selected ? 'selected' : ''}`}
-                      aria-label={selected ? `移出 ${dish.title}` : `点选 ${dish.title}`}
+                      aria-label={selected ? `从今晚点单移出 ${dish.title}` : `把 ${dish.title} 点进今晚`}
                       aria-pressed={selected}
-                      onClick={() => toggleTrayDish(dish.id)}
+                      onClick={() => handleToggleTray(dish)}
                     >
                       {selected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
                     </button>

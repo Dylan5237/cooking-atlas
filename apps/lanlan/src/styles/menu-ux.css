@@ -1,0 +1,270 @@
+/* =========================================================
+   兰兰餐厅 · 菜单、详情与核对点单 UX 增强样式
+   ========================================================= */
+
+/* 菜单首页门面头栏：移动端不整体吸顶，仅检索条吸顶以降低遮挡 */
+.menu-masthead-shell {
+  padding: calc(10px + var(--safe-top)) calc(var(--space-page-x) + var(--safe-right)) 8px calc(var(--space-page-x) + var(--safe-left));
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.menu-masthead-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "brand primary"
+    "hours ai";
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.menu-masthead-brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.menu-masthead-brand .menu-brand-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.menu-masthead-hours {
+  grid-area: hours;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-masthead-primary {
+  grid-area: primary;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: end;
+}
+
+.menu-masthead-ai {
+  grid-area: ai;
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+}
+
+.menu-sticky-search {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: rgba(246, 243, 236, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line-hairline);
+  padding: 6px calc(var(--space-page-x) + var(--safe-right)) 8px calc(var(--space-page-x) + var(--safe-left));
+}
+
+.menu-sticky-search .menu-search-row {
+  margin-top: 0;
+}
+
+@media (max-width: 359px) {
+  .menu-masthead-brand .menu-brand-title {
+    font-size: 18px;
+  }
+}
+
+@media (min-width: 640px) {
+  .menu-masthead-top {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "brand ai primary"
+      "hours ai primary";
+    gap: 2px 8px;
+  }
+}
+
+@media (min-width: 960px) {
+  .menu-masthead-shell {
+    padding: 16px 0 12px;
+  }
+
+  .menu-sticky-search {
+    position: static;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    padding: 10px 0 8px;
+  }
+}
+
+/* 菜品卡片排版：全宽主点击区（图 + 标题）+ 底部元信息与 44px 加菜分离 */
+.dish-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dish-card-main .dish-card-title {
+  padding: 0 2px;
+}
+
+.dish-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+  min-height: 44px;
+}
+
+.dish-card-meta-lines {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--ink-secondary);
+}
+
+.dish-card-meta-secondary {
+  font-size: 13px;
+  color: var(--ink-tertiary);
+}
+
+.dish-list-sub {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
+/* 手机端底栏与桌面端侧栏待点数字角标 */
+.nav-badge-count {
+  position: absolute;
+  top: 4px;
+  right: calc(50% - 22px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--bg-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-nav-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 悬浮托盘：320 宽可读菜名与餐期，无重复计数截断 */
+.floating-tray-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-media);
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-card-fallback);
+  border: 1px solid var(--line-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.floating-tray-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-tray-sub {
+  margin-top: 1px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 359px) {
+  .floating-tray-thumb {
+    display: none;
+  }
+}
+
+/* OrderSheet 顶部核对摘要与热区/字号增强 */
+.order-sheet-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-control);
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+  border-left: 2.5px solid var(--accent);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+}
+
+.order-sheet-summary-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.order-sheet-content .energy-compact-trigger {
+  min-height: 44px;
+  padding: 8px 10px;
+}
+
+.order-sheet-content .energy-compact-main,
+.order-sheet-content .energy-compact-side {
+  font-size: 13px;
+}
+
+.order-sheet-content .energy-details,
+.order-sheet-content .df-order-summary {
+  font-size: 14px;
+  line-height: 1.55;
+}

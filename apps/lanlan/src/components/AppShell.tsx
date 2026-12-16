@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { isChef, isMealActive } from '../lib/domainView'
+import { formatHoursLabel } from '../lib/menuViewState'
 import { useApp } from '../state/AppContext'
 import '../styles/editorial.css'
+import '../styles/menu-ux.css'
 import { LanlanSeal } from './BrandMarks'
 import {
   JournalTabIcon,
@@ -71,8 +73,10 @@ export function AppShell({
 
   const activeMealsCount = state.meals.filter(isMealActive).length
   const unfulfilledWishes = state.wishes.filter(w => !w.dishId).length
+  const activeDishSet = new Set(state.dishes.filter(d => !d.archived).map(d => d.id))
+  const trayCount = tray.dishIds.filter(id => activeDishSet.has(id)).length
   const chef = isChef(state)
-  const hasRestBanner = /休|停|关/.test(state.hours)
+  const hoursInfo = formatHoursLabel(state.hours)
 
   const navItems: {
     key: Exclude<ActiveTab, 'settings'>
@@ -80,9 +84,16 @@ export function AppShell({
     to: string
     dot?: boolean
     count?: number
+    badgeCount?: number
   }[] = [
     { key: 'menu', label: '菜单', to: '/menu' },
-    { key: 'tonight', label: '今晚', to: '/tonight', dot: activeMealsCount > 0 },
+    {
+      key: 'tonight',
+      label: '今晚',
+      to: '/tonight',
+      dot: trayCount === 0 && activeMealsCount > 0,
+      badgeCount: trayCount > 0 ? trayCount : undefined,
+    },
     { key: 'wishes', label: '许愿', to: '/wishes', count: unfulfilledWishes > 0 ? unfulfilledWishes : undefined },
     { key: 'journal', label: '日记', to: '/journal' },
   ]
@@ -132,8 +143,8 @@ export function AppShell({
               </div>
             </button>
             <div className="topbar-hours" style={{ marginTop: 10 }}>
-              <span className={`hours-dot ${hasRestBanner ? 'closed' : ''}`} />
-              <span>{state.hours}</span>
+              <span className={`hours-dot ${hoursInfo.closed ? 'closed' : ''}`} />
+              <span>{hoursInfo.text}</span>
             </div>
           </div>
 
@@ -152,8 +163,15 @@ export function AppShell({
                     {renderNavIcon(item.key, active)}
                     <span>{item.label}</span>
                   </span>
-                  {item.dot && <span className="sidebar-nav-dot" aria-hidden="true" />}
-                  {!item.dot && item.count !== undefined && (
+                  {item.badgeCount !== undefined && (
+                    <span className="sidebar-nav-badge" aria-label={`待点 ${item.badgeCount} 道`}>
+                      {item.badgeCount}
+                    </span>
+                  )}
+                  {item.badgeCount === undefined && item.dot && (
+                    <span className="sidebar-nav-dot" aria-hidden="true" />
+                  )}
+                  {item.badgeCount === undefined && !item.dot && item.count !== undefined && (
                     <span className="tab-count">{item.count}</span>
                   )}
                 </button>
@@ -185,7 +203,7 @@ export function AppShell({
           className={`main-canvas ${
             cookMode
               ? 'cook-mode'
-              : tray.dishIds.length > 0 && floatingTray
+              : trayCount > 0 && floatingTray
                 ? 'with-tray'
                 : ''
           }`}
@@ -219,7 +237,14 @@ export function AppShell({
               >
                 {renderNavIcon(item.key, active)}
                 <span>{item.label}</span>
-                {item.dot && <span className="nav-badge-dot" aria-hidden="true" />}
+                {item.badgeCount !== undefined && (
+                  <span className="nav-badge-count" aria-label={`待点 ${item.badgeCount} 道`}>
+                    {item.badgeCount}
+                  </span>
+                )}
+                {item.badgeCount === undefined && item.dot && (
+                  <span className="nav-badge-dot" aria-hidden="true" />
+                )}
               </button>
             )
           })}
