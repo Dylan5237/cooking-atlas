@@ -8,7 +8,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "start": "tsx server/start.ts",
-    "test": "vitest run",
+    "test": "vitest run --minWorkers=1 --maxWorkers=4",
     "backup": "tsx server/backup.ts"
   },
   "dependencies": {
