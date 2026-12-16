@@ -357,6 +357,75 @@
   width: 100%;
 }
 
+.df-rec-preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.df-rec-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+}
+
+.df-rec-preview-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+}
+
+.df-rec-preview-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  word-break: break-word;
+}
+
+.df-rec-preview-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.df-rec-conflict-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--amber-tint);
+  border: 1px solid rgba(125, 80, 18, 0.34);
+  border-left: 3px solid rgba(125, 80, 18, 0.78);
+  color: var(--amber-ink);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.df-rec-conflict-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.df-rec-conflict-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.df-rec-conflict-hint {
+  font-size: 12px;
+  opacity: 0.92;
+}
+
 /* ---------- OrderSheet ---------- */
 
 .df-order-head {

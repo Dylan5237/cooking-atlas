@@ -12,11 +12,18 @@ import { DishFallbackCard } from './DishFallbackCard'
 import { PhotoFrame } from './PhotoFrame'
 import { RefreshIcon, SparkleIcon, SwapIcon } from './Icons'
 
-const QUICK_PROMPTS: Array<{ text: string; maxMinutes?: number }> = [
-  { text: '清淡好消化，30 分钟内开饭', maxMinutes: 30 },
-  { text: '两菜一汤，带个下饭荤菜' },
-  { text: '家里剩菜不多，快手解决' },
-  { text: '周末慢慢炖一道硬菜' },
+type StylePreset = {
+  id: string
+  label: string
+  promptText: string
+  suggestedMinutes?: number
+}
+
+const STYLE_PRESETS: StylePreset[] = [
+  { id: 'light', label: '清淡好消化', promptText: '清淡好消化', suggestedMinutes: 30 },
+  { id: 'balanced', label: '两菜一汤，带个下饭荤菜', promptText: '两菜一汤，带个下饭荤菜' },
+  { id: 'quick', label: '快手省事，优先清冰箱', promptText: '快手省事，优先清冰箱' },
+  { id: 'stew', label: '周末慢慢炖一道硬菜', promptText: '周末慢慢炖一道硬菜' },
 ]
 
 const TABLE_TIME_OPTIONS: Array<{ label: string; val: number | undefined }> = [
@@ -27,6 +34,29 @@ const TABLE_TIME_OPTIONS: Array<{ label: string; val: number | undefined }> = [
   { label: '60分钟内', val: 60 },
   { label: '90分钟内', val: 90 },
 ]
+
+function composeRecommendText(customText: string, preset: StylePreset | null): string {
+  const trimmed = customText.trim()
+  if (!preset) return trimmed
+  if (!trimmed) return preset.promptText
+  if (trimmed.includes(preset.promptText)) return trimmed
+  const normalized = trimmed.replace(/[，,、]+$/, '')
+  const sep = /[。！？；;!?]$/.test(normalized) ? '' : '；'
+  return `${normalized}${sep}${preset.promptText}`
+}
+
+const KEPT_CONFLICT_RE =
+  /(?:保留(?:的「[^」]+」|菜|项).*?(?:不完全符合|不符合|冲突|缺少耗时|超过|已用完|无法核对|已忽略|没有可替换|没有其他可选))|(?:已选菜.*?(?:冲突|不符合))/
+
+function extractKeptConflictNotes(sentences: string[]): string[] {
+  const out: string[] = []
+  for (const raw of sentences) {
+    const line = raw.trim()
+    if (!line || !KEPT_CONFLICT_RE.test(line)) continue
+    if (!out.includes(line)) out.push(line)
+  }
+  return out
+}
 
 function mentionedIngredients(text: string): string[] {
   return extractMentionedPantry(text, parseConstraints(text).avoidTerms).map(item => item.original)
@@ -121,7 +151,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
   const { state, isOnline, tray, setTrayDishes, executeCommand, isCommandBusy } = useApp()
 
   const [text, setText] = useState('')
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
   const [maxMinutes, setMaxMinutes] = useState<number | undefined>(undefined)
+  const [maxMinutesSource, setMaxMinutesSource] = useState<'none' | 'preset' | 'user'>('none')
   const [useHistory, setUseHistory] = useState(true)
   const [consent, setConsent] = useState(false)
   const [keepTrayDishes, setKeepTrayDishes] = useState(false)
@@ -227,6 +259,50 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     }
   }
 
+  const selectedPreset = useMemo(
+    () => STYLE_PRESETS.find(preset => preset.id === selectedPresetId) ?? null,
+    [selectedPresetId],
+  )
+  const composedText = useMemo(
+    () => composeRecommendText(text, selectedPreset),
+    [text, selectedPreset],
+  )
+
+  function handleCustomTextChange(nextValue: string) {
+    setText(nextValue)
+    if (maxMinutesSource === 'preset' && parseConstraints(nextValue).maxMinutes !== null) {
+      setMaxMinutes(undefined)
+      setMaxMinutesSource('none')
+    }
+  }
+
+  function handleTogglePreset(preset: StylePreset) {
+    if (selectedPresetId === preset.id) {
+      setSelectedPresetId(null)
+      if (maxMinutesSource === 'preset') {
+        setMaxMinutes(undefined)
+        setMaxMinutesSource('none')
+      }
+      return
+    }
+    setSelectedPresetId(preset.id)
+    if (maxMinutesSource !== 'user') {
+      const customDetectedMinutes = parseConstraints(text).maxMinutes
+      if (customDetectedMinutes !== null) {
+        if (maxMinutesSource === 'preset') {
+          setMaxMinutes(undefined)
+          setMaxMinutesSource('none')
+        }
+      } else if (preset.suggestedMinutes !== undefined) {
+        setMaxMinutes(preset.suggestedMinutes)
+        setMaxMinutesSource('preset')
+      } else if (maxMinutesSource === 'preset') {
+        setMaxMinutes(undefined)
+        setMaxMinutesSource('none')
+      }
+    }
+  }
+
   async function requestRecommendOnce(
     params: {
       useConsent: boolean
@@ -236,7 +312,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
     },
     signal: AbortSignal,
   ) {
-    const cleanText = text.trim() || '今晚帮我们搭一桌合口味的家常菜'
+    const cleanText = composedText || '今晚帮我们搭一桌合口味的家常菜'
     return callAi(
       {
         task: 'recommend',
@@ -294,7 +370,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
         message: res.message,
         dishIds: finalIds,
         lockedIds: initialKeepIds.filter(id => latestMap.has(id)),
-        appliedText: text.trim(),
+        appliedText: composedText,
         appliedMaxMinutes: maxMinutes,
         appliedUseHistory: useHistory,
         suggestion: res.suggestion,
@@ -661,23 +737,27 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
 
   const tooManyDishes = recommendedDishes.length + (preserveExtraTrayOnAdopt ? extraTrayDishes.length : 0) > 30
   const menuChanged = result && recommendedDishes.length !== result.dishIds.length
-  const textDetectedMinutes = parseConstraints(text).maxMinutes
+  const formConstraints = parseConstraints(composedText)
+  const textDetectedMinutes = formConstraints.maxMinutes
   const formEffectiveMinutes =
     maxMinutes !== undefined && textDetectedMinutes !== null
       ? Math.min(maxMinutes, textDetectedMinutes)
       : maxMinutes ?? textDetectedMinutes ?? undefined
-  const formMentionedIngredients = mentionedIngredients(text)
+  const formMentionedIngredients = mentionedIngredients(composedText)
+  const formAvoidLabels = [
+    ...(formConstraints.avoidSpicy ? ['不吃辣'] : []),
+    ...formConstraints.avoidTerms.filter(term => !(term === '辣' && formConstraints.avoidSpicy)),
+  ]
 
-  const appliedTextValue = result ? result.appliedText : text.trim()
-  const resultTextMinutes = parseConstraints(appliedTextValue).maxMinutes
+  const appliedTextValue = result ? result.appliedText : composedText
+  const resultConstraints = parseConstraints(appliedTextValue)
+  const resultTextMinutes = resultConstraints.maxMinutes
   const resultEffectiveMinutes = result
     ? result.appliedMaxMinutes !== undefined && resultTextMinutes !== null
       ? Math.min(result.appliedMaxMinutes, resultTextMinutes)
       : result.appliedMaxMinutes ?? resultTextMinutes ?? undefined
     : undefined
 
-  const timeNotMet = resultEffectiveMinutes !== undefined &&
-    (tableSummary.unknownCount > 0 || tableSummary.knownMinutes > resultEffectiveMinutes)
   const isFallbackLocal = Boolean(
     result &&
       result.source === 'local' &&
@@ -686,11 +766,22 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
   )
   const messageSentences = result ? splitMessageSentences(result.message) : []
   const fallbackLeadReason = isFallbackLocal ? messageSentences[0] ?? '外部模型暂时不可用，已改用内置规则配餐。' : null
+  const keptConflictNotes = extractKeptConflictNotes(messageSentences)
+  const conflictCoversTime = keptConflictNotes.some(line =>
+    /超过整桌|缺少耗时|无法核对整桌|已用完整桌/.test(line),
+  )
+  const timeNotMet =
+    resultEffectiveMinutes !== undefined &&
+    (tableSummary.unknownCount > 0 || tableSummary.knownMinutes > resultEffectiveMinutes)
 
   const resultMentionedTokens = result ? mentionedIngredients(result.appliedText) : []
-  const resultUsesPantry = result
-    ? parseConstraints(result.appliedText).usePantry
-    : false
+  const resultUsesPantry = result ? resultConstraints.usePantry : false
+  const resultAvoidLabels = result
+    ? [
+        ...(resultConstraints.avoidSpicy ? ['不吃辣'] : []),
+        ...resultConstraints.avoidTerms.filter(term => !(term === '辣' && resultConstraints.avoidSpicy)),
+      ]
+    : []
   const storedPantryList = state.pantry
     .map(item => item.trim())
     .filter(Boolean)
@@ -769,8 +860,8 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
 
           <div className="field" style={{ marginBottom: 0 }}>
             <label className="field-label" htmlFor="ai-rec-text">
-              <span>今晚想吃什么风格（本次条件）</span>
-              <span className="field-hint">可留空按家常口味搭</span>
+              <span>想吃的食材、忌口或要求（手写保留）</span>
+              <span className="field-hint">点下方预设不会覆盖这段文字</span>
             </label>
             <textarea
               id="ai-rec-text"
@@ -778,31 +869,46 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               className="textarea"
               rows={2}
               maxLength={300}
-              placeholder="例如：清淡点、想喝汤、家里还有洋葱和瘦肉…"
+              placeholder="例如：家里有洋葱和瘦肉，不吃辣，想喝点汤…"
               value={text}
-              onChange={e => setText(e.target.value)}
+              onChange={e => handleCustomTextChange(e.target.value)}
             />
           </div>
 
-          <div className="df-chip-row">
-            {QUICK_PROMPTS.map(preset => (
-              <button
-                key={preset.text}
-                disabled={loading}
-                aria-pressed={text === preset.text}
-                type="button"
-                className={`cat-chip ${text === preset.text ? 'active' : ''}`}
-                style={{ border: '1px solid var(--line-hairline)' }}
-                onClick={() => {
-                  setText(preset.text)
-                  if (preset.maxMinutes !== undefined) {
-                    setMaxMinutes(preset.maxMinutes)
-                  }
-                }}
-              >
-                {preset.text}
-              </button>
-            ))}
+          <div className="field" style={{ marginBottom: 0 }}>
+            <div className="df-rec-preset-head">
+              <span className="field-label" style={{ marginBottom: 0 }}>
+                <span>快捷风格（单选，再点取消）</span>
+              </span>
+              {selectedPreset && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  className="btn btn-compact btn-ghost"
+                  onClick={() => handleTogglePreset(selectedPreset)}
+                >
+                  清除风格
+                </button>
+              )}
+            </div>
+            <div className="df-chip-row">
+              {STYLE_PRESETS.map(preset => {
+                const active = selectedPresetId === preset.id
+                return (
+                  <button
+                    key={preset.id}
+                    disabled={loading}
+                    aria-pressed={active}
+                    type="button"
+                    className={`cat-chip ${active ? 'active' : ''}`}
+                    style={{ border: '1px solid var(--line-hairline)' }}
+                    onClick={() => handleTogglePreset(preset)}
+                  >
+                    {preset.label}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="ux-rec-pantry-note">
@@ -833,12 +939,20 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                   aria-pressed={maxMinutes === opt.val}
                   type="button"
                   className={`df-pill-btn ${maxMinutes === opt.val ? 'active' : ''}`}
-                  onClick={() => setMaxMinutes(opt.val)}
+                  onClick={() => {
+                    setMaxMinutes(opt.val)
+                    setMaxMinutesSource('user')
+                  }}
                 >
                   {opt.label}
                 </button>
               ))}
             </div>
+            {maxMinutesSource === 'preset' && maxMinutes !== undefined && selectedPreset && (
+              <div className="ux-rec-hint-line">
+                已随「{selectedPreset.label}」附带 {maxMinutes} 分钟内，点上方可改或选不限。
+              </div>
+            )}
             {textDetectedMinutes !== null && maxMinutes === undefined && (
               <div className="ux-rec-hint-line">
                 已识别文字里的「{textDetectedMinutes} 分钟内」，将按整桌合计不超过 {textDetectedMinutes} 分钟挑选。
@@ -860,7 +974,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 <div className="df-switch-title">带上待点单里已选的 {activeTrayIds.length} 道菜</div>
                 <div className="df-switch-desc">
                   保留 {activeTrayTitles.slice(0, 3).join('、')}
-                  {activeTrayTitles.length > 3 ? ` 等 ${activeTrayTitles.length} 道` : ''}，其余由系统补齐一桌
+                  {activeTrayTitles.length > 3 ? ` 等 ${activeTrayTitles.length} 道` : ''}，其余由系统补齐一桌；如与本次条件冲突会在结果页提醒
                 </div>
               </div>
               <input
@@ -888,6 +1002,32 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               onChange={e => setUseHistory(e.target.checked)}
             />
           </label>
+
+          <div className="df-rec-preview" aria-live="polite">
+            <div className="df-rec-preview-label">本次实际将提交</div>
+            <div className="df-rec-preview-text">
+              {composedText || '未填具体条件，将按家常口味配一桌'}
+            </div>
+            {(selectedPreset ||
+              formAvoidLabels.length > 0 ||
+              formMentionedIngredients.length > 0 ||
+              formEffectiveMinutes !== undefined) && (
+              <div className="df-rec-preview-tags">
+                {selectedPreset && <span className="tag tag-accent">风格：{selectedPreset.label}</span>}
+                {formAvoidLabels.map(label => (
+                  <span key={label} className="tag tag-amber">
+                    {label === '不吃辣' ? '忌口：不吃辣' : `避开：${label}`}
+                  </span>
+                ))}
+                {formMentionedIngredients.length > 0 && (
+                  <span className="tag tag-olive">这次提到：{formMentionedIngredients.join('、')}</span>
+                )}
+                {formEffectiveMinutes !== undefined && (
+                  <span className="tag tabular">整桌 {formEffectiveMinutes} 分钟内</span>
+                )}
+              </div>
+            )}
+          </div>
 
           {state.ai.text && <div className="df-consent-panel">
             <div className="df-consent-title">请外部 AI 配餐时，会发送什么？</div>
@@ -1002,7 +1142,21 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             )}
           </div>
 
-          {timeNotMet && (
+          {keptConflictNotes.length > 0 && (
+            <div className="df-rec-conflict-box" role="alert">
+              <div className="df-rec-conflict-title">保留的已选菜与本次条件有冲突</div>
+              <ul className="df-rec-conflict-list">
+                {keptConflictNotes.map((line, idx) => (
+                  <li key={idx}>{line}</li>
+                ))}
+              </ul>
+              <div className="df-rec-conflict-hint">
+                已为你保留原选菜品；可点对应菜旁的「换一道」，或点下方「改条件」取消保留已选菜。
+              </div>
+            </div>
+          )}
+
+          {timeNotMet && !conflictCoversTime && (
             <div className="notice notice-amber" role="status">
               {tableSummary.unknownCount
                 ? '有菜没填用时，暂时无法核对整桌时限。'
@@ -1031,6 +1185,19 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 {!result.requestedExternal ? ' · 未调用外部 AI' : ''}
               </div>
             </div>
+
+            {resultAvoidLabels.length > 0 && (
+              <div className="ux-rec-audit-row">
+                <span className="ux-rec-audit-label">本次忌口</span>
+                <div className="ux-rec-token-list">
+                  {resultAvoidLabels.map(label => (
+                    <span key={label} className="tag tag-amber">
+                      {label === '不吃辣' ? '不吃辣' : `避开 ${label}`}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {resultMentionedTokens.length > 0 && (
               <div className="ux-rec-audit-row">
@@ -1126,6 +1293,8 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
             <ul className="df-hairline-list">
               {recommendedDishes.map(dish => {
                 const isLocked = lockedSet.has(dish.id)
+                const hasKeptConflict =
+                  isLocked && keptConflictNotes.some(line => line.includes(`「${dish.title}」`))
                 const isSwappingThis = loading && swappingDishId === dish.id
                 return (
                   <li key={dish.id} className="df-dish-row">
@@ -1141,6 +1310,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                         <div className="df-dish-title-row">
                           <span className="df-dish-title">{dish.title}</span>
                           {isLocked && <span className="tag tag-accent">原已选</span>}
+                          {hasKeptConflict && <span className="tag tag-amber">与本次条件冲突</span>}
                         </div>
                         <div className="df-dish-sub tabular">
                           {dish.category || '家常菜'}
