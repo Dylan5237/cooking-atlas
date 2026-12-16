@@ -985,6 +985,12 @@ describe('采购清单：两人分量、未知量、清水过滤与差量', () =
       note: '少许',
     })
     expect(swappedSalts[0].dishIds).toEqual([greens.id, onion.id])
+
+    run(store, chef, { type: 'adjust', id: meal.id, version: meal.version, dishIds: [greens.id] })
+    const salt = meal.shopping.find(item => item.name === '盐')
+    expect(salt).toMatchObject({ quantity: 2, uncertain: false, dishIds: [greens.id] })
+    expect(salt).not.toHaveProperty('note')
+    expect(salt).not.toHaveProperty('unknownCount')
   })
 
   it('只有多个不同占位单位时也合并为一项并保留不确定，适量单独仍显示适量', () => {

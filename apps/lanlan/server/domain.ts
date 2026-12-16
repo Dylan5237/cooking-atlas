@@ -19,14 +19,7 @@ import { completionDate } from './meal-date'
 
 type ErrorStatus = 400 | 403 | 404 | 409
 type Obj = Record<string, unknown>
-type ShoppingRecord = ShoppingItem & {
-  unit?: string
-  quantity?: number | null
-  uncertain?: boolean
-  note?: string
-  unknownCount?: number
-}
-type FreshShoppingItem = ShoppingRecord & { unit: string; quantity: number | null; uncertain: boolean }
+type FreshShoppingItem = ShoppingItem & { unit: string; quantity: number | null; uncertain: boolean }
 
 const MEAL_SLOTS = new Set(['lunch', 'dinner'])
 const SHOPPING_STATUSES = new Set(['needed', 'have', 'purchased'])
@@ -435,11 +428,11 @@ function normalizeItemKey(name: string): string {
   return name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '')
 }
 
-function shoppingMatchKey(item: Pick<ShoppingRecord, 'name' | 'unit'>): string {
+function shoppingMatchKey(item: Pick<ShoppingItem, 'name' | 'unit'>): string {
   return `${normalizeItemKey(item.name)}|${normalizeItemKey(canonicalMatchUnit(item.unit ?? ''))}`
 }
 
-function needsReview(prev: ShoppingRecord, fresh: FreshShoppingItem): boolean {
+function needsReview(prev: ShoppingItem, fresh: FreshShoppingItem): boolean {
   if (prev.quantity === undefined) return prev.displayQuantity !== fresh.displayQuantity
   const freshUnknown = fresh.unknownCount ?? (fresh.uncertain ? 1 : 0)
   const unknownIncreased = prev.unknownCount !== undefined && freshUnknown > prev.unknownCount
@@ -454,7 +447,7 @@ function needsReview(prev: ShoppingRecord, fresh: FreshShoppingItem): boolean {
   return fresh.quantity > prev.quantity
 }
 
-function reviewDisplay(fresh: FreshShoppingItem, prev: ShoppingRecord): string {
+function reviewDisplay(fresh: FreshShoppingItem, prev: ShoppingItem): string {
   if (fresh.displayQuantity.includes('待核对')) return fresh.displayQuantity
   const increased = typeof prev.quantity === 'number'
     && typeof fresh.quantity === 'number'
@@ -462,7 +455,7 @@ function reviewDisplay(fresh: FreshShoppingItem, prev: ShoppingRecord): string {
   return `${fresh.displayQuantity} · ${increased ? '用量增加' : '用量有变'}，待核对`
 }
 
-function reuseShoppingItem(prev: ShoppingRecord, fresh: FreshShoppingItem, review: boolean): FreshShoppingItem {
+function reuseShoppingItem(prev: ShoppingItem, fresh: FreshShoppingItem, review: boolean): FreshShoppingItem {
   const next: FreshShoppingItem = {
     ...prev,
     name: fresh.name,
@@ -473,7 +466,7 @@ function reuseShoppingItem(prev: ShoppingRecord, fresh: FreshShoppingItem, revie
     quantity: fresh.quantity,
     uncertain: fresh.uncertain,
   }
-  const note = prev.note ?? fresh.note
+  const note = fresh.note
   if (note) next.note = note
   else delete next.note
   if (fresh.unknownCount !== undefined) next.unknownCount = fresh.unknownCount
@@ -482,10 +475,10 @@ function reuseShoppingItem(prev: ShoppingRecord, fresh: FreshShoppingItem, revie
 }
 
 /** 已确认餐换菜：按名称与单位元数据匹配并差量更新，保留未增量项的采购状态与手添项 */
-function reconcileShopping(previous: ShoppingRecord[], fresh: FreshShoppingItem[]): ShoppingRecord[] {
-  const buckets = new Map<string, ShoppingRecord[]>()
-  const legacyBuckets = new Map<string, ShoppingRecord[]>()
-  const manualBuckets = new Map<string, ShoppingRecord[]>()
+function reconcileShopping(previous: ShoppingItem[], fresh: FreshShoppingItem[]): ShoppingItem[] {
+  const buckets = new Map<string, ShoppingItem[]>()
+  const legacyBuckets = new Map<string, ShoppingItem[]>()
+  const manualBuckets = new Map<string, ShoppingItem[]>()
   const consumedManual = new Set<string>()
   for (const item of previous) {
     if (item.dishIds.length === 0) {
@@ -502,12 +495,12 @@ function reconcileShopping(previous: ShoppingRecord[], fresh: FreshShoppingItem[
     else target.set(key, [item])
   }
 
-  const takeManual = (key: string): ShoppingRecord | undefined => {
+  const takeManual = (key: string): ShoppingItem | undefined => {
     const item = manualBuckets.get(key)?.shift()
     if (item) consumedManual.add(item.id)
     return item
   }
-  const takeGenerated = (item: FreshShoppingItem): ShoppingRecord | undefined => {
+  const takeGenerated = (item: FreshShoppingItem): ShoppingItem | undefined => {
     const exact = buckets.get(shoppingMatchKey(item))?.shift()
     if (exact) return exact
     return legacyBuckets.get(normalizeItemKey(item.name))?.shift()
@@ -882,7 +875,7 @@ export function applyCommand(
       if (meal.shopping.some(item => normalizeItemKey(item.name) === key)) {
         fail(409, 'DUPLICATE_ITEM', '采购清单中已有该物品')
       }
-      const extra: ShoppingRecord = {
+      const extra: ShoppingItem = {
         id: uid(),
         name,
         displayQuantity: '待核对',

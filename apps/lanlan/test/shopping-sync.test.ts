@@ -127,6 +127,16 @@ describe('采购版本冲突决策', () => {
     expect(decision.message).toContain('请核对')
   })
 
+  test('即使展示文案相同，也不替原始用量或备注已变化的条目自动勾选', () => {
+    const before = item({ displayQuantity: '约110克', quantity: 102, unit: '克', uncertain: false })
+    const base = { ...baseSnapshot(), item: snapshotShoppingItem(before) }
+    for (const change of [{ quantity: 108 }, { note: '买嫩叶' }, { unit: 'g' }, { uncertain: true }, { unknownCount: 2 }]) {
+      const latestState = state([meal({ version: 5, shopping: [{ ...before, ...change }] })])
+      const decision = decideShopConflict({ base, nextStatus: 'purchased', latestState, retriesUsed: 0 })
+      expect(decision).toMatchObject({ kind: 'blocked', message: expect.stringContaining('请核对') })
+    }
+  })
+
   test('用量、来源、名称改变、物品消失、餐单结束、回读缺失或身份不符都不自动重试', () => {
     const cases: Array<{ latestState: State | null; fragment: string }> = [
       {

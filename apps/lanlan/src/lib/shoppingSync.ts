@@ -2,10 +2,7 @@ import type { Command, ShoppingItem, State } from '../../contract'
 
 export type ShoppingStatus = ShoppingItem['status']
 
-export type ShoppingItemSnapshot = Pick<
-  ShoppingItem,
-  'id' | 'name' | 'displayQuantity' | 'status' | 'dishIds'
->
+export type ShoppingItemSnapshot = Readonly<ShoppingItem>
 
 export type ShopCommand = Extract<Command, { type: 'shop' }>
 
@@ -61,10 +58,7 @@ export function shopStatusLabel(status: ShoppingStatus): string {
 
 export function snapshotShoppingItem(item: ShoppingItem): ShoppingItemSnapshot {
   return {
-    id: item.id,
-    name: item.name,
-    displayQuantity: item.displayQuantity,
-    status: item.status,
+    ...item,
     dishIds: [...item.dishIds],
   }
 }
@@ -86,6 +80,14 @@ function itemDivergenceMessage(
   }
   if (current.displayQuantity !== base.displayQuantity) {
     return `「${name}」未保存：当前用量是「${current.displayQuantity}」，请核对后再标记。`
+  }
+  // 采购显示值向上取整，相同的「约 110 克」可能来自不同的实际用量。
+  if (
+    current.unit !== base.unit || current.quantity !== base.quantity ||
+    current.uncertain !== base.uncertain || current.unknownCount !== base.unknownCount ||
+    current.note !== base.note
+  ) {
+    return `「${name}」未保存：用量或备料说明有变，请核对后再标记。`
   }
   if (!sameDishIds(current.dishIds, base.dishIds)) {
     return `「${name}」未保存：当前来源菜品已变化，请核对后再标记。`

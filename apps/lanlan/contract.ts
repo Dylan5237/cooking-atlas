@@ -31,6 +31,8 @@ export type Wish = {
 export type ShoppingItem = {
   id: string; name: string; displayQuantity: string; status: 'needed' | 'have' | 'purchased'
   dishIds: string[]
+  /** 手添项与旧版记录可能仅有展示文字。 */
+  unit?: string; quantity?: number | null; uncertain?: boolean; note?: string; unknownCount?: number
 }
 export type Memory = {
   dishId: string; by: string; note: string; rating: number | null; again: boolean
