@@ -50,7 +50,7 @@ afterEach(async () => {
   window.history.replaceState(null, '', '/')
 })
 
-test('预热不阻塞欢迎页，餐牌加载中能读到入店提示，加载完成后仅显示一次', async () => {
+test('先读登录状态再预热餐牌，加载中能读到入店提示，加载完成后仅显示一次', async () => {
   vi.resetModules()
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -87,13 +87,15 @@ test('预热不阻塞欢迎页，餐牌加载中能读到入店提示，加载�
   await render()
   expect(host.textContent).toContain('正在打开今日餐牌')
   await flushTasks(React)
-  expect(loads.count).toBe(1)
+  expect(loads.count).toBe(0)
 
   useAppMock.mockReturnValue(makeAppValue({ bootStatus: 'unauthenticated' }))
   await render()
   expect(host.textContent).toContain('开一家餐厅')
   expect(host.textContent).not.toContain('DINING_ROOM_READY')
   expect(host.textContent).not.toContain('正在打开今日餐牌')
+  await flushTasks(React)
+  expect(loads.count).toBe(1)
 
   useAppMock.mockReturnValue(
     makeAppValue({

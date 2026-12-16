@@ -51,9 +51,9 @@ function AppContent() {
     setNavigator(to => navigate(to))
   }, [navigate, setNavigator])
 
-  // 首轮读取 state 期间并行预热登录后模块；失败静默，真正进入时由 RenderBoundary 兜底
+  // 先让登录状态返回，慢网下大文件会挤占这次请求。填写表单期间再预热餐牌。
   useEffect(() => {
-    if (bootStatus !== 'loading' || prewarmedRef.current) return
+    if (bootStatus !== 'unauthenticated' || prewarmedRef.current) return
     prewarmedRef.current = true
     void loadDiningRoom().catch(() => {})
   }, [bootStatus])
