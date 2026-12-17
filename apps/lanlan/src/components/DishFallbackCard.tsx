@@ -1,5 +1,4 @@
 import type { Dish } from '../../contract'
-import '../styles/editorial.css'
 
 type Props = {
   dish: Pick<Dish, 'title' | 'category' | 'ingredients' | 'signature'>

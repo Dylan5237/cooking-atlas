@@ -1,17 +1,26 @@
 import { useEffect, useState } from 'react'
+import { IonIcon } from '@ionic/react'
+import {
+  alertCircle,
+  happyOutline,
+  keyOutline,
+  lockClosedOutline,
+  personOutline,
+  storefrontOutline,
+} from 'ionicons/icons'
 import type { AuthInput } from '../../contract'
+import ginghamPeekUrl from '../assets/picnic/gingham-peek-strip.webp'
+import propGarlicUrl from '../assets/picnic/prop-garlic.webp'
+import propScallionUrl from '../assets/picnic/prop-scallion.webp'
+import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
+import { BistroWelcomeIllustration, LanlanSeal } from '../components/BrandMarks'
+import { ChevronLeftIcon } from '../components/Icons'
+import { PicnicButton, PicnicTabs } from '../components/PicnicUI'
 import { ApiError } from '../lib/api'
 import { extractInviteCode } from '../lib/domainView'
 import { clearAllMenuViewStates } from '../lib/menuViewState'
 import { useApp } from '../state/AppContext'
-import '../styles/editorial.css'
-import '../styles/menu-ux.css'
-import '../styles/welcome-guide.css'
-import {
-  BistroWelcomeIllustration,
-  EditorialDivider,
-  LanlanSeal,
-} from '../components/BrandMarks'
+import '../styles/menu-mobile.css'
 
 type WelcomeMode = 'landing' | 'create' | 'join' | 'login'
 
@@ -144,84 +153,111 @@ export function WelcomePage({ onSuccess }: Props) {
     !registrationClosed && mode === 'create' && restaurant.trim() ? restaurant.trim() : '兰兰餐厅'
   const isLanding = mode === 'landing'
 
+  const welcomeTabs: { key: Exclude<WelcomeMode, 'landing'>; label: string }[] = registrationClosed
+    ? [
+        { key: 'login', label: '已有账号登录' },
+        { key: 'join', label: '邀请码入座' },
+      ]
+    : [
+        { key: 'create', label: '开店（主厨）' },
+        { key: 'join', label: '邀请码入座' },
+        { key: 'login', label: '已有账号登录' },
+      ]
+
+  function bindSetupInputRef(el: HTMLInputElement | null) {
+    if (!el) return
+    el.required = true
+    el.setAttribute('aria-required', 'true')
+    el.setAttribute('aria-describedby', 'wl-setup-guide')
+    el.spellcheck = false
+  }
+
   return (
-    <main className="welcome-shell welcome-editorial">
-      <div className="welcome-folio editorial-enter">
-        {/* 门面封面区：移动端填表时精简头部，桌面端左页常驻 */}
-        <header className={`welcome-cover ${isLanding ? '' : 'compact'}`}>
-          <div className="welcome-colophon">私人餐牌 · 料理志</div>
-          <div className="welcome-seal-wrap">
-            <LanlanSeal name={displayTitle} size={isLanding ? 44 : 36} />
-          </div>
-          <h1 className="welcome-title">{displayTitle}</h1>
-          <p className="welcome-tagline">一家只为你营业的餐厅。</p>
+    <main className="wm-page lanlan-picnic">
+      <div className="wm-shell">
+        {isLanding ? (
+          <>
+            <header className="wm-hero">
+              <div className="wm-crest" aria-hidden="true">
+                <LanlanSeal size={76} />
+              </div>
+              <div className="wm-hero-copy">
+                <h1 className="wm-title">{displayTitle}</h1>
+                <p className="wm-tagline">一家只为你营业的餐厅。</p>
+              </div>
+              {registrationClosed ? (
+                <div className="ll-twin-banner" style={{ width: '100%', marginTop: 8 }}>
+                  <img src={twinBowlsBannerUrl} alt="兰兰餐厅双人碗" width={460} height={112} />
+                </div>
+              ) : (
+                <BistroWelcomeIllustration />
+              )}
+            </header>
 
-          <div className="welcome-illustration">
-            <BistroWelcomeIllustration />
-          </div>
+            {authNotice && (
+              <div className="wm-alert wm-alert-amber">
+                <IonIcon icon={alertCircle} className="wm-alert-icon" aria-hidden="true" />
+                <span>{authNotice}</span>
+              </div>
+            )}
 
-          <EditorialDivider compact={!isLanding} />
-          <div className="welcome-hours tabular">营业时间 · 主厨下班后</div>
-        </header>
-
-        {/* 入店动作与表单区 */}
-        <div className="welcome-panel">
-          {authNotice && (
-            <div className="notice notice-amber" style={{ marginBottom: 16 }}>
-              <span>{authNotice}</span>
-            </div>
-          )}
-
-          {isLanding ? (
-            <div className="welcome-actions">
+            <div className="wm-landing-actions">
               {registrationClosed ? (
                 <>
-                  <button
-                    type="button"
-                    className="welcome-action-btn primary"
+                  <PicnicButton
+                    variant="primary"
+                    block
+                    className="wm-cta-btn is-primary"
                     onClick={() => switchMode('login')}
                   >
-                    <span>已有账号登录</span>
-                    <span className="welcome-action-sub">直接进店</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="welcome-action-btn secondary"
+                    <span>
+                      <span className="wm-cta-lead">已有账号登录</span>
+                    </span>
+                  </PicnicButton>
+                  <PicnicButton
+                    variant="subtle"
+                    block
+                    className="wm-cta-btn is-secondary"
                     onClick={() => switchMode('join')}
                   >
-                    <span>凭邀请码入座</span>
-                    <span className="welcome-action-sub">首次受邀</span>
-                  </button>
-                  <p className="welcome-closed-note">
+                    <span>
+                      <span className="wm-cta-lead">凭邀请码入座</span>
+                    </span>
+                  </PicnicButton>
+                  <p className="wm-closed-note" style={{ textAlign: 'center' }}>
                     小馆已经开张。第一次来，请用主厨分享的邀请码入座。
                   </p>
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    className="welcome-action-btn primary"
+                  <PicnicButton
+                    variant="primary"
+                    block
+                    className="wm-cta-btn is-primary"
                     onClick={() => switchMode('create')}
                   >
-                    <span>开一家餐厅</span>
-                    <span className="welcome-action-sub">主厨建店</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="welcome-action-btn secondary"
+                    <span>
+                      <span className="wm-cta-lead">开一家餐厅</span>
+                    </span>
+                  </PicnicButton>
+                  <PicnicButton
+                    variant="subtle"
+                    block
+                    className="wm-cta-btn is-secondary"
                     onClick={() => switchMode('join')}
                   >
-                    <span>凭邀请码入座</span>
-                    <span className="welcome-action-sub">第二位</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-block"
-                    style={{ marginTop: 2 }}
+                    <span>
+                      <span className="wm-cta-lead">凭邀请码入座</span>
+                    </span>
+                  </PicnicButton>
+                  <PicnicButton
+                    variant="ghost"
+                    block
+                    className="wm-ghost-btn"
                     onClick={() => switchMode('login')}
                   >
                     已有账号登录
-                  </button>
+                  </PicnicButton>
                   {setupRequired ? (
                     <section className="wl-guide-card wl-guide-landing" aria-label="首次开店指引">
                       <h2 className="wl-guide-head">首次开店需要开店码</h2>
@@ -234,90 +270,78 @@ export function WelcomePage({ onSuccess }: Props) {
                       </p>
                     </section>
                   ) : (
-                    <p className="welcome-closed-note">
-                      主厨先点「开一家餐厅」挂牌营业，开好后直接从菜单邀请条或小馆设置私发邀请码（24 小时内有效、仅用一次，两人入座后不再显示）。
+                    <p className="wm-closed-note" style={{ textAlign: 'center' }}>
+                      主厨先点「开一家餐厅」挂牌营业，开好后可直接从菜单邀请条或小馆设置私发邀请码（24 小时内有效、仅用一次，两人入座后不再显示）。
                     </p>
                   )}
                 </>
               )}
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} noValidate>
-              <div
-                className={`tab-underline-bar welcome-mode-bar ${registrationClosed ? 'two-modes' : ''}`}
-                role="tablist"
-                aria-label="入店方式"
+          </>
+        ) : (
+          <>
+            <header className="wm-hero compact">
+              <PicnicButton
+                variant="ghost"
+                size="sm"
+                aria-label="返回"
+                style={{ paddingLeft: 4, paddingRight: 8, flexShrink: 0 }}
+                onClick={() => switchMode('landing')}
               >
-                {registrationClosed ? (
-                  <>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mode === 'login'}
-                      className={`tab-underline-item ${mode === 'login' ? 'active' : ''}`}
-                      onClick={() => switchMode('login')}
-                    >
-                      已有账号登录
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mode === 'join'}
-                      className={`tab-underline-item ${mode === 'join' ? 'active' : ''}`}
-                      onClick={() => switchMode('join')}
-                    >
-                      邀请码入座
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mode === 'create'}
-                      className={`tab-underline-item ${mode === 'create' ? 'active' : ''}`}
-                      onClick={() => switchMode('create')}
-                    >
-                      开店（主厨）
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mode === 'join'}
-                      className={`tab-underline-item ${mode === 'join' ? 'active' : ''}`}
-                      onClick={() => switchMode('join')}
-                    >
-                      邀请码入座
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mode === 'login'}
-                      className={`tab-underline-item ${mode === 'login' ? 'active' : ''}`}
-                      onClick={() => switchMode('login')}
-                    >
-                      已有账号登录
-                    </button>
-                  </>
-                )}
+                <ChevronLeftIcon size={19} />
+              </PicnicButton>
+              <div className="wm-hero-copy" style={{ textAlign: 'center' }}>
+                <h1 className="wm-title">
+                  {mode === 'create' ? '开一家餐厅' : mode === 'join' ? '凭邀请码入座' : '已有账号登录'}
+                </h1>
+              </div>
+              <div style={{ width: 38, flexShrink: 0 }} aria-hidden="true" />
+            </header>
+
+            <section className="wm-card" style={{ overflow: 'hidden', paddingTop: 0 }}>
+              <div className="ll-peek-strip" style={{ margin: '0 -16px 2px' }}>
+                <img src={ginghamPeekUrl} alt="" aria-hidden="true" width={460} height={76} />
               </div>
 
+              {authNotice && (
+                <div className="wm-alert wm-alert-amber">
+                  <IonIcon icon={alertCircle} className="wm-alert-icon" aria-hidden="true" />
+                  <span>{authNotice}</span>
+                </div>
+              )}
+
+              <form onSubmit={e => void handleSubmit(e)} noValidate className="stack-md">
+              <PicnicTabs
+                items={welcomeTabs}
+                activeKey={mode as Exclude<WelcomeMode, 'landing'>}
+                onChange={key => switchMode(key)}
+                layoutId="welcome-mode-tab"
+                className="wm-mode-tabs"
+                tabClassName="wm-mode-tab"
+                ariaLabel="入店方式"
+              />
+
               {mode === 'join' && (
-                <div className="field">
-                  <label className="field-label" htmlFor="wl-invite">
+                <div className="wm-field">
+                  <label className="wm-field-label" htmlFor="wl-invite">
                     <span>限时邀请码</span>
-                    <span className="field-hint">可直接粘贴整段微信邀请</span>
+                    <span className="wm-field-hint"> · 可直接粘贴整段微信邀请</span>
                   </label>
-                  <input
-                    id="wl-invite"
-                    className="input mono"
-                    type="text"
-                    autoComplete="off"
-                    placeholder="输入或粘贴邀请码"
-                    value={inviteInput}
-                    onChange={e => setInviteInput(extractInviteCode(e.target.value))}
-                  />
-                  <p className="field-guide">
+                  <div className="wm-input-wrap">
+                    <span className="wm-input-icon" aria-hidden="true">
+                      <IonIcon icon={keyOutline} />
+                    </span>
+                    <input
+                      id="wl-invite"
+                      className="wm-input is-mono"
+                      type="text"
+                      autoComplete="off"
+                      placeholder="输入或粘贴邀请码"
+                      value={inviteInput}
+                      onChange={e => setInviteInput(extractInviteCode(e.target.value))}
+                    />
+                  </div>
+                  <p className="wm-field-guide muted-copy" style={{ margin: 0 }}>
                     由主厨从菜单邀请条或小馆设置私发，24 小时内有效、仅用一次，两人入座后不再显示。
                   </p>
                 </div>
@@ -325,48 +349,55 @@ export function WelcomePage({ onSuccess }: Props) {
 
               {!registrationClosed && mode === 'create' && (
                 <>
-                  <div className="field">
-                    <label className="field-label" htmlFor="wl-rest">
+                  <div className="wm-field">
+                    <label className="wm-field-label" htmlFor="wl-rest">
                       <span>餐厅名称</span>
-                      <span className="field-hint">随时可在小馆设置更改</span>
+                      <span className="wm-field-hint"> · 随时可在小馆设置更改</span>
                     </label>
-                    <input
-                      id="wl-rest"
-                      className="input"
-                      type="text"
-                      maxLength={40}
-                      placeholder="兰兰餐厅"
-                      value={restaurant}
-                      onChange={e => setRestaurant(e.target.value)}
-                    />
+                    <div className="wm-input-wrap">
+                      <span className="wm-input-icon" aria-hidden="true">
+                        <IonIcon icon={storefrontOutline} />
+                      </span>
+                      <input
+                        id="wl-rest"
+                        className="wm-input"
+                        type="text"
+                        maxLength={40}
+                        placeholder="兰兰餐厅"
+                        value={restaurant}
+                        onChange={e => setRestaurant(e.target.value)}
+                      />
+                    </div>
                   </div>
                   {setupRequired && (
-                    <div className="field">
-                      <label className="field-label" htmlFor="wl-setup">
+                    <div className="wm-field">
+                      <label className="wm-field-label" htmlFor="wl-setup">
                         <span>
                           开店码
-                          <span className="field-required" aria-hidden="true">*</span>
+                          <span className="wm-field-required" aria-hidden="true"> *</span>
                         </span>
-                        <span className="field-hint">必填</span>
+                        <span className="wm-field-hint"> 必填</span>
                       </label>
-                      <input
-                        id="wl-setup"
-                        className="input mono"
-                        type="text"
-                        required
-                        aria-required="true"
-                        aria-describedby="wl-setup-guide"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="粘贴由 open.cmd 复制的开店码"
-                        value={setupCode}
-                        onChange={e => setSetupCode(e.target.value)}
-                      />
+                      <div className="wm-input-wrap">
+                        <span className="wm-input-icon" aria-hidden="true">
+                          <IonIcon icon={keyOutline} />
+                        </span>
+                        <input
+                          ref={bindSetupInputRef}
+                          id="wl-setup"
+                          className="wm-input is-mono"
+                          type="text"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          placeholder="粘贴由 open.cmd 复制的开店码"
+                          value={setupCode}
+                          onChange={e => setSetupCode(e.target.value)}
+                        />
+                      </div>
                       <div id="wl-setup-guide" className="wl-guide-card">
-                        <p className="wl-guide-head">如何拿到开店码</p>
-                        <ol className="wl-guide-steps">
+                        <p className="wl-guide-head" style={{ margin: 0 }}>如何拿到开店码</p>
+                        <ol className="wl-guide-steps" style={{ margin: 0, paddingLeft: 0, listStyle: 'none' }}>
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">01</span>
                             <span>
@@ -376,9 +407,7 @@ export function WelcomePage({ onSuccess }: Props) {
                           </li>
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">02</span>
-                            <span>
-                              在上方粘贴开店码，设好账号和口令即可挂牌营业。
-                            </span>
+                            <span>在上方粘贴开店码，设好账号和口令即可挂牌营业。</span>
                           </li>
                           <li className="wl-guide-step">
                             <span className="wl-guide-num" aria-hidden="true">03</span>
@@ -387,7 +416,7 @@ export function WelcomePage({ onSuccess }: Props) {
                             </span>
                           </li>
                         </ol>
-                        <p className="wl-guide-foot">
+                        <p className="wl-guide-foot" style={{ margin: 0 }}>
                           开店码只用一次，用完请清理剪贴板历史。日后登录直接用已有账号。
                         </p>
                       </div>
@@ -396,82 +425,101 @@ export function WelcomePage({ onSuccess }: Props) {
                 </>
               )}
 
-              <div className="field">
-                <label className="field-label" htmlFor="wl-user">
+              <div className="wm-field">
+                <label className="wm-field-label" htmlFor="wl-user">
                   <span>账号</span>
-                  <span className="field-hint">3–32 位英文/数字/_/-</span>
+                  <span className="wm-field-hint"> · 3–32 位英文/数字/_/-</span>
                 </label>
-                <input
-                  id="wl-user"
-                  className="input"
-                  type="text"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  placeholder={mode === 'login' ? '输入登录账号' : '设置 3–32 位账号'}
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
-                />
+                <div className="wm-input-wrap">
+                  <span className="wm-input-icon" aria-hidden="true">
+                    <IonIcon icon={personOutline} />
+                  </span>
+                  <input
+                    id="wl-user"
+                    className="wm-input"
+                    type="text"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    placeholder={mode === 'login' ? '输入登录账号' : '设置 3–32 位账号'}
+                    value={username}
+                    onChange={e => setUsername(e.target.value)}
+                  />
+                </div>
               </div>
 
-              <div className="field">
-                <label className="field-label" htmlFor="wl-pass">
+              <div className="wm-field">
+                <label className="wm-field-label" htmlFor="wl-pass">
                   <span>口令</span>
-                  <span className="field-hint">至少 8 位字符</span>
+                  <span className="wm-field-hint"> · 至少 8 位字符</span>
                 </label>
-                <input
-                  id="wl-pass"
-                  className="input"
-                  type="password"
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  placeholder="8–128 位口令"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                />
+                <div className="wm-input-wrap">
+                  <span className="wm-input-icon" aria-hidden="true">
+                    <IonIcon icon={lockClosedOutline} />
+                  </span>
+                  <input
+                    id="wl-pass"
+                    className="wm-input"
+                    type="password"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    placeholder="8–128 位口令"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                  />
+                </div>
               </div>
 
               {((!registrationClosed && mode === 'create') || mode === 'join') && (
-                <div className="field">
-                  <label className="field-label" htmlFor="wl-name">
+                <div className="wm-field">
+                  <label className="wm-field-label" htmlFor="wl-name">
                     <span>怎么称呼你</span>
-                    <span className="field-hint">
-                      可选，默认{mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME}
+                    <span className="wm-field-hint">
+                      {' · '}可选，默认{mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME}
                     </span>
                   </label>
-                  <input
-                    id="wl-name"
-                    className="input"
-                    type="text"
-                    maxLength={30}
-                    placeholder={mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME}
-                    value={name}
-                    onChange={e => {
-                      const val = e.target.value
-                      setName(val)
-                      const trimmed = val.trim()
-                      const modeDefault =
-                        mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME
-                      setNameTouched(trimmed.length > 0 && trimmed !== modeDefault)
-                    }}
-                  />
+                  <div className="wm-input-wrap">
+                    <span className="wm-input-icon" aria-hidden="true">
+                      <IonIcon icon={happyOutline} />
+                    </span>
+                    <input
+                      id="wl-name"
+                      className="wm-input"
+                      type="text"
+                      maxLength={30}
+                      placeholder={mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME}
+                      value={name}
+                      onChange={e => {
+                        const val = e.target.value
+                        setName(val)
+                        const trimmed = val.trim()
+                        const modeDefault =
+                          mode === 'create' ? DEFAULT_CHEF_NAME : DEFAULT_TASTER_NAME
+                        setNameTouched(trimmed.length > 0 && trimmed !== modeDefault)
+                      }}
+                    />
+                  </div>
                 </div>
               )}
 
               {mode === 'login' && (
-                <p className="welcome-mode-note">
+                <p className="wm-mode-note" style={{ margin: 0 }}>
                   已有账号直接登录即可，无需再填邀请码。
                 </p>
               )}
 
               {error && (
-                <div className="notice notice-danger" role="alert" style={{ marginBottom: 14 }}>
+                <div className="wm-alert wm-alert-danger" role="alert">
+                  <IonIcon icon={alertCircle} className="wm-alert-icon" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <button
+              <div className="wm-submit-stack">
+                <PicnicButton
                   type="submit"
-                  className="btn btn-primary btn-block"
+                  variant="primary"
+                  block
+                  className="wm-submit-btn"
+                  loading={submitting}
                   disabled={submitting}
                 >
                   {submitting
@@ -481,19 +529,25 @@ export function WelcomePage({ onSuccess }: Props) {
                       : mode === 'join'
                         ? '凭码入座'
                         : '登录餐厅'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-block"
+                </PicnicButton>
+                <PicnicButton
+                  variant="ghost"
+                  block
+                  className="wm-ghost-btn"
                   disabled={submitting}
                   onClick={() => switchMode('landing')}
                 >
                   返回上一步
-                </button>
+                </PicnicButton>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }} aria-hidden="true">
+                <img src={propGarlicUrl} alt="" className="ll-corner-prop" style={{ width: 28, height: 28 }} />
+                <img src={propScallionUrl} alt="" className="ll-corner-prop" style={{ width: 28, height: 28 }} />
               </div>
             </form>
-          )}
-        </div>
+            </section>
+          </>
+        )}
       </div>
     </main>
   )

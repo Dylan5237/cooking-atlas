@@ -5,6 +5,7 @@ export type RouteMatch =
   | { name: 'menu'; query: URLSearchParams }
   | { name: 'dish'; id: string }
   | { name: 'tonight'; query: URLSearchParams }
+  | { name: 'shopping'; query: URLSearchParams }
   | { name: 'cook'; mealId?: string }
   | { name: 'wishes' }
   | { name: 'journal'; query: URLSearchParams }
@@ -30,6 +31,7 @@ export function parseRoute(pathname: string, search: string): RouteMatch {
     return { name: 'menu', query }
   }
   if (clean === '/tonight') return { name: 'tonight', query }
+  if (clean === '/shopping') return { name: 'shopping', query }
   if (clean === '/tonight/cook') return { name: 'cook' }
   if (clean.startsWith('/tonight/cook/')) {
     const mealId = decodeSegment(clean.slice('/tonight/cook/'.length))

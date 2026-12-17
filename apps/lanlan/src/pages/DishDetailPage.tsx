@@ -1,3 +1,8 @@
+import { PicnicButton } from '../components/PicnicUI'
+import propGarlicUrl from '../assets/picnic/prop-garlic.webp'
+import propScallionUrl from '../assets/picnic/prop-scallion.webp'
+import stickerPotUrl from '../assets/picnic/sticker-pot.webp'
+import { useEdgeSwipeBack } from '../lib/ionicGestures'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { dishEnergy } from '../../shared/energy'
 import { formatShortChinaDate } from '../lib/date'
@@ -198,15 +203,15 @@ export function DishDetailPage({
   if (!dish) {
     return (
       <section className="page-section">
-        <button type="button" className="btn btn-ghost" onClick={onBack}>
+        <PicnicButton variant="ghost" onClick={onBack}>
           <ChevronLeftIcon size={18} />
           <span>返回菜单</span>
-        </button>
+        </PicnicButton>
         <div className="paper-block" style={{ marginTop: 12, textAlign: 'center', padding: 28 }}>
           <p style={{ margin: '0 0 14px', color: 'var(--ink-secondary)' }}>这道菜暂时找不到了</p>
-          <button type="button" className="btn btn-primary" onClick={onBack}>
+          <PicnicButton variant="primary" onClick={onBack}>
             回到菜单图鉴
-          </button>
+          </PicnicButton>
         </div>
       </section>
     )
@@ -287,19 +292,24 @@ export function DishDetailPage({
   const chefNoteInfo = findLatestChefNote(state, stats)
   const historySlice = sliceDishHistory(stats?.history ?? [], historyVisible)
 
+  useEdgeSwipeBack(pageRef, true, onBack)
+
   return (
     <div ref={pageRef} className="dish-detail-page">
       <header className="page-topbar">
         <div className="topbar-row">
-          <button
-            type="button"
-            className="btn btn-ghost"
+          <PicnicButton
+            variant="ghost"
             style={{ paddingLeft: 2 }}
             onClick={onBack}
           >
             <ChevronLeftIcon size={19} />
-            <span>返回菜单</span>
-          </button>
+            <span className="recipe-back-label">返回菜单</span>
+          </PicnicButton>
+
+          <span className="topbar-title" style={{ flex: 1, textAlign: 'center' }}>
+            {dish.title}
+          </span>
 
           <div className="topbar-actions">
             {!dish.archived && (
@@ -315,47 +325,75 @@ export function DishDetailPage({
               </button>
             )}
             {chef && (
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
+              <PicnicButton
+                size="sm"
                 onClick={() => setDishEditor({ mode: 'edit', dishId: dish.id })}
               >
                 <EditIcon size={15} />
-                <span>编辑</span>
-              </button>
+                <span className="recipe-edit-label">编辑</span>
+              </PicnicButton>
             )}
           </div>
         </div>
       </header>
 
-      <section className="page-section" style={{ paddingTop: 12 }}>
-        {/* 头图或私厨手写餐牌卡（竖照完整可见） */}
-        {dish.photo ? (
-          <PhotoFrame
-            photoId={dish.photo}
-            alt={dish.title}
-            ratio="16x10"
-            className="dish-hero-photo"
-            priority
-            cornerTag={dish.archived ? '已归档' : dish.signature ? '招牌' : null}
-            onZoom={(src, alt) => openLightbox(src, alt)}
-          />
-        ) : (
-          <DishFallbackCard dish={dish} ratio="16x10" />
-        )}
-
-        {/* 标题与记忆标 */}
-        <div style={{ marginTop: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-            <h1 className="serif" style={{ margin: 0, fontSize: 24, lineHeight: 1.3, minWidth: 0, overflowWrap: 'anywhere' }}>
-              {dish.title}
-            </h1>
-            {stats?.wantAgainActive && (
-              <span className="tag tag-accent" style={{ flexShrink: 0 }}>
-                下次还想吃
-              </span>
-            )}
+      <section className="page-section" style={{ paddingTop: 8 }}>
+        <div className="ll-notebook-sheet has-spine-rings">
+          <div className="ll-notebook-spine-rings" aria-hidden="true">
+            {Array.from({ length: 9 }).map((_, idx) => (
+              <span key={idx} className="ll-notebook-spine-ring" />
+            ))}
           </div>
+          <div className="ll-notebook-tabs" aria-hidden="true">
+            <span className="ll-notebook-tab is-red" />
+            <span className="ll-notebook-tab is-butter" />
+            <span className="ll-notebook-tab is-forest" />
+          </div>
+
+          {/* 头图或私厨手写餐牌卡（竖照完整可见，2.png 右侧底角萌物） */}
+          <div style={{ position: 'relative' }}>
+            {dish.photo ? (
+              <PhotoFrame
+                photoId={dish.photo}
+                alt={dish.title}
+                ratio="16x10"
+                className="dish-hero-photo"
+                priority
+                cornerTag={dish.archived ? '已归档' : dish.signature ? '招牌' : null}
+                onZoom={(src, alt) => openLightbox(src, alt)}
+              />
+            ) : (
+              <DishFallbackCard dish={dish} ratio="16x10" />
+            )}
+            <img
+              src={propGarlicUrl}
+              alt=""
+              aria-hidden="true"
+              className="ll-corner-prop"
+              style={{ position: 'absolute', left: -8, bottom: -10, width: 34, height: 34, zIndex: 3 }}
+            />
+            <img
+              src={propScallionUrl}
+              alt=""
+              aria-hidden="true"
+              className="ll-corner-prop"
+              style={{ position: 'absolute', right: -8, bottom: -10, width: 36, height: 36, zIndex: 3 }}
+            />
+          </div>
+
+          {/* 标题与元信息 */}
+          <div style={{ marginTop: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <h1 className="serif" style={{ margin: 0, fontSize: 23, lineHeight: 1.25, minWidth: 0, overflowWrap: 'anywhere', flex: '1 1 160px' }}>
+                {dish.title}
+              </h1>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <span className="tag tabular">{servings} 人份</span>
+                {stats?.wantAgainActive && (
+                  <span className="tag tag-accent">下次还想吃</span>
+                )}
+              </div>
+            </div>
           <div className="dish-meta-wrap">
             <ul className="dish-meta-list tabular" aria-label="菜品信息">
               {detailMetaItems.map((item, idx) => (
@@ -380,15 +418,9 @@ export function DishDetailPage({
             aria-label="当前菜品点单操作"
           >
             <div className="dish-detail-dock-inner">
-              <button
-                type="button"
-                className={`btn dish-detail-order-primary ${
-                  isSelected
-                    ? 'btn-olive'
-                    : trayCount > 0
-                      ? 'btn-secondary'
-                      : 'btn-primary'
-                }`}
+              <PicnicButton
+                variant={isSelected ? 'olive' : trayCount > 0 ? 'default' : 'primary'}
+                className="dish-detail-order-primary"
                 aria-pressed={isSelected}
                 aria-label={isSelected ? `已选「${dish.title}」，点击移出待点单` : `将「${dish.title}」加入待点单`}
                 onClick={() => toggleTrayDish(dish.id)}
@@ -401,18 +433,18 @@ export function DishDetailPage({
                       ? '加入待点'
                       : '点进今晚菜单'}
                 </span>
-              </button>
+              </PicnicButton>
               {trayCount > 0 && (
                 <>
-                  <button
-                    type="button"
-                    className="btn btn-primary dish-detail-order-checkout tabular"
+                  <PicnicButton
+                    variant="primary"
+                    className="dish-detail-order-checkout tabular"
                     aria-label={`去点单，待点单已选 ${trayCount} 道（${slotLabel}）`}
                     onClick={onOpenTonight}
                   >
                     <span>去点单 · {trayCount} 道</span>
                     <ChevronRightIcon size={15} />
-                  </button>
+                  </PicnicButton>
                   <span className="dish-detail-desktop-tray-note tabular">
                     待点餐牌已选 {trayCount} 道（{slotLabel}）
                   </span>
@@ -453,14 +485,13 @@ export function DishDetailPage({
                   : '这道菜已入菜单，可以直接点进今晚；照片、用料和做法会随着下厨慢慢补齐。'}
             </span>
             {chef && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
+              <PicnicButton
+                size="sm"
                 onClick={() => setDishEditor({ mode: 'edit', dishId: dish.id })}
               >
                 <EditIcon size={15} />
                 <span>补充用料与步骤</span>
-              </button>
+              </PicnicButton>
             )}
           </div>
         ) : (
@@ -469,35 +500,44 @@ export function DishDetailPage({
             <div>
               <div ref={servingsHeadRef} className="dish-ingredients-head">
                 <h2 className="section-heading" style={{ margin: 0 }}>
-                  食材用料
+                  食材清单
                 </h2>
                 {(dish.ingredients.length > 0 || hasManualKcal) && (
                   <div
                     role="group"
                     aria-label="份数换算预览"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '2px 4px',
+                      borderRadius: 999,
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-subtle)',
+                      flexShrink: 0,
+                    }}
                   >
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-secondary"
+                    <PicnicButton
+                      size="xs"
+                      pill
                       aria-label="减少份数"
                       disabled={servings <= 1}
                       onClick={() => handleAdjustServings(servings - 1)}
                     >
                       −
-                    </button>
-                    <span className="tabular" style={{ fontSize: 14, fontWeight: 600, minWidth: 52, textAlign: 'center' }}>
-                      {servings} 人份
+                    </PicnicButton>
+                    <span className="tabular" style={{ fontSize: 13.5, fontWeight: 700, minWidth: 48, textAlign: 'center' }}>
+                      {servings}人份
                     </span>
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-secondary"
+                    <PicnicButton
+                      size="xs"
+                      pill
                       aria-label="增加份数"
                       disabled={servings >= maxServings}
                       onClick={() => handleAdjustServings(servings + 1)}
                     >
                       +
-                    </button>
+                    </PicnicButton>
                   </div>
                 )}
               </div>
@@ -515,13 +555,13 @@ export function DishDetailPage({
                       <strong className="dish-servings-note-title">当前按 {servings} 人份预览</strong>
                       <span>点单与采购仍固定按 2 人份</span>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-secondary dish-servings-reset"
+                    <PicnicButton
+                      size="sm"
+                      className="dish-servings-reset"
                       onClick={() => handleAdjustServings(2)}
                     >
                       切回 2 人份
-                    </button>
+                    </PicnicButton>
                   </div>
                 ) : (
                   <p
@@ -548,7 +588,7 @@ export function DishDetailPage({
                   )}
 
                   {dish.ingredients.length > 0 && (
-                    <ul style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
+                    <ul className="recipe-ledger" style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
                       {dish.ingredients.map((item, idx) => {
                         const inPantry = pantryLowerSet.has(item.name.trim().toLowerCase())
                         const inspection = !hasManualKcal
@@ -619,13 +659,12 @@ export function DishDetailPage({
                 <div className="dish-subtle-hint">
                   <span>还没补食材清单，需要备料时可再记上。</span>
                   {chef && (
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-secondary"
+                    <PicnicButton
+                      size="sm"
                       onClick={() => setDishEditor({ mode: 'edit', dishId: dish.id })}
                     >
                       补充用料
-                    </button>
+                    </PicnicButton>
                   )}
                 </div>
               )}
@@ -635,7 +674,15 @@ export function DishDetailPage({
 
             {/* 做法步骤 */}
             <div>
-              <h2 className="section-heading">做法步骤</h2>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                <h2 className="section-heading" style={{ margin: 0 }}>制作步骤</h2>
+                <img
+                  src={stickerPotUrl}
+                  alt=""
+                  aria-hidden="true"
+                  style={{ width: 42, height: 42, objectFit: 'contain', pointerEvents: 'none' }}
+                />
+              </div>
               {dish.steps.length === 0 ? (
                 <div className="dish-subtle-hint">
                   <span>
@@ -644,13 +691,12 @@ export function DishDetailPage({
                       : '做法步骤还没写，做完可以在餐后日记里记下心得。'}
                   </span>
                   {chef && (
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-secondary"
+                    <PicnicButton
+                      size="sm"
                       onClick={() => setDishEditor({ mode: 'edit', dishId: dish.id })}
                     >
                       补充步骤
-                    </button>
+                    </PicnicButton>
                   )}
                 </div>
               ) : (
@@ -705,14 +751,14 @@ export function DishDetailPage({
                 <h2 className="section-heading" style={{ margin: 0 }}>
                   下厨记录（共 {historySlice.total} 次）
                 </h2>
-                <button
-                  type="button"
-                  className="btn btn-compact btn-ghost"
+                <PicnicButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => onOpenJournalForDish(dish.id)}
                 >
                   <span>去日记看全部</span>
                   <ChevronRightIcon size={14} />
-                </button>
+                </PicnicButton>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -786,22 +832,21 @@ export function DishDetailPage({
               {(historySlice.remaining > 0 || historySlice.canCollapse) && (
                 <div className="dish-history-more">
                   {historySlice.remaining > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
+                    <PicnicButton
+                      size="sm"
                       onClick={() => setHistoryVisible(v => v + DETAIL_HISTORY_STEP)}
                     >
                       展开更早记录（还有 {historySlice.remaining} 次）
-                    </button>
+                    </PicnicButton>
                   )}
                   {historySlice.canCollapse && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
+                    <PicnicButton
+                      variant="ghost"
+                      size="sm"
                       onClick={() => setHistoryVisible(DETAIL_HISTORY_INITIAL)}
                     >
                       收起
-                    </button>
+                    </PicnicButton>
                   )}
                 </div>
               )}
@@ -822,29 +867,28 @@ export function DishDetailPage({
                     : '暂时不想点这道菜时，可以归档收起（历史记录与日记仍保留）。'}
               </div>
               {dish.archived ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
+                <PicnicButton
+                  size="sm"
                   disabled={archiveBusy}
                   onClick={() => void handleArchiveToggle()}
                 >
                   <ArchiveIcon size={15} />
                   <span>恢复上架</span>
-                </button>
+                </PicnicButton>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
+                <PicnicButton
+                  size="sm"
                   disabled={archiveBusy || usedInActiveMeal}
                   onClick={() => setArchiveConfirmOpen(true)}
                 >
                   <ArchiveIcon size={15} />
                   <span>归档</span>
-                </button>
+                </PicnicButton>
               )}
             </div>
           </>
         )}
+        </div>
       </section>
 
       <ConfirmDialog

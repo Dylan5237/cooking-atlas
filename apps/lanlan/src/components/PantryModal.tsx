@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
+import { PicnicButton, PicnicSwitch } from './PicnicUI'
 import { useApp } from '../state/AppContext'
 import { Drawer } from './Drawer'
 import { CloseIcon, PlusIcon } from './Icons'
@@ -97,20 +99,26 @@ export function PantryModal({ open, onClose }: Props) {
       subtitle="确认采购清单时会自动核对这些常备料（双方都能更新）"
       footer={
         <>
-          <button type="button" className="btn btn-secondary" disabled={saving} onClick={onClose}>
+          <PicnicButton disabled={saving} onClick={onClose}>
             取消
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
+          </PicnicButton>
+          <PicnicButton
+            variant="primary"
             disabled={saving}
             onClick={() => void handleSave()}
           >
             {saving ? '保存中…' : `保存（${items.length} 项）`}
-          </button>
+          </PicnicButton>
         </>
       }
     >
+      <div className="ll-twin-banner" style={{ marginBottom: 12 }}>
+        <img src={twinBowlsBannerUrl} alt="" aria-hidden="true" width={460} height={112} />
+      </div>
+
+      <div className="notice notice-amber" style={{ marginBottom: 12 }}>
+        <span>提示：采购清单仍需逐项确认</span>
+      </div>
       <div className="field">
         <label className="field-label" htmlFor="pantry-add">
           <span>添加食材</span>
@@ -132,14 +140,10 @@ export function PantryModal({ open, onClose }: Props) {
               }
             }}
           />
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => addItem(draftInput)}
-          >
+          <PicnicButton size="sm" onClick={() => addItem(draftInput)}>
             <PlusIcon size={16} />
             <span>加入</span>
-          </button>
+          </PicnicButton>
         </div>
       </div>
 
@@ -171,29 +175,38 @@ export function PantryModal({ open, onClose }: Props) {
           <span>还没有记录常备料，点上方常见料或手动添加。</span>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="stack-xs">
           {items.map(item => (
-            <span
+            <div
               key={item}
-              className="tag tag-olive"
-              style={{ padding: '4px 6px 4px 10px', gap: 4, fontSize: 13 }}
+              className="paper-block"
+              style={{
+                padding: '9px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                cursor: 'default',
+              }}
             >
-              <span>{item}</span>
-              <button
-                type="button"
-                aria-label={`移除 ${item}`}
-                onClick={() => setItems(prev => prev.filter(x => x !== item))}
-                style={{
-                  width: 22,
-                  height: 22,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <CloseIcon size={12} />
-              </button>
-            </span>
+              <span style={{ fontSize: 14.5, fontWeight: 600 }}>{item}</span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                <span style={{ fontSize: 12.5, color: 'var(--forest-deep)', fontWeight: 600 }}>充足</span>
+                <PicnicSwitch
+                  checked
+                  ariaLabel={`${item} 充足`}
+                  onChange={() => setItems(prev => prev.filter(x => x !== item))}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`移除 ${item}`}
+                  onClick={() => setItems(prev => prev.filter(x => x !== item))}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+            </div>
           ))}
         </div>
       )}

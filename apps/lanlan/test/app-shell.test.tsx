@@ -70,7 +70,7 @@ function setupShell() {
       )
     })
   }
-  return { host, render }
+  return { host, render, onNavigate }
 }
 
 beforeEach(() => {
@@ -166,4 +166,26 @@ test('AppShell 在详情页声明独占底部操作条时隐藏全局托盘，�
   await renderDock()
   expect(host.querySelector('.floating-tray')).not.toBeNull()
   expect(host.querySelector('.app-shell.has-detail-dock')).toBeNull()
+})
+
+test('手机底栏标明四栏当前页和待点数，点击一次只跳转一次', async () => {
+  const { host, render, onNavigate } = setupShell()
+  const state = makeState()
+  await render(state, ['d1', 'd2'])
+  const nav = host.querySelector('.bottom-nav')!
+  expect(nav.querySelectorAll('button').length).toBe(4)
+  expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('菜单')
+  const tonight = nav.querySelector<HTMLButtonElement>('[aria-label="餐单，待点 2 道"]')!
+  await act(async () => tonight.click())
+  expect(onNavigate).toHaveBeenCalledTimes(1)
+  expect(onNavigate).toHaveBeenCalledWith('/tonight')
+  const shopping = nav.querySelector<HTMLButtonElement>('[aria-label="采购"]')!
+  await act(async () => shopping.click())
+  expect(onNavigate).toHaveBeenCalledWith('/shopping')
+  const journal = nav.querySelector<HTMLButtonElement>('[aria-label="日记"]')!
+  await act(async () => journal.click())
+  expect(onNavigate).toHaveBeenCalledWith('/journal')
+  await render(state, [], 'tonight')
+  expect(nav.querySelector('[aria-current="page"]')?.getAttribute('aria-label')).toBe('餐单')
+  expect(nav.querySelector('[aria-label*="待点"]')).toBeNull()
 })

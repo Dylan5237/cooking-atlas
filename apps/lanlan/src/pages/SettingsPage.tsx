@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import ginghamPeekUrl from '../assets/picnic/gingham-peek-strip.webp'
 import { ApiError, exportRestaurantJson } from '../lib/api'
 import { formatCountdown } from '../lib/date'
 import { isChef } from '../lib/domainView'
@@ -6,6 +7,7 @@ import { useApp } from '../state/AppContext'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { MemberAvatar } from '../components/MemberAvatar'
 import { PhotoUploader } from '../components/PhotoUploader'
+import { PicnicButton } from '../components/PicnicUI'
 import {
   ChevronLeftIcon,
   CopyIcon,
@@ -151,23 +153,28 @@ export function SettingsPage({ onBack }: Props) {
     <div>
       <header className="page-topbar">
         <div className="topbar-row">
-          <button type="button" className="btn btn-ghost" style={{ paddingLeft: 2 }} onClick={onBack}>
-            <ChevronLeftIcon size={19} />
+          <PicnicButton variant="ghost" style={{ paddingLeft: 4 }} onClick={onBack}>
+            <ChevronLeftIcon size={18} />
             <span>返回</span>
-          </button>
-          <h1 className="topbar-title">小馆档案与设置</h1>
-          <div style={{ width: 52 }} />
+          </PicnicButton>
+          <h1 className="topbar-title" style={{ flex: 1, textAlign: 'center' }}>
+            小馆设置
+          </h1>
+          <span style={{ width: 64, flexShrink: 0 }} aria-hidden="true" />
         </div>
       </header>
 
       <section className="page-section" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="ll-peek-strip" style={{ borderRadius: 16 }}>
+          <img src={ginghamPeekUrl} alt="" aria-hidden="true" width={460} height={76} />
+        </div>
         {/* 我的个人资料（双方都可改） */}
         <form className="paper-block" onSubmit={handleSaveProfile}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
             <h2 className="serif" style={{ margin: 0, fontSize: 18 }}>
               我的资料
             </h2>
-            <span className="tag">{chef ? '主厨' : '首席品鉴官'}</span>
+            <span className="tag tag-accent">{chef ? '主厨' : '首席品鉴官'}</span>
           </div>
 
           <div className="field">
@@ -191,7 +198,7 @@ export function SettingsPage({ onBack }: Props) {
             </label>
             <input
               id="set-my-name"
-              className="input"
+              className="input-box"
               type="text"
               maxLength={30}
               value={myName}
@@ -199,13 +206,14 @@ export function SettingsPage({ onBack }: Props) {
             />
           </div>
 
-          <button
+          <PicnicButton
             type="submit"
-            className="btn btn-primary btn-block"
+            variant="primary"
+            block
             disabled={isCommandBusy('profile') || avatarUploading}
           >
             {isCommandBusy('profile') ? '保存中…' : '保存我的资料'}
-          </button>
+          </PicnicButton>
         </form>
 
         {/* 餐厅信息（仅主厨可改，品鉴官只读） */}
@@ -226,7 +234,7 @@ export function SettingsPage({ onBack }: Props) {
                 </label>
                 <input
                   id="set-rest-name"
-                  className="input"
+                  className="input-box"
                   type="text"
                   maxLength={40}
                   value={restName}
@@ -239,22 +247,34 @@ export function SettingsPage({ onBack }: Props) {
                   <span>营业时间 / 今日状态 *</span>
                   <span className="field-hint tabular">{restHours.length}/80</span>
                 </label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
-                  {HOURS_PRESETS.map(preset => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={`cat-chip ${restHours === preset ? 'active' : ''}`}
-                      style={{ border: '1px solid var(--line-hairline)' }}
-                      onClick={() => setRestHours(preset)}
-                    >
-                      {preset}
-                    </button>
-                  ))}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                    gap: 8,
+                    marginBottom: 8,
+                  }}
+                  role="group"
+                  aria-label="营业时间预设"
+                >
+                  {HOURS_PRESETS.map(label => {
+                    const active = restHours === label
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        aria-pressed={active}
+                        className={`df-pill-btn ${active ? 'active' : ''}`}
+                        onClick={() => setRestHours(label)}
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
                 </div>
                 <input
                   id="set-rest-hours"
-                  className="input"
+                  className="input-box"
                   type="text"
                   maxLength={80}
                   value={restHours}
@@ -262,13 +282,14 @@ export function SettingsPage({ onBack }: Props) {
                 />
               </div>
 
-              <button
+              <PicnicButton
                 type="submit"
-                className="btn btn-primary btn-block"
+                variant="primary"
+                block
                 disabled={isCommandBusy('restaurant')}
               >
                 {isCommandBusy('restaurant') ? '更新中…' : '保存餐厅信息'}
-              </button>
+              </PicnicButton>
             </>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14 }}>
@@ -336,34 +357,32 @@ export function SettingsPage({ onBack }: Props) {
                     </span>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-primary"
+                    <PicnicButton
+                      variant="primary"
+                      size="sm"
                       onClick={() => void copyInvite(state.invite!.code)}
                     >
                       <CopyIcon size={14} />
                       <span>复制邀请话术</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-secondary"
+                    </PicnicButton>
+                    <PicnicButton
+                      size="sm"
                       disabled={isCommandBusy('invite')}
                       onClick={() => setResetInviteOpen(true)}
                     >
                       <RefreshIcon size={14} />
                       <span>重置新码</span>
-                    </button>
+                    </PicnicButton>
                   </div>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-block"
+                <PicnicButton
+                  block
                   disabled={isCommandBusy('invite')}
                   onClick={() => void handleResetInvite()}
                 >
                   生成限时邀请码
-                </button>
+                </PicnicButton>
               )}
             </div>
           ) : null}
@@ -380,13 +399,9 @@ export function SettingsPage({ onBack }: Props) {
                 已记 {state.pantry.length} 项，供配餐和买菜时参考。家里还有的，在这顿采购单里勾选「家已有」。
               </div>
             </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setPantryOpen(true)}
-            >
+            <PicnicButton size="sm" onClick={() => setPantryOpen(true)}>
               管理
-            </button>
+            </PicnicButton>
           </div>
         </div>
 
@@ -401,13 +416,9 @@ export function SettingsPage({ onBack }: Props) {
 
           {installEvent ? (
             <div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-block"
-                onClick={() => void handleInstallPwa()}
-              >
+              <PicnicButton block onClick={() => void handleInstallPwa()}>
                 安装「{state.name}」到手机桌面
-              </button>
+              </PicnicButton>
               <p style={{ margin: '8px 0 0', fontSize: 12, lineHeight: 1.5, color: 'var(--ink-tertiary)' }}>
                 能否全屏打开取决于手机和浏览器。
               </p>
@@ -434,24 +445,23 @@ export function SettingsPage({ onBack }: Props) {
         {/* 导出与退出 */}
         <div className="paper-block" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {chef && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-block"
+            <PicnicButton
+              block
               disabled={exporting}
               onClick={() => void handleExport()}
             >
               <DownloadIcon size={16} />
               <span>{exporting ? '正在打包导出…' : '导出餐厅数据（JSON）'}</span>
-            </button>
+            </PicnicButton>
           )}
-          <button
-            type="button"
-            className="btn btn-danger-outline btn-block"
+          <PicnicButton
+            variant="danger-outline"
+            block
             onClick={() => setLogoutConfirmOpen(true)}
           >
             <LogoutIcon size={16} />
             <span>退出当前设备登录</span>
-          </button>
+          </PicnicButton>
         </div>
       </section>
 

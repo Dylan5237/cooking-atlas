@@ -32,7 +32,7 @@ import {
   serializeStoredDishDraft,
   type DishFormState,
   type StoredDishDraft,
-} from '../src/components/DishEditorDrawer'
+} from '../src/lib/dishDraft'
 
 describe('双人餐单提示', () => {
   const meal: Meal = {

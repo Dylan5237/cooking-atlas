@@ -1,3 +1,4 @@
+import { PicnicButton } from './PicnicUI'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Meal } from '../../contract'
 import { formatShortChinaDate } from '../lib/date'
@@ -625,32 +626,24 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
       subtitle="每人每道菜各自保留一条记忆，切换菜品会暂存未保存输入"
       footer={
         <div className="df-footer-stack">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={busy}
-            onClick={requestCloseDrawer}
-          >
+          <PicnicButton disabled={busy} onClick={requestCloseDrawer}>
             {dirtyDishIds.length > 0 ? '收起' : '完成收起'}
-          </button>
+          </PicnicButton>
           {dirtyDishIds.length > 1 && (
-            <button
-              type="button"
-              className="btn btn-secondary"
+            <PicnicButton
               disabled={busy || uploading}
               onClick={() => void handleSaveAllAndMaybeClose(false)}
             >
               全部保存({dirtyDishIds.length})
-            </button>
+            </PicnicButton>
           )}
-          <button
-            type="button"
-            className="btn btn-primary"
+          <PicnicButton
+            variant="primary"
             disabled={busy || uploading || !currentId}
             onClick={() => void handleSaveCurrent()}
           >
             {busy ? '正在保存…' : currentIsDirty ? '保存这道记忆' : '保存这道'}
-          </button>
+          </PicnicButton>
         </div>
       }
     >
@@ -659,13 +652,13 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
         <div className="df-inline-banner df-inline-banner-olive" style={{ marginBottom: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <span>已为你恢复上次未保存的草稿，可继续修改后保存。</span>
-            <button
-              type="button"
-              className="btn btn-compact btn-ghost"
+            <PicnicButton
+              variant="ghost"
+              size="sm"
               onClick={() => setRestoredNotice(false)}
             >
               知道了
-            </button>
+            </PicnicButton>
           </div>
         </div>
       )}
@@ -680,38 +673,37 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
             可以直接全部保存后收起，或先暂存草稿下次接着写。
           </div>
           <div className="df-banner-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
+            <PicnicButton
+              variant="primary"
+              size="sm"
               disabled={busy || uploading}
               onClick={() => void handleSaveAllAndMaybeClose(true)}
             >
               {savingAll ? '正在保存…' : '保存全部并收起'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
+            </PicnicButton>
+            <PicnicButton
+              size="sm"
               disabled={busy || uploading}
               onClick={handleStashAndClose}
             >
               暂存草稿先收起
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-danger-outline"
+            </PicnicButton>
+            <PicnicButton
+              variant="danger-outline"
+              size="sm"
               disabled={busy}
               onClick={handleDiscardAndClose}
             >
               不保存，放弃改动
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
+            </PicnicButton>
+            <PicnicButton
+              variant="ghost"
+              size="sm"
               disabled={busy}
               onClick={() => setCloseGuardOpen(false)}
             >
               继续写
-            </button>
+            </PicnicButton>
           </div>
         </div>
       )}
@@ -810,19 +802,19 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
           {[1, 2, 3, 4, 5].map(score => {
             const active = rating !== null && score <= rating
             return (
-              <button
+              <PicnicButton
                 key={score}
-                type="button"
                 aria-label={`${score} 分`}
-                className={`btn btn-sm ${rating === score ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: 0, color: active && rating !== score ? 'var(--accent)' : undefined }}
+                size="sm"
+                variant={rating === score ? 'primary' : 'default'}
+                style={{ padding: 0, color: active && rating !== score ? 'var(--cherry)' : undefined }}
                 onClick={() =>
                   patchCurrentDraft({ rating: rating === score ? null : score })
                 }
               >
                 <StarIcon size={17} filled={active} />
                 <span className="tabular">{score}</span>
-              </button>
+              </PicnicButton>
             )
           })}
         </div>
@@ -887,13 +879,12 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
       {savedBanner && savedBanner.dishId === currentId && nextDishCandidate && (
         <div className="df-mem-next">
           <span>已保存「{savedBanner.title}」</span>
-          <button
-            type="button"
-            className="btn btn-compact btn-secondary"
+          <PicnicButton
+            size="sm"
             onClick={() => handleSwitchDish(nextDishCandidate.id)}
           >
             继续记「{nextDishCandidate.title}」 →
-          </button>
+          </PicnicButton>
         </div>
       )}
 
@@ -901,14 +892,14 @@ export function MemoryEditorDrawer({ target, onClose }: Props) {
         <div className="df-inline-banner df-inline-banner-olive" style={{ marginTop: 12 }}>
           <span>「{currentDishEntry?.title}」在菜单里还没有封面图，要顺手把这张设为菜品封面吗？</span>
           <div className="df-banner-actions">
-            <button
-              type="button"
-              className="btn btn-compact btn-primary"
+            <PicnicButton
+              variant="primary"
+              size="sm"
               disabled={isCommandBusy(`editDish:${coverCandidate.dishId}`)}
               onClick={() => void handleSetAsDishCover()}
             >
               设为菜品封面
-            </button>
+            </PicnicButton>
           </div>
         </div>
       )}

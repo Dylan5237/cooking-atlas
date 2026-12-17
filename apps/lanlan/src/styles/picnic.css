@@ -1,0 +1,680 @@
+/* ---------- Plan C: 双人野餐俱乐部（Picnic Club）专属视觉组件 ---------- */
+
+/* Crisp gingham textures derived cleanly in CSS (zero network overhead) */
+.ll-gingham-green {
+  background-color: var(--gingham-green-light);
+  background-image:
+    linear-gradient(90deg, rgba(61, 131, 88, 0.34) 50%, transparent 50%),
+    linear-gradient(0deg, rgba(61, 131, 88, 0.34) 50%, transparent 50%);
+  background-size: 28px 28px;
+}
+
+.ll-gingham-cherry {
+  background-color: #f9eeea;
+  background-image:
+    linear-gradient(90deg, rgba(191, 55, 47, 0.17) 50%, transparent 50%),
+    linear-gradient(0deg, rgba(191, 55, 47, 0.17) 50%, transparent 50%);
+  background-size: 24px 24px;
+}
+
+.ll-gingham-cherry-strong {
+  background-color: #fff6f4;
+  background-image:
+    linear-gradient(90deg, rgba(206, 62, 52, 0.24) 50%, transparent 50%),
+    linear-gradient(0deg, rgba(206, 62, 52, 0.24) 50%, transparent 50%);
+  background-size: 22px 22px;
+}
+
+/* Top bar brand lockup */
+.ll-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ll-brand-emblem {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  object-fit: cover;
+  box-shadow: var(--shadow-xs);
+}
+
+.ll-brand-text {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--forest-deep);
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Welcome Picnic Hero & Ribbon */
+.ll-welcome-hero-clean {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  margin: 2px auto 4px;
+}
+
+.ll-welcome-stage {
+  position: relative;
+  border-radius: 24px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.ll-welcome-hero-img {
+  display: block;
+  width: min(312px, 84vw);
+  height: auto;
+  max-height: 248px;
+  object-fit: contain;
+}
+
+.ll-hero-ribbon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 18px;
+  border-radius: 999px;
+  background: var(--butter);
+  color: var(--ink-primary);
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 800;
+  box-shadow: var(--shadow-sm);
+}
+
+.ll-peek-strip {
+  width: 100%;
+  border-radius: 16px 16px 0 0;
+  overflow: hidden;
+}
+
+.wm-card .ll-peek-strip {
+  width: calc(100% + 32px);
+  border-radius: 0;
+}
+
+.ll-peek-strip img {
+  display: block;
+  width: 100%;
+  height: 76px;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.ll-twin-banner {
+  position: relative;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(34, 70, 52, 0.18);
+  box-shadow: var(--shadow-sm);
+}
+
+.ll-twin-banner img {
+  display: block;
+  width: 100%;
+  max-height: 112px;
+  object-fit: cover;
+}
+
+/* Home Menu Recommendation Stage (2.png left) */
+.ll-hero-stage {
+  position: relative;
+  border-radius: 22px;
+  padding: 0 0 14px;
+  overflow: hidden;
+  border: 1px solid rgba(34, 70, 52, 0.16);
+  box-shadow: var(--shadow-md);
+}
+
+.ll-hero-stage-art {
+  position: relative;
+  width: 100%;
+  height: 196px;
+  overflow: hidden;
+}
+
+.ll-hero-stage-art img {
+  position: absolute;
+  width: min(57%, 330px);
+  height: auto;
+  top: 0;
+  filter: drop-shadow(1px 4px 3px #58351838);
+}
+.ll-hero-stage-art img:first-child { left: 0; clip-path: inset(0 50% 0 0) }
+.ll-hero-stage-art img:last-child { right: 0; clip-path: inset(0 0 0 50%) }
+
+.ll-hero-stage-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: -172px;
+  padding: 0 14px;
+}
+
+.ll-hero-dish-plate-wrap {
+  position: relative;
+  width: min(52%, 176px);
+  aspect-ratio: 1;
+  flex-shrink: 0;
+}
+
+.ll-hero-dish-plate {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  padding: 9px;
+  background: radial-gradient(circle at 35% 28%, #3c3631 0%, #1d1b19 64%, #100f0e 100%);
+  box-shadow:
+    0 12px 24px -8px rgba(31, 29, 27, 0.55),
+    inset 0 1px 1px rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+}
+
+.ll-hero-dish-plate-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1.5px solid rgba(253, 251, 244, 0.18);
+  background: #272421;
+}
+
+.ll-hero-dish-plate-inner > .photo-box,
+.ll-hero-dish-plate-inner > .fallback-plaque {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.ll-hero-ribbon-banner {
+  position: relative;
+  z-index: 4;
+  margin-top: -22px;
+  max-width: min(260px, 78%);
+  min-width: 176px;
+  padding: 7px 18px 8px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f8df9c 0%, #f1d07a 100%);
+  border: 1px solid rgba(154, 107, 17, 0.28);
+  box-shadow: 0 6px 14px -8px rgba(33, 27, 22, 0.35);
+  text-align: center;
+  cursor: pointer;
+}
+
+.ll-hero-ribbon-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ll-hero-ribbon-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 359px) {
+  .ll-hero-dish-plate-wrap {
+    width: min(52%, 152px);
+  }
+
+  .ll-hero-stage-center {
+    margin-top: -154px;
+  }
+}
+
+.ll-hero-quick-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  margin-top: 10px;
+}
+
+.ll-hero-quick-pill {
+  min-height: 40px;
+  min-width: 114px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 70, 52, 0.2);
+  background: rgba(253, 251, 244, 0.98);
+  color: var(--forest-deep);
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  position: relative;
+  box-shadow: var(--shadow-sm);
+  transition: transform 120ms var(--ease-picnic), background 140ms var(--ease-picnic);
+}
+
+.ll-hero-quick-pill::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+
+.ll-hero-quick-pill:hover {
+  background: var(--bg-card);
+}
+
+.ll-hero-quick-pill:active {
+  transform: scale(0.97);
+}
+
+/* Matte Black Dish Plate (Menu 2-col Grid) */
+.ll-plate-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 9px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 34% 28%, #3c3631 0%, #1d1b19 66%, #12110f 100%);
+  box-shadow:
+    0 12px 22px -12px rgba(31, 29, 27, 0.56),
+    inset 0 1px 1px rgba(255, 255, 255, 0.14);
+}
+
+.ll-plate-stage-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1.5px solid rgba(253, 251, 244, 0.18);
+  background: #272421;
+}
+
+.ll-plate-stage-inner > .photo-box,
+.ll-plate-stage-inner > .fallback-plaque {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.ll-plate-stage-inner .photo-box img,
+.ll-hero-dish-plate-inner .photo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+}
+
+/* 34px visible cherry circular FAB with 44x44px hit target */
+.ll-plate-fab,
+.ll-plate-fab.mm-order-fab {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 999px;
+  border: 2px solid var(--bg-card);
+  background: var(--cherry);
+  color: var(--ink-on-dark);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 800;
+  box-shadow: var(--shadow-cherry);
+  cursor: pointer;
+  z-index: 5;
+  transition: transform 120ms var(--ease-picnic), background 140ms var(--ease-picnic);
+}
+
+.ll-plate-fab::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.ll-plate-fab.is-selected,
+.ll-plate-fab.mm-order-fab.selected {
+  background: var(--forest);
+  box-shadow: var(--shadow-forest);
+}
+
+.ll-plate-fab:active {
+  transform: scale(0.92);
+}
+
+/* Ring-binder Loose-Leaf Recipe Sheet */
+.ll-notebook-sheet {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  padding: 18px 18px 20px;
+  box-shadow: var(--shadow-md);
+}
+
+.ll-notebook-sheet.has-spine-rings {
+  padding-left: 30px;
+}
+
+.ll-notebook-spine-rings {
+  position: absolute;
+  left: 7px;
+  top: 28px;
+  bottom: 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.ll-notebook-spine-ring {
+  width: 14px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #a79c86 0%, #ede6d6 55%, #b8ad96 100%);
+  box-shadow: 0 1px 2px rgba(33, 27, 22, 0.28);
+}
+
+.ll-notebook-tabs {
+  position: absolute;
+  right: -7px;
+  top: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ll-notebook-tab {
+  width: 10px;
+  height: 28px;
+  border-radius: 0 6px 6px 0;
+  box-shadow: 1px 2px 4px rgba(33, 27, 22, 0.14);
+}
+
+.ll-notebook-tab.is-red {
+  background: var(--cherry);
+}
+
+.ll-notebook-tab.is-butter {
+  background: var(--butter-deep, #d89b2b);
+}
+
+.ll-notebook-tab.is-forest {
+  background: var(--forest);
+}
+
+.ll-notebook-rings {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-bottom: 12px;
+}
+
+.ll-notebook-ring {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--bg-paper);
+  border: 2px solid #c9bea5;
+  box-shadow: inset 0 1px 2px rgba(33, 27, 22, 0.18);
+}
+
+/* Double-bordered dining menu parchment card */
+.ll-menu-parchment {
+  position: relative;
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--bg-card);
+  border: 2px solid var(--forest);
+  box-shadow: inset 0 0 0 4px var(--bg-card), inset 0 0 0 5px rgba(34, 70, 52, 0.22), var(--shadow-sm);
+}
+
+/* Shopping Page Basket Hero + Cherry Gingham Frame (4.png left) */
+.ll-shopping-stage {
+  position: relative;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+.ll-shopping-basket-hero {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 20px 20px 0 0;
+  background: transparent;
+}
+
+.ll-shopping-basket-img {
+  width: 100%;
+  max-height: 196px;
+  height: auto;
+  display: block;
+  object-fit: cover;
+  object-position: center;
+  mix-blend-mode: multiply;
+}
+
+.ll-shopping-checklist-wrap {
+  position: relative;
+  padding: 10px 10px 14px;
+  border-radius: 0 0 22px 22px;
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+
+.ll-shopping-checklist-card {
+  position: relative;
+  z-index: 2;
+  margin-top: -18px;
+  background: var(--bg-card, #fdfbf4);
+  border-radius: 20px;
+  border: 1px solid rgba(191, 55, 47, 0.18);
+  padding: 14px 14px 16px;
+  box-shadow: var(--shadow-md);
+}
+
+.ll-dashed-alert {
+  border: 2px dashed var(--cherry);
+  background: #fff4f2;
+  color: var(--danger-ink);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Celebration Banner & Serve-to-Eat Dialog */
+.ll-celebration-img {
+  width: 100%;
+  max-height: 140px;
+  object-fit: cover;
+  border-radius: 16px;
+  margin-bottom: 12px;
+}
+
+/* Corner botanical props */
+.ll-corner-prop {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.92;
+}
+
+/* Empty Basket / Menu Solo Figure */
+.ll-solo-basket-img {
+  width: min(172px, 52vw);
+  height: auto;
+  display: block;
+  border-radius: 18px;
+  object-fit: contain;
+}
+
+/* Progress Bar */
+.ll-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(34, 70, 52, 0.14);
+  overflow: hidden;
+}
+
+.ll-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--forest) 0%, #3d8358 100%);
+  transition: width 240ms var(--ease-picnic);
+}
+
+/* Search Box */
+.ll-search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.ll-search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--ink-muted);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ll-search-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 36px 9px 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-size: 14.5px;
+  outline: none;
+  transition: border-color 140ms var(--ease-picnic), box-shadow 140ms var(--ease-picnic);
+}
+
+.ll-search-input:focus {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 3px rgba(45, 92, 66, 0.14);
+}
+
+.ll-search-clear {
+  position: absolute;
+  right: 4px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ll-search-clear::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+@media (max-width: 359px) {
+  .ll-notebook-sheet {
+    padding: 14px 12px 16px;
+  }
+
+  .ll-shopping-checklist-card {
+    padding: 12px 10px 14px;
+  }
+}
+
+/* Bound recipe paper and ruled ingredient columns. */
+.ll-notebook-sheet.has-spine-rings {
+  border-radius:12px;
+  box-shadow: 4px 2px #efe4cd, 7px 4px #fff9e6, 9px 5px #a2b985, 0 7px 18px #633b1424;
+}
+.ll-notebook-sheet .ll-notebook-spine-ring {
+  width:25px;height:7px;
+  background:linear-gradient(#665945,#e8dfcd 35%,#aca38c 58%,#514939);
+  box-shadow:0 2px 2px #45291152;
+}
+.ll-notebook-spine-ring::after {
+  content:"";display:block;width:10px;height:10px;border-radius:50%;
+  margin-left:auto;transform:translate(2px,-2px);background:#564937;
+  box-shadow:inset 0 0 0 2px #b8ad98;position:relative;z-index:-1;
+}
+.ll-notebook-sheet .ll-notebook-spine-rings {left:-6px}
+.ll-notebook-sheet .ll-notebook-tabs {right:-5px}
+.ll-notebook-sheet .ll-notebook-tab {width:11px;height:36px}
+.recipe-ledger {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,141px),1fr));column-gap:12px;overflow-wrap:anywhere}
+.recipe-ledger > li {flex-wrap:wrap;gap:3px 5px!important;padding:7px 0!important}
+.recipe-ledger > li > span {max-width:100%}
+.dish-detail-page .energy-card {padding:6px 10px;background:#fbf5e7}
+.dish-detail-page .energy-metric {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px}
+.dish-detail-page .energy-metric-num {font-size:16px}
+.dish-detail-page .energy-metrics {margin-top:0}
+.ll-shopping-stage .ll-shopping-basket-img {object-fit:contain}
+.ll-shopping-stage .ll-shopping-checklist-wrap {overflow:visible}
+.ll-shopping-stage .ll-shopping-checklist-card {margin-top:-24px;border-radius:14px;box-shadow:0 3px 10px #56442226}
+
+@media(max-width:959px) {
+  .picnic-shopping .topbar-title {font-size:clamp(22px,7vw,32px);color:#16432e;letter-spacing:-.04em}
+  .picnic-shopping .topbar-row {padding-top:12px;flex-wrap:wrap}
+  .picnic-shopping .page-topbar {border-bottom:none}
+  .picnic-shopping .ll-shopping-checklist-card {margin-top:-16px}
+  .picnic-shopping .ll-shopping-basket-img {max-height:230px}
+  .picnic-shopping .ll-shopping-checklist-wrap {padding-inline:14px}
+  .picnic-home .dish-card-title {font-size:17px}
+  .picnic-home .ll-hero-quick-pill {background:#fffaf0;box-shadow:0 3px 7px #4c351c24}
+  .picnic-home .ll-hero-stage .ll-plate-fab {right:0;bottom:2px}
+  .picnic-home .mm-masthead-brand {gap:6px}
+  .picnic-home .mm-add-dish-btn {padding-inline:10px}
+}
+@media(max-width:359px) {
+  .picnic-home .mm-masthead {padding-inline:8px}
+  .picnic-home .mm-masthead-top {gap:2px}
+  .picnic-home .mm-brand-title {font-size:17px}
+  .picnic-home .ll-hero-quick-actions {margin-top:2px}
+  .picnic-shopping .topbar-actions {gap:3px}
+}

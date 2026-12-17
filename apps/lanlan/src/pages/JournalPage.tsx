@@ -1,3 +1,5 @@
+import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
+import { PicnicButton } from '../components/PicnicUI'
 import { mealEnergy } from '../../shared/energy'
 import type { Energy, Meal, Memory, State } from '../../contract'
 import { EnergySummary } from '../components/EnergySummary'
@@ -428,45 +430,45 @@ export function JournalPage({
       <header className="page-topbar">
         <div className="topbar-row">
           <h1 className="topbar-title">餐厅日记</h1>
-          <button
-            type="button"
-            className="btn btn-compact btn-secondary"
-            onClick={onOpenSettings}
-          >
+          <PicnicButton size="sm" onClick={onOpenSettings}>
             <SettingsIcon size={15} />
             <span>小馆设置</span>
-          </button>
+          </PicnicButton>
         </div>
       </header>
 
       <section className="page-section df-stack" style={{ gap: 16 }}>
-        {/* 页首餐厅铭牌 */}
-        <div className="paper-block">
+        <div className="ll-twin-banner">
+          <img src={twinBowlsBannerUrl} alt="" aria-hidden="true" width={460} height={112} />
+        </div>
+
+        <details className="journal-archive">
+          <summary>小馆档案 · {completedMealsDesc.length} 顿饭</summary>
+        <div className="journal-summary">
           <div className="df-journal-plaque-head">
             <div style={{ minWidth: 0 }}>
               <h2 className="df-journal-name">{state.name}</h2>
               <div className="df-journal-sub">一家只为你营业的餐厅。</div>
-              {state.hours && <div className="df-journal-hours">{state.hours}</div>}
             </div>
             <button
               type="button"
               onClick={onOpenSettings}
               aria-label="进入小馆档案设置"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44, flexShrink: 0 }}
+              className="journal-members"
             >
               {state.members.map(member => (
-                <MemberAvatar key={member.id} person={member} size={30} />
+                <MemberAvatar key={member.id} person={member} size={34} />
               ))}
-              <ChevronRightIcon size={16} style={{ color: 'var(--ink-tertiary)' }} />
+              <ChevronRightIcon size={16} />
             </button>
           </div>
-
           <div className="df-journal-metrics tabular">
-            <span>在架菜牌 {activeDishCount} 道</span>
-            <span>共开火 {completedMealsDesc.length} 顿</span>
-            <span>已解锁 {unlockedCount} 个愿望</span>
+            <span><strong>{activeDishCount}</strong>在架菜品</span>
+            <span><strong>{completedMealsDesc.length}</strong>用餐次数</span>
+            <span><strong>{unlockedCount}</strong>愿望成真</span>
           </div>
         </div>
+        </details>
 
         {/* 筛选条（区分全餐按顿 / 单菜按次，所有计数基于完整历史） */}
         {completedMealsDesc.length > 0 && (
@@ -517,13 +519,9 @@ export function JournalPage({
             <span>
               「<strong>{filteredDishTitle}</strong>」共做过 <strong className="tabular">{filterCounts.all}</strong> 次（以下按次计数，仅展示这道菜的照片、热量和评价）
             </span>
-            <button
-              type="button"
-              className="btn btn-compact btn-secondary"
-              onClick={onClearDishFilter}
-            >
+            <PicnicButton size="sm" onClick={onClearDishFilter}>
               返回全餐日记
-            </button>
+            </PicnicButton>
           </div>
         )}
 
@@ -536,9 +534,9 @@ export function JournalPage({
             <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink-secondary)' }}>
               开饭后，就能在这里写下味道、做法和下次想试的变化。
             </p>
-            <button type="button" className="btn btn-primary" onClick={onGoMenu}>
+            <PicnicButton variant="primary" onClick={onGoMenu}>
               去菜单看看
-            </button>
+            </PicnicButton>
           </div>
         ) : groupedByMonth.length === 0 ? (
           <div className="paper-block" style={{ padding: 24, textAlign: 'center' }}>
@@ -549,24 +547,16 @@ export function JournalPage({
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
               {filterMode !== 'all' && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => handleSelectFilterMode('all')}
-                >
+                <PicnicButton size="sm" onClick={() => handleSelectFilterMode('all')}>
                   {filterDishId
                     ? `看「${filteredDishTitle}」全部 ${filterCounts.all} 次`
                     : `查看全部 ${filterCounts.all} 顿`}
-                </button>
+                </PicnicButton>
               )}
               {filteredDishTitle && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onClearDishFilter}
-                >
+                <PicnicButton size="sm" onClick={onClearDishFilter}>
                   查看全餐日记
-                </button>
+                </PicnicButton>
               )}
             </div>
           </div>
@@ -577,7 +567,7 @@ export function JournalPage({
                 <h3
                   className="serif tabular"
                   style={{
-                    margin: '4px 0 0',
+                    margin: '4px 0 6px',
                     fontSize: 16,
                     color: 'var(--ink-secondary)',
                     borderBottom: '1px solid var(--line-hairline)',
@@ -587,6 +577,7 @@ export function JournalPage({
                   {group.label}
                 </h3>
 
+                <div className="df-journal-timeline">
                 {group.meals.map(meal => {
                   const allIds = mealDishIdList(meal)
                   const dishEntries = allIds.map(id => {
@@ -646,11 +637,12 @@ export function JournalPage({
                     : mealEnergy(meal, state.dishes)
 
                   return (
-                    <article
-                      key={meal.id}
-                      data-meal-id={meal.id}
-                      className={`paper-block ${isHighlighted ? 'df-journal-meal-focused' : ''}`}
-                    >
+                    <div key={meal.id} className="df-journal-timeline-item">
+                      <span className="df-journal-timeline-dot" aria-hidden="true" />
+                      <article
+                        data-meal-id={meal.id}
+                        className={`paper-block ${isHighlighted ? 'df-journal-meal-focused' : ''}`}
+                      >
                       <div className="df-journal-card-head">
                         <div style={{ minWidth: 0, flex: '1 1 180px' }}>
                           <div className="tabular" style={{ fontSize: 16, fontWeight: 600 }}>
@@ -671,9 +663,8 @@ export function JournalPage({
                                 : `${ordererName}点了 ${dishEntries.length} 道菜`}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn-compact btn-secondary"
+                        <PicnicButton
+                          size="sm"
                           style={{ flexShrink: 0 }}
                           onClick={() =>
                             setMemoryDrawer(
@@ -694,7 +685,7 @@ export function JournalPage({
                               : myWrittenDishCount < dishEntries.length
                                 ? '继续写记忆'
                                 : '改我的评价'}
-                        </button>
+                        </PicnicButton>
                       </div>
 
                       {filterDishId && (
@@ -704,31 +695,22 @@ export function JournalPage({
                               ? `同桌还有：${tablemateEntries.map(d => d.title).join('、')}`
                               : '这顿只做了这一道菜'}
                           </span>
-                          <button
-                            type="button"
-                            className="btn btn-compact btn-ghost df-journal-orig-btn"
+                          <PicnicButton
+                            variant="ghost"
+                            size="sm"
+                            className="df-journal-orig-btn"
                             aria-label={`查看 ${formatChinaDateLabel(meal.date)} 原餐全部菜品`}
                             onClick={() => handleViewOriginalMeal(meal.id)}
                           >
                             查看原餐
-                          </button>
+                          </PicnicButton>
                         </div>
-                      )}
-
-                      {hasAnySnapshotEnergy && (
-                        <EnergySummary
-                          energy={displayEnergy}
-                          servings={2}
-                          compact
-                          scopeLabel={filterDishId ? '仅这道菜' : '整餐'}
-                        />
                       )}
 
                       {/* 照片拼图：单菜筛选时仅显示该菜实拍，绝不混入同餐其他菜照片 */}
                       {mealPhotos.length > 0 && (
                         <div
                           className={`df-journal-gallery ${mealPhotos.length === 1 ? 'single' : 'multi'}`}
-                          style={{ marginTop: hasAnySnapshotEnergy ? 10 : 0 }}
                         >
                           {mealPhotos.slice(0, 4).map((pic, idx) => (
                             <PhotoFrame
@@ -741,6 +723,15 @@ export function JournalPage({
                             />
                           ))}
                         </div>
+                      )}
+
+                      {hasAnySnapshotEnergy && (
+                        <EnergySummary
+                          energy={displayEnergy}
+                          servings={2}
+                          compact
+                          scopeLabel={filterDishId ? '仅这道菜' : '整餐'}
+                        />
                       )}
 
                       {/* 菜品与双人餐后记事 */}
@@ -784,9 +775,9 @@ export function JournalPage({
                                   </div>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  className="btn btn-compact btn-ghost"
+                                <PicnicButton
+                                  variant="ghost"
+                                  size="sm"
                                   style={{ flexShrink: 0 }}
                                   aria-label={
                                     myWrittenEntry
@@ -796,7 +787,7 @@ export function JournalPage({
                                   onClick={() => setMemoryDrawer({ mealId: meal.id, dishId: entry.id })}
                                 >
                                   {myWrittenEntry ? '改记录' : '记这道'}
-                                </button>
+                                </PicnicButton>
                               </div>
 
                               {entry.memories.length > 0 ? (
@@ -835,8 +826,10 @@ export function JournalPage({
                         })}
                       </div>
                     </article>
+                    </div>
                   )
                 })}
+                </div>
               </div>
             ))}
 
@@ -848,21 +841,16 @@ export function JournalPage({
               </div>
               {remainingMeals > 0 && (
                 <div className="ux-journal-more-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setVisibleCount(count => count + JOURNAL_PAGE_SIZE)}
-                  >
+                  <PicnicButton onClick={() => setVisibleCount(count => count + JOURNAL_PAGE_SIZE)}>
                     再看 {nextBatchSize} {countUnit}（还有 {remainingMeals} {countUnit}）
-                  </button>
+                  </PicnicButton>
                   {remainingMeals > nextBatchSize && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
+                    <PicnicButton
+                      variant="ghost"
                       onClick={() => setVisibleCount(filteredMeals.length)}
                     >
                       展开全部 {filteredMeals.length} {countUnit}
-                    </button>
+                    </PicnicButton>
                   )}
                 </div>
               )}

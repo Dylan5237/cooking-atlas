@@ -1,4 +1,7 @@
 import { Fragment, lazy, Suspense, useEffect, useRef } from 'react'
+import { IonApp } from '@ionic/react'
+import { LayoutGroup, LazyMotion, MotionConfig } from 'motion/react'
+import { LanlanSeal } from './components/BrandMarks'
 import { ToastHost } from './components/ToastHost'
 import { useRouter } from './lib/router'
 import { WelcomePage } from './pages/WelcomePage'
@@ -6,19 +9,22 @@ import { AppProvider, useApp } from './state/AppContext'
 
 const loadDiningRoom = () => import('./DiningRoom')
 const DiningRoom = lazy(loadDiningRoom)
+const loadMotionFeatures = () => import('./lib/motionFeatures').then(mod => mod.default)
 
 function LoadingScreen() {
   return (
-    <main className="welcome-shell">
-      <div className="welcome-card" style={{ textAlign: 'center' }}>
-        <h1 className="serif" style={{ margin: '0 0 8px', fontSize: 24, letterSpacing: '0.1em' }}>
-          兰兰餐厅
-        </h1>
-        <p style={{ margin: '0 0 20px', fontSize: 13, color: 'var(--ink-tertiary)' }}>
+    <main className="loading-screen lanlan-picnic">
+      <div className="loading-screen-card">
+        <LanlanSeal size={56} />
+        <div className="loading-screen-copy">兰兰餐厅</div>
+        <p className="loading-screen-sub" style={{ margin: 0 }}>
           正在打开今日餐牌…
         </p>
-        <div className="skeleton" style={{ height: 44, marginBottom: 10 }} />
-        <div className="skeleton" style={{ height: 44 }} />
+        <div className="loading-dot-bar" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
       </div>
     </main>
   )
@@ -26,12 +32,11 @@ function LoadingScreen() {
 
 function BootErrorScreen({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <main className="welcome-shell">
-      <div className="welcome-card" style={{ textAlign: 'center' }}>
-        <h1 className="serif" style={{ margin: '0 0 8px', fontSize: 24 }}>
-          兰兰餐厅
-        </h1>
-        <div className="notice notice-danger" style={{ margin: '14px 0 18px', textAlign: 'left' }}>
+    <main className="loading-screen lanlan-picnic">
+      <div className="loading-screen-card">
+        <LanlanSeal size={56} />
+        <div className="loading-screen-copy">兰兰餐厅</div>
+        <div className="notice notice-danger" style={{ width: '100%', textAlign: 'left' }}>
           <span>{message}</span>
         </div>
         <button type="button" className="btn btn-primary btn-block" onClick={onRetry}>
@@ -89,8 +94,16 @@ function AppContent() {
 
 export function App() {
   return (
-    <AppProvider>
-      <AppContent />
-    </AppProvider>
+    <IonApp className="lanlan-picnic">
+      <MotionConfig reducedMotion="user">
+        <LazyMotion features={loadMotionFeatures}>
+          <LayoutGroup id="lanlan-picnic">
+            <AppProvider>
+              <AppContent />
+            </AppProvider>
+          </LayoutGroup>
+        </LazyMotion>
+      </MotionConfig>
+    </IonApp>
   )
 }

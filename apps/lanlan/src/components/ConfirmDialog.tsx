@@ -1,10 +1,14 @@
+import { useId, type ReactNode } from 'react'
 import { useModalFocus } from './useModalFocus'
+import { PicnicButton } from './PicnicUI'
 
-type Props = {
+export interface ConfirmDialogProps {
   open: boolean
   title: string
-  message: string
+  message: ReactNode
+  confirmText?: string
   confirmLabel?: string
+  cancelText?: string
   cancelLabel?: string
   danger?: boolean
   busy?: boolean
@@ -16,54 +20,56 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = '确认',
-  cancelLabel = '再想想',
+  confirmText,
+  confirmLabel,
+  cancelText,
+  cancelLabel,
   danger = false,
   busy = false,
   onConfirm,
   onCancel,
-}: Props) {
+}: ConfirmDialogProps) {
+  const titleId = useId()
   const { dialogRef, panelRef } = useModalFocus(open, () => {
     if (!busy) onCancel()
   })
 
   if (!open) return null
 
+  const resolvedConfirm = confirmLabel ?? confirmText ?? '确认'
+  const resolvedCancel = cancelLabel ?? cancelText ?? '再想想'
+
   return (
     <div
       ref={dialogRef}
-      className="dialog-backdrop"
-      role="alertdialog"
-      aria-modal="true"
-      aria-label={title}
-      onClick={e => {
+      className="dialog-backdrop lanlan-picnic"
+      onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onCancel()
       }}
     >
-      <div ref={panelRef} tabIndex={-1} className="dialog-panel">
-        <h3 className="serif" style={{ margin: '0 0 8px', fontSize: 18 }}>
+      <div
+        ref={panelRef}
+        className="dialog-panel"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
+        <h3 id={titleId} className="dialog-title">
           {title}
         </h3>
-        <p style={{ margin: '0 0 18px', fontSize: 14, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-          {message}
-        </p>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={busy}
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            className={`btn ${danger ? 'btn-danger-outline' : 'btn-primary'}`}
-            disabled={busy}
+        <div className="dialog-body">{message}</div>
+        <div className="dialog-actions">
+          <PicnicButton onClick={onCancel} disabled={busy}>
+            {resolvedCancel}
+          </PicnicButton>
+          <PicnicButton
+            variant={danger ? 'danger' : 'primary'}
             onClick={onConfirm}
+            disabled={busy}
           >
-            {busy ? '处理中…' : confirmLabel}
-          </button>
+            {busy ? '处理中…' : resolvedConfirm}
+          </PicnicButton>
         </div>
       </div>
     </div>

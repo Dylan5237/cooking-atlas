@@ -1,3 +1,4 @@
+import { PicnicButton } from './PicnicUI'
 import { isChef, isMealActive } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
 import '../styles/menu-ux.css'
@@ -60,14 +61,14 @@ export function MobileOrderTray({ onOpenOrderSheet }: { onOpenOrderSheet: () => 
         </div>
       </button>
 
-      <button
-        type="button"
-        className="btn btn-primary btn-compact"
+      <PicnicButton
+        variant="primary"
+        size="sm"
         onClick={onOpenOrderSheet}
       >
         <span>去点单</span>
         <ChevronRightIcon size={15} />
-      </button>
+      </PicnicButton>
     </div>
   )
 }
@@ -122,13 +123,13 @@ export function DesktopOrderAside({
           </div>
         </div>
         {selectedDishes.length > 0 && (
-          <button
-            type="button"
-            className="btn btn-compact btn-ghost"
+          <PicnicButton
+            variant="ghost"
+            size="sm"
             onClick={clearTray}
           >
             清空
-          </button>
+          </PicnicButton>
         )}
       </div>
 
@@ -146,14 +147,14 @@ export function DesktopOrderAside({
             {emptyTrayGuidance}
           </p>
           {activeDishCount > 0 && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm btn-block"
+            <PicnicButton
+              block
+              size="sm"
               onClick={onOpenAiRecommend}
             >
               <SparkleIcon size={16} />
               <span>帮我配一桌</span>
-            </button>
+            </PicnicButton>
           )}
         </div>
       ) : (
@@ -206,14 +207,14 @@ export function DesktopOrderAside({
             ))}
           </ul>
 
-          <button
-            type="button"
-            className="btn btn-primary btn-block"
+          <PicnicButton
+            variant="primary"
+            block
             onClick={onOpenOrderSheet}
           >
             <PlusIcon size={16} />
             <span>核对并递交点单</span>
-          </button>
+          </PicnicButton>
         </>
       )}
 

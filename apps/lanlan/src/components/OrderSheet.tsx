@@ -1,3 +1,5 @@
+import ginghamPeekUrl from '../assets/picnic/gingham-peek-strip.webp'
+import { PicnicButton } from './PicnicUI'
 import { useEffect, useMemo, useState } from 'react'
 import type { Dish } from '../../contract'
 import { dishEnergy, sumEnergy } from '../../shared/energy'
@@ -142,12 +144,11 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
       subtitle="同一天同餐期同时只安排一桌"
       footer={
         <>
-          <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>
+          <PicnicButton disabled={busy} onClick={onClose}>
             继续挑菜
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
+          </PicnicButton>
+          <PicnicButton
+            variant="primary"
             disabled={busy || selectedDishes.length === 0 || Boolean(existingActiveMeal)}
             onClick={() => void handleSubmit()}
           >
@@ -156,11 +157,14 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
               : chef
                 ? '提交并开始排菜'
                 : `递给主厨${chefMember?.name ? ` ${chefMember.name}` : ''}`}
-          </button>
+          </PicnicButton>
         </>
       }
     >
       <div className="order-sheet-content">
+        <div className="ll-peek-strip" style={{ marginBottom: 12 }}>
+          <img src={ginghamPeekUrl} alt="" aria-hidden="true" width={460} height={76} />
+        </div>
         <div className="order-sheet-summary" role="status">
           <div className="order-sheet-summary-head">
             <span className="order-sheet-summary-label">本次核对</span>
@@ -257,16 +261,15 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
             {tray.slot === 'lunch' ? '午餐' : '晚餐'}已有进行中的安排，请换个餐期或先去「今晚」查看。
           </span>
           <div className="df-banner-actions">
-            <button
-              type="button"
-              className="btn btn-compact btn-secondary"
+            <PicnicButton
+              size="sm"
               onClick={() => {
                 onClose()
                 onOrdered()
               }}
             >
               去看看当前安排
-            </button>
+            </PicnicButton>
           </div>
         </div>
       )}
@@ -299,13 +302,13 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
             )}
           </div>
           {selectedDishes.length > 0 && (
-            <button
-              type="button"
-              className="btn btn-compact btn-ghost"
+            <PicnicButton
+              variant="ghost"
+              size="sm"
               onClick={handleClearWithUndo}
             >
               全部清空
-            </button>
+            </PicnicButton>
           )}
         </div>
 
@@ -316,13 +319,12 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
         {clearedSnapshot && selectedDishes.length === 0 && (
           <div className="df-undo-strip" style={{ marginBottom: 10 }}>
             <span>已清空刚才选的 {clearedSnapshot.dishIds.length} 道菜</span>
-            <button
-              type="button"
-              className="btn btn-compact btn-secondary"
+            <PicnicButton
+              size="sm"
               onClick={handleUndoClear}
             >
               撤销清空
-            </button>
+            </PicnicButton>
           </div>
         )}
 

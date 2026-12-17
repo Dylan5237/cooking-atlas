@@ -1,3 +1,8 @@
+import {
+  parseStoredDishDraft, resolveEditDraftBaseVersion, serializeStoredDishDraft,
+  type DishFormState, type IngredientFormRow, type StoredDishDraft,
+} from '../lib/dishDraft'
+import { PicnicButton } from './PicnicUI'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dish, DishInput, Ingredient } from '../../contract'
 import { dishEnergy } from '../../shared/energy'
@@ -34,106 +39,6 @@ type Props = {
   target: DishEditorTarget
   onClose: () => void
   onSaved: (dishId: string, isCreate: boolean) => void
-}
-
-type IngredientFormRow = {
-  key: string
-  name: string
-  quantityText: string
-  unit: string
-  note: string
-}
-
-export type DishFormState = {
-  title: string
-  category: string
-  photo: string | null
-  description: string
-  minutesText: string
-  servingsText: string
-  manualKcalText?: string
-  signature: boolean
-  ingredients: IngredientFormRow[]
-  steps: string[]
-}
-
-export type StoredDishDraft = {
-  form: DishFormState
-  aiText: string
-  aiPhoto: string | null
-  baseVersion: number | null
-}
-
-function isIngredientFormRow(value: unknown): value is IngredientFormRow {
-  if (!value || typeof value !== 'object') return false
-  const row = value as Record<string, unknown>
-  return (
-    typeof row.key === 'string' &&
-    typeof row.name === 'string' &&
-    typeof row.quantityText === 'string' &&
-    typeof row.unit === 'string' &&
-    typeof row.note === 'string'
-  )
-}
-
-function isDishFormState(value: unknown): value is DishFormState {
-  if (!value || typeof value !== 'object') return false
-  const form = value as Record<string, unknown>
-  return (
-    typeof form.title === 'string' &&
-    typeof form.category === 'string' &&
-    (form.photo === null || typeof form.photo === 'string') &&
-    typeof form.description === 'string' &&
-    typeof form.minutesText === 'string' &&
-    typeof form.servingsText === 'string' &&
-    (form.manualKcalText === undefined || typeof form.manualKcalText === 'string') &&
-    typeof form.signature === 'boolean' &&
-    Array.isArray(form.ingredients) &&
-    form.ingredients.every(isIngredientFormRow) &&
-    Array.isArray(form.steps) &&
-    form.steps.every((step): step is string => typeof step === 'string')
-  )
-}
-
-/** 校验本机草稿结构；不完整/损坏的草稿直接忽略，不覆盖服务端最新菜谱。 */
-export function parseStoredDishDraft(raw: unknown): StoredDishDraft | null {
-  if (!raw || typeof raw !== 'object') return null
-  const value = raw as Record<string, unknown>
-  if (!isDishFormState(value.form)) return null
-  if (typeof value.aiText !== 'string') return null
-  if (value.aiPhoto !== null && typeof value.aiPhoto !== 'string') return null
-  const baseVersion = value.baseVersion
-  if (
-    baseVersion !== null &&
-    (typeof baseVersion !== 'number' || !Number.isInteger(baseVersion) || baseVersion < 1)
-  ) {
-    return null
-  }
-  return {
-    form: value.form,
-    aiText: value.aiText,
-    aiPhoto: value.aiPhoto as string | null,
-    baseVersion: baseVersion as number | null,
-  }
-}
-
-/** 编辑草稿保留开始编辑时的版本号；草稿基线版本过旧时保存会走 409 冲突而不是静默覆盖。 */
-export function resolveEditDraftBaseVersion(
-  savedBaseVersion: number | null | undefined,
-  currentVersion: number,
-): number {
-  if (
-    typeof savedBaseVersion === 'number' &&
-    Number.isInteger(savedBaseVersion) &&
-    savedBaseVersion >= 1
-  ) {
-    return savedBaseVersion
-  }
-  return currentVersion
-}
-
-export function serializeStoredDishDraft(draft: StoredDishDraft): string {
-  return JSON.stringify(draft)
 }
 
 function formHasDetails(form: DishFormState): boolean {
@@ -987,12 +892,11 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
       footer={
         tab === 'manual' ? (
           <>
-            <button type="button" className="btn btn-secondary" disabled={saving} onClick={onClose}>
+            <PicnicButton disabled={saving} onClick={onClose}>
               收起
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
+            </PicnicButton>
+            <PicnicButton
+              variant="primary"
               disabled={saving || uploadingPhoto || aiLoading}
               onClick={() => void handleSave()}
             >
@@ -1003,17 +907,15 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                   : target.wishId
                     ? '保存并解锁愿望'
                     : '直接上架'}
-            </button>
+            </PicnicButton>
           </>
         ) : (
-          <button
-            type="button"
-            className="btn btn-secondary"
+          <PicnicButton
             disabled={aiUploading || aiLoading}
             onClick={() => setTab('manual')}
           >
             切回手动保存
-          </button>
+          </PicnicButton>
         )
       }
     >
@@ -1051,21 +953,20 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             ）
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-            <button
-              type="button"
-              className="btn btn-compact btn-primary"
+            <PicnicButton
+              variant="primary"
+              size="sm"
               disabled={saving}
               onClick={() => void handleSave(conflictDish.version)}
             >
               用我的草稿覆盖保存 (v{conflictDish.version})
-            </button>
-            <button
-              type="button"
-              className="btn btn-compact btn-secondary"
+            </PicnicButton>
+            <PicnicButton
+              size="sm"
               onClick={handleAdoptLatest}
             >
               放弃草稿，采用最新版
-            </button>
+            </PicnicButton>
           </div>
         </div>
       )}
@@ -1095,28 +996,27 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             <div className="ux-feedback-head">
               <span className={badgeClass}>{badgeLabel}</span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
-                <button
-                  type="button"
-                  className="btn btn-compact btn-ghost"
+                <PicnicButton
+                  variant="ghost"
+                  size="sm"
                   disabled={saving || uploadingPhoto}
                   onClick={() => setTab('ai')}
                 >
                   查看原文
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-compact btn-ghost"
+                </PicnicButton>
+                <PicnicButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setAiFeedback(null)}
                 >
                   收起提示
-                </button>
+                </PicnicButton>
               </div>
             </div>
             <div>{aiFeedback.message}</div>
             {canUndo && tab === 'manual' && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-compact"
+              <PicnicButton
+                size="sm"
                 onClick={() => {
                   setForm(aiFeedback.original)
                   setAiFeedback(null)
@@ -1124,7 +1024,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                 }}
               >
                 撤销这次整理
-              </button>
+              </PicnicButton>
             )}
             {!isAiSource && noStructure && (
               <div style={{ fontSize: 13, fontWeight: 500 }}>
@@ -1174,13 +1074,12 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               <span className="field-hint">可选</span>
             </span>
             {!aiPhoto && form.photo && !aiUploading && !aiLoading && (
-              <button
-                className="btn btn-secondary btn-compact"
-                type="button"
+              <PicnicButton
+                size="sm"
                 onClick={() => { setAiPhoto(form.photo); setAiConsent(false) }}
               >
                 用这道菜的封面照
-              </button>
+              </PicnicButton>
             )}
             <fieldset disabled={aiLoading} style={{ padding: 0, border: 0, margin: 0, minWidth: 0 }}>
               <PhotoUploader
@@ -1198,9 +1097,8 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             <div className="notice notice-amber">
               <span>{aiError}</span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="btn btn-compact btn-secondary"
+                <PicnicButton
+                  size="sm"
                   onClick={() => {
                     if (aiPhoto && !form.photo) {
                       setForm(prev => ({ ...prev, photo: aiPhoto }))
@@ -1209,19 +1107,18 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                   }}
                 >
                   {aiPhoto && !form.photo ? '带上照片切回手动录入' : '切回手动继续编辑'}
-                </button>
+                </PicnicButton>
               </div>
             </div>
           )}
 
           {aiLoading ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-block"
+            <PicnicButton
+              block
               onClick={() => aiAbortRef.current?.abort()}
             >
               正在整理草稿，点此取消
-            </button>
+            </PicnicButton>
           ) : (
             <div className="ux-ai-mode-grid">
               {/* 方式一：本地草稿整理（无需外发、支持离线提示） */}
@@ -1233,25 +1130,25 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                 <div className="ux-ai-mode-card-desc">
                   只整理文字。照片可以留作封面，手填热量照旧。
                 </div>
-                <button
-                  type="button"
-                  className={`btn btn-block ${canUseAi ? 'btn-secondary' : 'btn-primary'}`}
+                <PicnicButton
+                  block
+                  variant={canUseAi ? 'default' : 'primary'}
                   disabled={aiUploading || !isOnline || !aiText.trim()}
                   onClick={() => void handleRunAi(false)}
                 >
                   不发外部，用本地规则整理草稿
-                </button>
+                </PicnicButton>
                 {aiPhoto && !form.photo && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-block"
+                  <PicnicButton
+                    variant="ghost"
+                    block
                     onClick={() => {
                       setForm(prev => ({ ...prev, photo: aiPhoto }))
                       setTab('manual')
                     }}
                   >
                     仅带上这张照片，切回手动录菜
-                  </button>
+                  </PicnicButton>
                 )}
               </div>
 
@@ -1283,15 +1180,15 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                     />
                     <span>我了解外发范围，授权发送给外部模型整理草稿</span>
                   </label>
-                  <button
-                    type="button"
-                    className="btn btn-block btn-primary"
+                  <PicnicButton
+                    variant="primary"
+                    block
                     disabled={aiUploading || !aiConsent || !isOnline || (!aiPhoto && !aiText.trim())}
                     onClick={() => void handleRunAi(true)}
                   >
                     <SparkleIcon size={16} />
                     <span>授权在线 AI 整理草稿</span>
-                  </button>
+                  </PicnicButton>
                 </div>
               ) : (
                 <div className="ux-mode-guide">
@@ -1394,9 +1291,9 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
           </label>
 
           {/* 可选详情折叠 */}
-          <button
-            type="button"
-            className="btn btn-subtle dish-editor-more-toggle"
+          <PicnicButton
+            variant="subtle"
+            className="dish-editor-more-toggle"
             aria-expanded={showMore}
             style={{ marginBottom: showMore ? 14 : 0 }}
             onClick={() => setShowMore(v => !v)}
@@ -1409,7 +1306,7 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               {previewCompactHint ? ` · ${previewCompactHint}` : ''}
               {` · ${form.steps.length} 步`}
             </span>
-          </button>
+          </PicnicButton>
 
           {showMore && (
             <div style={{ paddingTop: 4 }}>
@@ -1465,14 +1362,10 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               <div className="field">
                 <div className="field-label">
                   <span>食材清单（用量留空则按「适量」保存）</span>
-                  <button
-                    type="button"
-                    className="btn btn-compact btn-secondary"
-                    onClick={addIngredientRow}
-                  >
+                  <PicnicButton size="sm" onClick={addIngredientRow}>
                     <PlusIcon size={14} />
                     <span>加食材</span>
-                  </button>
+                  </PicnicButton>
                 </div>
 
                 {form.ingredients.length > 0 && (
@@ -1693,14 +1586,14 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
                   <label className="field-label" htmlFor="dish-manual-kcal">
                     <span>整份菜谱总热量（千卡，可选）</span>
                     {Boolean((form.manualKcalText ?? '').trim()) && (
-                      <button
-                        type="button"
-                        className="btn btn-compact btn-ghost"
+                      <PicnicButton
+                        variant="ghost"
+                        size="sm"
                         style={{ minHeight: 44, padding: '0 6px', fontSize: 12 }}
                         onClick={() => setForm(prev => ({ ...prev, manualKcalText: '' }))}
                       >
                         清空，恢复食材估算
-                      </button>
+                      </PicnicButton>
                     )}
                   </label>
                   <div className="energy-manual-row">
@@ -1733,14 +1626,10 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
               <div className="field">
                 <div className="field-label">
                   <span>做法步骤</span>
-                  <button
-                    type="button"
-                    className="btn btn-compact btn-secondary"
-                    onClick={addStepRow}
-                  >
+                  <PicnicButton size="sm" onClick={addStepRow}>
                     <PlusIcon size={14} />
                     <span>加一步</span>
-                  </button>
+                  </PicnicButton>
                 </div>
 
                 {form.steps.length > 0 && (
@@ -1783,8 +1672,15 @@ export function DishEditorDrawer({ target, onClose, onSaved }: Props) {
             </div>
           )}
 
+          {!isOnline && (
+            <div className="ll-dashed-alert" style={{ marginTop: 12 }}>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>当前离线 · 已自动保留草稿</div>
+              <div style={{ fontSize: 12.5 }}>现在录入的内容已留在本机草稿，联网后可随时继续上架。</div>
+            </div>
+          )}
+
           {currentError && (
-            <div className="notice notice-danger" style={{ marginTop: 12 }}>
+            <div className="notice notice-danger ll-dashed-alert" style={{ marginTop: 12 }}>
               <span>{currentError}</span>
             </div>
           )}

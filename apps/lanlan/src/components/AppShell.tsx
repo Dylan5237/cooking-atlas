@@ -1,21 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { m } from 'motion/react'
 import { isChef, isMealActive } from '../lib/domainView'
 import { formatHoursLabel } from '../lib/menuViewState'
+import { picnicSprings } from '../lib/motion'
 import { useApp } from '../state/AppContext'
-import '../styles/editorial.css'
 import '../styles/menu-ux.css'
 import { LanlanSeal } from './BrandMarks'
 import {
-  JournalTabIcon,
-  MenuTabIcon,
+  HeartIcon,
+  PicnicJournalTabIcon,
+  PicnicMenuTabIcon,
+  PicnicShoppingTabIcon,
+  PicnicTonightTabIcon,
   RefreshIcon,
   SettingsIcon,
-  TonightTabIcon,
-  WishTabIcon,
 } from './Icons'
 import { MemberAvatar } from './MemberAvatar'
+import { PicnicButton } from './PicnicUI'
 
-export type ActiveTab = 'menu' | 'tonight' | 'wishes' | 'journal' | 'settings'
+export type ActiveTab = 'menu' | 'tonight' | 'shopping' | 'wishes' | 'journal' | 'settings'
 
 type Props = {
   activeTab: ActiveTab
@@ -107,36 +110,46 @@ export function AppShell({
 
   const hasDetailDock = detailDishId !== undefined && activeDishSet.has(detailDishId)
   const showFloatingTray = Boolean(floatingTray) && !hasDetailDock
-  const activeMealsCount = state.meals.filter(isMealActive).length
+  const activeMeals = state.meals.filter(isMealActive)
+  const activeMealsCount = activeMeals.length
+  const shoppingPendingCount = activeMeals.reduce(
+    (sum, meal) => sum + meal.shopping.filter(item => item.status === 'needed').length,
+    0,
+  )
   const unfulfilledWishes = state.wishes.filter(w => !w.dishId).length
   const chef = isChef(state)
   const hoursInfo = formatHoursLabel(state.hours)
 
-  const navItems: {
-    key: Exclude<ActiveTab, 'settings'>
+  const primaryNavItems: {
+    key: 'menu' | 'tonight' | 'shopping' | 'journal'
     label: string
     to: string
     dot?: boolean
-    count?: number
     badgeCount?: number
   }[] = [
     { key: 'menu', label: '菜单', to: '/menu' },
     {
       key: 'tonight',
-      label: '今晚',
+      label: '餐单',
       to: '/tonight',
       dot: trayCount === 0 && activeMealsCount > 0,
       badgeCount: trayCount > 0 ? trayCount : undefined,
     },
-    { key: 'wishes', label: '许愿', to: '/wishes', count: unfulfilledWishes > 0 ? unfulfilledWishes : undefined },
+    {
+      key: 'shopping',
+      label: '采购',
+      to: '/shopping',
+      badgeCount: shoppingPendingCount > 0 ? shoppingPendingCount : undefined,
+    },
     { key: 'journal', label: '日记', to: '/journal' },
   ]
 
   function renderNavIcon(key: Exclude<ActiveTab, 'settings'>, active: boolean) {
-    if (key === 'menu') return <MenuTabIcon size={20} active={active} />
-    if (key === 'tonight') return <TonightTabIcon size={20} active={active} />
-    if (key === 'wishes') return <WishTabIcon size={20} active={active} />
-    return <JournalTabIcon size={20} active={active} />
+    if (key === 'menu') return <PicnicMenuTabIcon active={active} size={22} />
+    if (key === 'tonight') return <PicnicTonightTabIcon active={active} size={22} />
+    if (key === 'shopping') return <PicnicShoppingTabIcon active={active} size={22} />
+    if (key === 'wishes') return <HeartIcon filled={active} size={19} />
+    return <PicnicJournalTabIcon active={active} size={22} />
   }
 
   return (
@@ -151,14 +164,10 @@ export function AppShell({
               ? '当前离线，恢复网络后将自动同步两端的最新菜单'
               : '网络有点慢，正在重新同步餐厅状态…'}
           </span>
-          <button
-            type="button"
-            className="btn btn-compact btn-secondary"
-            onClick={() => void syncNow()}
-          >
+          <PicnicButton size="sm" onClick={() => void syncNow()}>
             <RefreshIcon size={13} />
             <span>重试</span>
-          </button>
+          </PicnicButton>
         </div>
       )}
 
@@ -172,7 +181,7 @@ export function AppShell({
               onClick={() => onNavigate('/menu')}
             >
               <div className="sidebar-brand-head">
-                <LanlanSeal name={state.name} size={30} />
+                <LanlanSeal name={state.name} size={32} />
                 <div className="sidebar-brand-title">{state.name}</div>
               </div>
               <div className="sidebar-brand-tagline">
@@ -186,7 +195,7 @@ export function AppShell({
           </div>
 
           <nav className="sidebar-nav" aria-label="主导航菜单">
-            {navItems.map(item => {
+            {primaryNavItems.map(item => {
               const active = activeTab === item.key
               return (
                 <button
@@ -201,19 +210,38 @@ export function AppShell({
                     <span>{item.label}</span>
                   </span>
                   {item.badgeCount !== undefined && (
-                    <span className="sidebar-nav-badge" aria-label={`待点 ${item.badgeCount} 道`}>
+                    <span
+                      className="sidebar-nav-badge"
+                      aria-label={
+                        item.key === 'tonight'
+                          ? `待点 ${item.badgeCount} 道`
+                          : `待采 ${item.badgeCount} 项`
+                      }
+                    >
                       {item.badgeCount}
                     </span>
                   )}
                   {item.badgeCount === undefined && item.dot && (
                     <span className="sidebar-nav-dot" aria-hidden="true" />
                   )}
-                  {item.badgeCount === undefined && !item.dot && item.count !== undefined && (
-                    <span className="tab-count">{item.count}</span>
-                  )}
                 </button>
               )
             })}
+
+            <div className="aside-nav-divider" />
+
+            <button
+              type="button"
+              aria-current={activeTab === 'wishes' ? 'page' : undefined}
+              className={`sidebar-nav-btn ${activeTab === 'wishes' ? 'active' : ''}`}
+              onClick={() => onNavigate('/wishes')}
+            >
+              <span className="sidebar-nav-label">
+                {renderNavIcon('wishes', activeTab === 'wishes')}
+                <span>想吃池</span>
+              </span>
+              {unfulfilledWishes > 0 && <span className="tab-count">{unfulfilledWishes}</span>}
+            </button>
           </nav>
 
           <div className="sidebar-footer">
@@ -225,7 +253,7 @@ export function AppShell({
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <MemberAvatar person={state.me} size={28} />
-                <span style={{ fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {state.me.name}
                 </span>
                 <span className="tag">{chef ? '主厨' : '品鉴官'}</span>
@@ -264,29 +292,52 @@ export function AppShell({
       {/* 手机端底部 4 Tab 栏 */}
       {!cookMode && (
         <nav className="bottom-nav" aria-label="底部导航">
-          {navItems.map(item => {
-            const active = activeTab === item.key
-            return (
-              <button
-                key={item.key}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                className={`bottom-nav-btn ${active ? 'active' : ''}`}
-                onClick={() => onNavigate(item.to)}
-              >
-                {renderNavIcon(item.key, active)}
-                <span>{item.label}</span>
-                {item.badgeCount !== undefined && (
-                  <span className="nav-badge-count" aria-label={`待点 ${item.badgeCount} 道`}>
-                    {item.badgeCount}
+          <div className="bottom-nav-list">
+            {primaryNavItems.map(item => {
+              const active = activeTab === item.key
+              const ariaLabel = item.badgeCount
+                ? item.key === 'tonight'
+                  ? `${item.label}，待点 ${item.badgeCount} 道`
+                  : `${item.label}，待买 ${item.badgeCount} 项`
+                : item.label
+
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`bottom-nav-tab ${item.key === 'menu' ? 'is-menu' : ''} ${active ? 'is-active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={ariaLabel}
+                  onClick={() => onNavigate(item.to)}
+                >
+                  {active && (
+                    <m.span
+                      layoutId="picnic-bottom-tab-bar"
+                      className="bottom-nav-active-bar"
+                      transition={picnicSprings.pillSwitch}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="bottom-nav-icon-wrap">
+                    {renderNavIcon(item.key, active)}
+                    {item.badgeCount !== undefined && (
+                      <span className="bottom-nav-badge" aria-hidden="true">
+                        {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                      </span>
+                    )}
+                    {item.badgeCount === undefined && item.dot && (
+                      <span
+                        className="bottom-nav-badge"
+                        style={{ minWidth: 8, width: 8, height: 8, padding: 0, right: -3, top: 0 }}
+                        aria-hidden="true"
+                      />
+                    )}
                   </span>
-                )}
-                {item.badgeCount === undefined && item.dot && (
-                  <span className="nav-badge-dot" aria-hidden="true" />
-                )}
-              </button>
-            )
-          })}
+                  <span className="bottom-nav-label">{item.label}</span>
+                </button>
+              )
+            })}
+          </div>
         </nav>
       )}
     </div>

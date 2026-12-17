@@ -178,7 +178,7 @@
 
 .df-pill-btn.active {
   background: var(--accent-tint);
-  border-color: rgba(179, 63, 42, 0.4);
+  border-color: rgba(191, 55, 47, 0.4);
   color: var(--accent-ink);
   font-weight: 600;
 }
@@ -490,7 +490,7 @@
   padding: 0 10px;
   border-radius: var(--radius-tag);
   background: var(--accent-tint);
-  border: 1px solid rgba(179, 63, 42, 0.34);
+  border: 1px solid rgba(191, 55, 47, 0.34);
   color: var(--accent-ink);
   font-size: 13px;
   font-weight: 600;
@@ -507,7 +507,7 @@
 }
 
 .df-pending-jump:hover {
-  background: #f3dcd5;
+  background: var(--cherry-tint);
 }
 
 .df-meal-bar-sep {
@@ -519,7 +519,7 @@
 
 .df-meal-chip-pending {
   background: rgba(247, 232, 227, 0.56);
-  border-color: rgba(179, 63, 42, 0.28);
+  border-color: rgba(191, 55, 47, 0.28);
   color: var(--ink-primary);
 }
 
@@ -561,7 +561,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-control);
   background: var(--bg-surface);
-  border: 1px solid rgba(179, 63, 42, 0.28);
+  border: 1px solid rgba(191, 55, 47, 0.28);
   border-left: 3px solid var(--accent);
 }
 
@@ -757,17 +757,7 @@
 }
 
 .df-shop-progress {
-  height: 4px;
-  background: var(--bg-subtle);
-  border-radius: 2px;
-  overflow: hidden;
   margin: 12px 0;
-}
-
-.df-shop-progress-fill {
-  height: 100%;
-  background: var(--olive);
-  transition: width 240ms var(--ease-bistro);
 }
 
 .df-shop-undo {
@@ -839,44 +829,72 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 58px;
-  padding: 10px 0;
+  gap: 8px;
+  min-height: 52px;
+  padding: 9px 0;
   border-bottom: 1px solid var(--line-hairline);
+}
+
+.df-shop-row:last-child {
+  border-bottom: 0;
 }
 
 .df-shop-row-main {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   min-width: 0;
   flex: 1;
 }
 
-.df-shop-dot {
-  width: 14px;
-  height: 14px;
-  margin-top: 4px;
-  border-radius: 50%;
-  border: 1.5px solid var(--line-strong);
+.df-shop-dot,
+.df-shop-checkbox {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid var(--cherry);
+  background: var(--bg-card);
+  color: var(--ink-on-dark);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.df-shop-checkbox::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
+}
+
+.df-shop-checkbox.is-checked {
+  background: var(--cherry);
+  border-color: var(--cherry);
+}
+
+.df-shop-checkbox.is-have {
+  background: var(--forest);
+  border-color: var(--forest);
 }
 
 .df-shop-item-title {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: 4px 6px;
 }
 
 .df-shop-name {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14.5px;
+  font-weight: 700;
   color: var(--ink-primary);
 }
 
 .df-shop-qty {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--ink-secondary);
 }
 
@@ -894,8 +912,11 @@
 
 .df-shop-source {
   margin-top: 2px;
-  font-size: 13px;
-  color: var(--ink-tertiary);
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .df-shop-actions {
@@ -905,41 +926,48 @@
   flex-shrink: 0;
 }
 
-.df-shop-btn-have {
-  min-height: 44px;
-  padding: 0 11px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line-strong);
-  background: var(--bg-surface);
-  color: var(--ink-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.df-shop-btn-have:hover:not(:disabled) {
-  background: var(--bg-subtle);
-  color: var(--ink-primary);
-}
-
+.df-shop-btn-have,
 .df-shop-btn-buy {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid rgba(63, 97, 72, 0.45);
-  background: var(--bg-surface);
-  color: var(--olive-ink);
-  font-size: 13px;
-  font-weight: 600;
+  gap: 3px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.df-shop-btn-have::after,
+.df-shop-btn-buy::after {
+  content: '';
+  position: absolute;
+  inset: -7px -2px;
+}
+
+.df-shop-btn-have {
+  border: 1px solid rgba(45, 92, 66, 0.3);
+  background: rgba(45, 92, 66, 0.09);
+  color: var(--forest-deep);
+}
+
+.df-shop-btn-have:hover:not(:disabled) {
+  background: rgba(45, 92, 66, 0.16);
+}
+
+.df-shop-btn-buy {
+  border: 1px solid rgba(191, 55, 47, 0.38);
+  background: rgba(191, 55, 47, 0.08);
+  color: var(--cherry);
 }
 
 .df-shop-btn-buy:hover:not(:disabled) {
-  background: var(--olive-tint);
+  background: var(--cherry);
+  color: var(--ink-on-dark);
 }
 
 .df-shop-btn-have:disabled,
@@ -984,30 +1012,29 @@
 
 @media (max-width: 390px) {
   .df-shop-row {
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 12px 0;
-  }
-  .df-shop-row-main {
-    flex: 1 1 100%;
-    width: 100%;
-  }
-  .df-shop-actions {
-    margin-left: 24px;
-    width: calc(100% - 24px);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-    gap: 8px;
+    gap: 6px;
+    padding: 9px 0;
   }
   .df-shop-btn-have,
   .df-shop-btn-buy {
-    width: 100%;
-    min-height: 44px;
-    justify-content: center;
+    padding: 0 8px;
+    font-size: 11.5px;
   }
   .df-shop-done-item {
-    padding: 10px 0;
+    padding: 8px 0;
+  }
+}
+
+@media (max-width: 340px) {
+  .df-shop-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .df-shop-row-main {
+    flex: 1 1 100%;
+  }
+  .df-shop-actions {
+    margin-left: 30px;
   }
 }
 
@@ -1135,7 +1162,7 @@
 
 .df-mem-tab.active {
   background: var(--accent-tint);
-  border-color: rgba(179, 63, 42, 0.35);
+  border-color: rgba(191, 55, 47, 0.35);
   color: var(--accent-ink);
   font-weight: 600;
 }
@@ -1218,43 +1245,94 @@
 
 /* ---------- JournalPage ---------- */
 
-.df-journal-plaque-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
+.journal-archive > summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--forest-deep);
+  font-weight: 600;
 }
-
+.journal-summary {
+  background: var(--forest-deep);
+  color: var(--bg-paper);
+  border-radius: var(--radius-xl);
+  padding: 16px 18px;
+  border: 1px solid rgba(34, 70, 52, 0.3);
+  box-shadow: var(--shadow-md);
+}
+.df-journal-plaque-head,
+.journal-members {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.journal-members {
+  min-height: 44px;
+  flex-shrink: 0;
+}
+.journal-members .avatar + .avatar {
+  margin-left: -14px;
+  box-shadow: 0 0 0 2px var(--forest-deep);
+}
 .df-journal-name {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 22px;
-  letter-spacing: 0.06em;
-  color: var(--ink-primary);
+  color: var(--bg-card);
+  overflow-wrap: anywhere;
 }
-
 .df-journal-sub {
-  margin-top: 4px;
+  color: rgba(248, 243, 230, 0.8);
   font-size: 13px;
-  line-height: 1.5;
-  color: var(--ink-secondary);
 }
-
-.df-journal-hours {
-  margin-top: 2px;
-  font-size: 13px;
-  color: var(--ink-tertiary);
-}
-
 .df-journal-metrics {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line-hairline);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 16px;
+  color: rgba(248, 243, 230, 0.78);
   font-size: 13px;
-  color: var(--ink-secondary);
+}
+.df-journal-metrics strong {
+  display: block;
+  font-size: 22px;
+  line-height: 1.3;
+  color: var(--butter);
+}
+
+.df-journal-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-left: 22px;
+}
+
+.df-journal-timeline::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: rgba(182, 165, 134, 0.36);
+  border-radius: 999px;
+}
+
+.df-journal-timeline-item {
+  position: relative;
+}
+
+.df-journal-timeline-dot {
+  position: absolute;
+  left: -20px;
+  top: 14px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #c8b89b;
+  border: 2px solid var(--bg-paper);
+  box-shadow: 0 0 0 1px rgba(154, 107, 17, 0.25);
 }
 
 .df-journal-gallery {
@@ -1315,8 +1393,8 @@
 }
 
 .df-journal-meal-focused {
-  border-color: rgba(179, 63, 42, 0.42);
-  box-shadow: 0 0 0 1px rgba(179, 63, 42, 0.16);
+  border-color: rgba(191, 55, 47, 0.45);
+  box-shadow: 0 0 0 1px rgba(191, 55, 47, 0.18);
 }
 
 .df-journal-dish {
@@ -1523,7 +1601,7 @@
   right: 0;
   bottom: 0;
   z-index: var(--z-nav);
-  background: rgba(252, 251, 248, 0.96);
+  background: rgba(253, 251, 244, 0.96);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border-top: 1px solid var(--line-hairline);

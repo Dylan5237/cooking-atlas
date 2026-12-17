@@ -1,3 +1,5 @@
+import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
+import { PicnicButton } from './PicnicUI'
 import { parseConstraints, extractMentionedPantry, ingredientMatches, conflictsWithAvoidance } from '../../shared/mealConditions'
 import { dishEnergy, sumEnergy } from '../../shared/energy'
 import { EnergySummary } from './EnergySummary'
@@ -861,9 +863,7 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
       footer={
         result ? (
           <div className="df-footer-stack rec-footer-stack">
-            <button
-              type="button"
-              className="btn btn-secondary"
+            <PicnicButton
               disabled={loading}
               onClick={() => {
                 setResult(null)
@@ -874,29 +874,27 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               }}
             >
               改条件
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
+            </PicnicButton>
+            <PicnicButton
               disabled={loading}
               onClick={() => void handleRefreshTable()}
             >
               <RefreshIcon size={15} />
               <span>换一桌</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary rec-footer-primary"
+            </PicnicButton>
+            <PicnicButton
+              variant="primary"
+              className="rec-footer-primary"
               disabled={loading || recommendedDishes.length === 0 || tooManyDishes || resultInvalidForAdopt}
               onClick={handleAdoptTable}
             >
               {extraTrayDishes.length ? (mergeExtraWithResult ? '合并后核对' : '替换后核对') : '就按这桌点单'}
-            </button>
+            </PicnicButton>
           </div>
         ) : (
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <PicnicButton onClick={onClose}>
             自己去挑菜
-          </button>
+          </PicnicButton>
         )
       }
     >
@@ -906,6 +904,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
         </div>
       ) : !result ? (
         <div className="df-stack rec-form-stack">
+          <div className="ll-twin-banner">
+            <img src={twinBowlsBannerUrl} alt="" aria-hidden="true" width={460} height={112} />
+          </div>
           {!isOnline ? (
             <div className="df-inline-banner df-inline-banner-amber" role="status">
               <strong>当前设备处于离线状态</strong>
@@ -944,14 +945,14 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 <span className="field-hint">可选，再点取消</span>
               </span>
               {selectedPreset && (
-                <button
-                  type="button"
+                <PicnicButton
                   disabled={loading}
-                  className="btn btn-compact btn-ghost"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => handleTogglePreset(selectedPreset)}
                 >
                   清除风格
-                </button>
+                </PicnicButton>
               )}
             </div>
             <div className="rec-preset-row">
@@ -1138,44 +1139,39 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
           {loading ? (
             <div className="df-rec-swap-bar">
               <span>正在为你从自家菜单挑选搭配…</span>
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
-                onClick={handleCancelRequest}
-              >
+              <PicnicButton size="sm" onClick={handleCancelRequest}>
                 取消
-              </button>
+              </PicnicButton>
             </div>
           ) : (
             <div className="df-stack-sm">
               {!state.ai.text ? (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-block"
+                <PicnicButton
+                  variant="primary"
+                  block
                   disabled={!isOnline}
                   onClick={() => void runInitialRecommend(false)}
                 >
                   按本店规则配一桌（不外发）
-                </button>
+                </PicnicButton>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-block"
+                  <PicnicButton
+                    variant="primary"
+                    block
                     disabled={!consent || !isOnline}
                     onClick={() => void runInitialRecommend(true)}
                   >
                     <SparkleIcon size={16} />
                     <span>同意并请 AI 搭一桌</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-block"
+                  </PicnicButton>
+                  <PicnicButton
+                    block
                     disabled={!isOnline}
                     onClick={() => void runInitialRecommend(false)}
                   >
                     不用外部 AI，直接按本店规则配一桌
-                  </button>
+                  </PicnicButton>
                 </>
               )}
             </div>
@@ -1274,13 +1270,9 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                   ? `正在为「${activeDishMap.get(swappingDishId ?? '')?.title ?? '这道菜'}」找另一道替换…`
                   : '正在重新挑一桌搭配…'}
               </span>
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
-                onClick={handleCancelRequest}
-              >
+              <PicnicButton size="sm" onClick={handleCancelRequest}>
                 取消
-              </button>
+              </PicnicButton>
             </div>
           )}
 
@@ -1298,14 +1290,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
               <span>{error}</span>
               {!keptAvoidConflictError && (
                 <div className="df-banner-actions">
-                  <button
-                    type="button"
-                    className="btn btn-compact btn-secondary"
+                  <PicnicButton
+                    size="sm"
                     disabled={loading}
                     onClick={handleRetryLocalInResult}
                   >
                     改用本店规则重试
-                  </button>
+                  </PicnicButton>
                 </div>
               )}
             </div>
@@ -1348,15 +1339,15 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-secondary rec-dish-swap-btn"
+                    <PicnicButton
+                      size="sm"
+                      className="rec-dish-swap-btn"
                       disabled={loading}
                       onClick={() => void handleSwapOne(dish.id)}
                     >
                       <SwapIcon size={14} />
                       <span>{isSwappingThis ? '更换中…' : '换一道'}</span>
-                    </button>
+                    </PicnicButton>
                   </li>
                 )
               })}
@@ -1427,14 +1418,13 @@ export function AiRecommendDrawer({ open, onClose, onOrderReady }: Props) {
                 <span className="tag">菜单外灵感 · 不会放进这桌</span>
               </div>
               <p className="df-rec-wish-text">{result.suggestion}</p>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
+              <PicnicButton
+                size="sm"
                 disabled={wishSentForSuggestion || isCommandBusy('wish:ai-suggestion')}
                 onClick={() => void handleSaveSuggestionToWish(result.suggestion!)}
               >
                 {wishSentForSuggestion ? '已记进许愿池' : '先记进许愿池'}
-              </button>
+              </PicnicButton>
             </div>
           )}
 

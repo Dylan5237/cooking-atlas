@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import stickerPotUrl from '../assets/picnic/sticker-pot.webp'
+import { useEdgeSwipeBack } from '../lib/ionicGestures'
+import { CompleteMealDialog } from '../components/CompleteMealDialog'
+import { PicnicButton } from '../components/PicnicUI'
 import type { Ingredient } from '../../contract'
 import { chinaDateOffset, chinaToday, formatShortYmd, formatMealDaySlot, formatMealFullLabel } from '../lib/date'
 import {
@@ -19,7 +23,6 @@ import {
 } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/dinner-flow.css'
-import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DishFallbackCard } from '../components/DishFallbackCard'
 import { PhotoFrame } from '../components/PhotoFrame'
 import {
@@ -160,6 +163,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   const [timerRunning, setTimerRunning] = useState(false)
   const [timerFinished, setTimerFinished] = useState(false)
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false)
+  const pageRef = useRef<HTMLDivElement>(null)
 
   // 按当前餐厅 + 成员 + 餐单读取进度，并在水合/切换期间阻止旧渲染帧脏写
   useEffect(() => {
@@ -252,15 +256,15 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
   if (!meal || mealDishes.length === 0) {
     return (
       <section className="page-section">
-        <button type="button" className="btn btn-ghost" onClick={onBack}>
+        <PicnicButton variant="ghost" onClick={onBack}>
           <ChevronLeftIcon size={18} />
           <span>返回餐桌</span>
-        </button>
+        </PicnicButton>
         <div className="paper-block" style={{ marginTop: 12, textAlign: 'center', padding: 28 }}>
           <p style={{ margin: '0 0 14px', color: 'var(--ink-secondary)' }}>当前没有已确认待做饭的餐单</p>
-          <button type="button" className="btn btn-primary" onClick={onBack}>
+          <PicnicButton variant="primary" onClick={onBack}>
             回到共享餐桌
-          </button>
+          </PicnicButton>
         </div>
       </section>
     )
@@ -360,14 +364,16 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       ? `${String(Math.floor(timerLeftSec / 60)).padStart(2, '0')}:${String(timerLeftSec % 60).padStart(2, '0')}`
       : null
 
+  useEdgeSwipeBack(pageRef, true, onBack)
+
   return (
-    <div>
+    <div ref={pageRef}>
       <header className="page-topbar">
         <div className="topbar-row">
-          <button type="button" className="btn btn-ghost" style={{ paddingLeft: 2 }} onClick={onBack}>
+          <PicnicButton variant="ghost" style={{ paddingLeft: 2 }} onClick={onBack}>
             <ChevronLeftIcon size={18} />
             <span>餐桌</span>
-          </button>
+          </PicnicButton>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="tabular" style={{ fontSize: 12, color: 'var(--ink-tertiary)' }}>
@@ -378,15 +384,15 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
                   : '做饭模式'}
             </span>
             {chef && meal.status === 'confirmed' && (
-              <button
-                type="button"
-                className="btn btn-compact btn-olive"
+              <PicnicButton
+                variant="olive"
+                size="sm"
                 disabled={completeBusy}
                 onClick={() => setCompleteConfirmOpen(true)}
               >
                 <FlameIcon size={15} />
                 <span>上菜开饭</span>
-              </button>
+              </PicnicButton>
             )}
           </div>
         </div>
@@ -445,6 +451,13 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
               </div>
             </div>
           </div>
+          <img
+            src={stickerPotUrl}
+            alt=""
+            aria-hidden="true"
+            className="ll-corner-prop"
+            style={{ width: 34, height: 34 }}
+          />
         </div>
 
         {/* 轻计时器条 */}
@@ -455,28 +468,28 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {[3, 5, 10, 15].map(m => (
-              <button
+              <PicnicButton
                 key={m}
-                type="button"
-                className="btn btn-compact btn-subtle tabular"
+                variant="subtle"
+                size="sm"
+                className="tabular"
                 onClick={() => startTimerMinutes(m)}
               >
                 {m}分
-              </button>
+              </PicnicButton>
             ))}
             {timerLeftSec !== null && timerLeftSec > 0 && (
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
+              <PicnicButton
+                size="sm"
                 onClick={() => setTimerRunning(r => !r)}
               >
                 {timerRunning ? '暂停' : '继续'}
-              </button>
+              </PicnicButton>
             )}
             {timerLeftSec !== null && (
-              <button
-                type="button"
-                className="btn btn-compact btn-ghost"
+              <PicnicButton
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   setTimerRunning(false)
                   setTimerFinished(false)
@@ -484,23 +497,22 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
                 }}
               >
                 复位
-              </button>
+              </PicnicButton>
             )}
           </div>
 
           {timerFinished && (
             <div className="df-cook-timer-done" role="status">
               <span>倒计时到了，注意看火！</span>
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
+              <PicnicButton
+                size="sm"
                 onClick={() => {
                   setTimerFinished(false)
                   setTimerLeftSec(null)
                 }}
               >
                 知道了
-              </button>
+              </PicnicButton>
             </div>
           )}
         </div>
@@ -579,9 +591,8 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
                     <div style={{ flex: 1 }}>
                       <div className="cook-step-text">{step}</div>
                       {mins && (
-                        <button
-                          type="button"
-                          className="btn btn-compact btn-secondary"
+                        <PicnicButton
+                          size="sm"
                           style={{ marginTop: 6 }}
                           onClick={e => {
                             e.stopPropagation()
@@ -590,7 +601,7 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
                         >
                           <ClockIcon size={14} />
                           <span>定时 {mins} 分钟</span>
-                        </button>
+                        </PicnicButton>
                       )}
                     </div>
                   </div>
@@ -604,52 +615,50 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
       {/* 吸底单手切菜与出锅栏 */}
       <div className="df-cook-bar">
         <div className="df-cook-bar-nav">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
+          <PicnicButton
+            size="sm"
             disabled={clampedIndex <= 0}
             onClick={() => setActiveIndex(i => Math.max(0, i - 1))}
           >
             <ChevronLeftIcon size={16} />
             <span>上一道</span>
-          </button>
+          </PicnicButton>
           <span className="df-cook-progress tabular">
             {clampedIndex + 1}/{mealDishes.length}
           </span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
+          <PicnicButton
+            size="sm"
             disabled={isLastDish}
             onClick={() => setActiveIndex(i => Math.min(mealDishes.length - 1, i + 1))}
           >
             <span>下一道</span>
             <ChevronRightIcon size={16} />
-          </button>
+          </PicnicButton>
         </div>
 
         {allDishesDone && isDishDone && chef && meal.status === 'confirmed' ? (
-          <button
-            type="button"
-            className="btn btn-sm btn-olive"
+          <PicnicButton
+            variant="olive"
+            size="sm"
             disabled={completeBusy}
             onClick={() => setCompleteConfirmOpen(true)}
           >
             <FlameIcon size={16} />
             <span>全部出锅 · 开饭</span>
-          </button>
+          </PicnicButton>
         ) : (
-          <button
-            type="button"
-            className={`btn btn-sm ${isDishDone ? 'btn-secondary' : 'btn-primary'}`}
+          <PicnicButton
+            variant={isDishDone ? 'default' : 'primary'}
+            size="sm"
             onClick={toggleDishDone}
           >
             <CheckIcon size={16} />
             <span>{isDishDone ? '取消出锅' : '这道出锅'}</span>
-          </button>
+          </PicnicButton>
         )}
       </div>
 
-      <ConfirmDialog
+      <CompleteMealDialog
         open={completeConfirmOpen}
         title={isFutureMeal ? '提前到今天开饭？' : `确认${mealDaySlot}全部上菜开饭？`}
         message={
@@ -658,8 +667,10 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
             : `标记完成后，${mealFullLabel}将正式记入餐厅日记，两人都可以分别按菜评分、写随记和传成品照片。`
         }
         confirmLabel={isFutureMeal ? '提前到今天开饭' : '上菜开饭'}
+        dishNames={mealDishes.map(d => d.title)}
+        isEarlyCompletion={!allDishesDone || meal.shopping.some(i => i.status === 'needed')}
         busy={completeBusy}
-        onCancel={() => setCompleteConfirmOpen(false)}
+        onClose={() => setCompleteConfirmOpen(false)}
         onConfirm={() => void handleCompleteMeal()}
       />
     </div>

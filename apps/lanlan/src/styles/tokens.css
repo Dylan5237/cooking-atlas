@@ -1,69 +1,273 @@
-:root {
-  /* 棉纸与宣纸纸面体系 */
-  --bg-paper: #f6f3ec;
-  --bg-paper-tint: #f1ece2;
-  --bg-paper-deep: #efeae0;
-  --bg-surface: #fcfbf8;
-  --bg-card-fallback: #efebe1;
-  --bg-subtle: #ece7dd;
-  --bg-hover: #e5dfd3;
+/* =========================================================
+   兰兰餐厅 · 双人野餐俱乐部视觉令牌（Ionic React 9 + Motion）
+   全部正式令牌置于 .lanlan-picnic 并同步到 :root 语义别名
+   ========================================================= */
 
-  /* 墨色对比层级 */
-  --ink-primary: #231d18;
-  --ink-secondary: #5e5349;
-  --ink-tertiary: #6b6055;
-  --ink-inverse: #fcfbf8;
+:root,
+.lanlan-picnic {
+  --ll-bg: var(--ll-color-cream);
+  --ll-bg-elevated: var(--ll-color-cream-soft);
+  --ll-bg-subtle: var(--ll-color-cream-warm);
+  --ll-bg-paper: var(--ll-color-cream-soft);
+  --ll-bg-plate: var(--ll-color-obsidian);
+  --ll-text: var(--ll-color-ink);
+  --ll-text-heading: var(--ll-color-forest);
+  --ll-text-secondary: var(--ll-color-ink-secondary);
+  --ll-text-muted: var(--ll-color-muted);
+  --ll-primary: var(--ll-color-cherry);
+  --ll-primary-pressed: var(--ll-color-cherry-pressed);
+  --ll-primary-soft: var(--ll-color-cherry-soft);
+  --ll-on-primary: var(--ll-color-white);
+  --ll-accent-green: var(--ll-color-pistachio);
+  --ll-accent-green-soft: var(--ll-color-pistachio-light);
+  --ll-accent-ribbon: var(--ll-color-butter);
+  --ll-accent-wood: var(--ll-color-caramel);
+  --ll-border-default: var(--ll-color-line-warm);
+  --ll-border-ruled: var(--ll-color-line-paper);
+  --ll-border-focus: var(--ll-color-forest);
+  --ll-status-done: var(--ll-color-cherry);
+  --ll-status-stock: var(--ll-color-forest);
+  --ll-icon-default: var(--ll-color-ink);
+  --ll-icon-inactive: var(--ll-color-muted);
+  --ll-icon-active-menu: var(--ll-color-forest);
+  --ll-icon-active-shop: var(--ll-color-cherry);
+  --ll-status-warning: var(--ll-color-warning);
+  --ll-status-error: var(--ll-color-cherry);
+  --ll-status-success: var(--ll-color-success);
+  --ll-status-info: var(--ll-color-info);
+  --ll-control-outline: var(--ll-color-muted);
 
-  /* 细线分割 */
-  --line-hairline: rgba(35, 29, 24, 0.11);
-  --line-strong: rgba(35, 29, 24, 0.24);
+  --ll-color-cream: #F8F3E6;
+  --ll-color-cream-soft: #FDFBF4;
+  --ll-color-cream-warm: #EFE6D0;
+  --ll-color-forest: #224634;
+  --ll-color-forest-deep: #173224;
+  --ll-color-cherry: #BF372F;
+  --ll-color-cherry-pressed: #982C27;
+  --ll-color-cherry-soft: #F4D6D2;
+  --ll-color-pistachio: #9DB878;
+  --ll-color-pistachio-light: #C8D9A8;
+  --ll-color-pistachio-check: #DDE8C8;
+  --ll-color-butter: #E9D18A;
+  --ll-color-butter-deep: #D2B264;
+  --ll-color-caramel: #8F6543;
+  --ll-color-ink: #2A241E;
+  --ll-color-ink-secondary: #5D5348;
+  --ll-color-muted: #706454;
+  --ll-color-line-warm: #DFD5C0;
+  --ll-color-line-paper: #E7DEC8;
+  --ll-color-obsidian: #1F1D1B;
+  --ll-color-white: #FFFFFF;
+  --ll-color-warning: #814909;
+  --ll-color-success: #2B633D;
+  --ll-color-info: #235C76;
 
-  /* 单主色 + 语义配角 */
-  --accent: #b33f2a;
-  --accent-press: #91311f;
-  --accent-tint: #f7e8e3;
-  --accent-ink: #96311f;
+  --ll-space-unit: 4px;
+  --ll-space-0: 0px;
+  --ll-space-1: 4px;
+  --ll-space-2: 8px;
+  --ll-space-3: 12px;
+  --ll-space-4: 16px;
+  --ll-space-5: 20px;
+  --ll-space-6: 24px;
+  --ll-space-8: 32px;
+  --ll-space-10: 40px;
+  --ll-space-page-gutter: 16px;
+  --ll-space-section-gap: 20px;
+  --ll-space-card-padding: 16px;
+  --ll-space-list-item-gap: 12px;
+  --ll-space-pill-gap: 8px;
 
-  --olive: #3f6148;
-  --olive-tint: #ebf1ec;
-  --olive-ink: #34523c;
+  --ll-radius-none: 0px;
+  --ll-radius-xs: 6px;
+  --ll-radius-sm: 10px;
+  --ll-radius-md: 14px;
+  --ll-radius-lg: 18px;
+  --ll-radius-xl: 24px;
+  --ll-radius-pill: 9999px;
+  --ll-radius-circle: 50%;
 
-  --amber-tint: #f8f0df;
-  --amber-ink: #7d5012;
+  --ll-shadow-none: none;
+  --ll-shadow-xs: 0 1px 2px rgba(42, 36, 30, 0.06);
+  --ll-shadow-sm: 0 4px 12px rgba(42, 36, 30, 0.08);
+  --ll-shadow-md: 0 8px 20px rgba(42, 36, 30, 0.12);
+  --ll-shadow-lg: 0 14px 32px rgba(42, 36, 30, 0.16);
+  --ll-shadow-fab-cherry: 0 4px 10px rgba(209, 76, 68, 0.34);
+  --ll-shadow-cta-cherry: 0 6px 16px rgba(209, 76, 68, 0.28);
+  --ll-shadow-plate-drop: 0 8px 18px rgba(31, 29, 27, 0.22);
+  --ll-shadow-paper-book: 0 6px 18px rgba(42, 36, 30, 0.10);
 
-  --danger-tint: #fae8e6;
-  --danger-ink: #9b2c24;
+  --ll-duration-instant: 100ms;
+  --ll-duration-fast: 160ms;
+  --ll-duration-normal: 240ms;
+  --ll-duration-moderate: 320ms;
+  --ll-duration-slow: 420ms;
 
-  /* 字体栈 */
-  --font-serif: "Songti SC", "STZhongsong", "Noto Serif SC", "Source Han Serif SC", "Source Han Serif CN", "Noto Serif CJK SC", "STSong", Georgia, serif;
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "MiSans", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --ll-safe-top: env(safe-area-inset-top, 0px);
+  --ll-safe-bottom: env(safe-area-inset-bottom, 0px);
 
-  /* 精工微圆角 */
-  --radius-tag: 4px;
-  --radius-media: 6px;
-  --radius-control: 8px;
-  --radius-sheet: 16px;
+  --ll-border-hairline: 1px solid #DFD5C0;
+  --ll-border-ruled-line: 1px solid #E7DEC8;
+  --ll-border-pill-outline: 1px solid #D8CEB8;
+  --ll-border-checkbox-default: 1.5px solid #706454;
+  --ll-border-checkbox-checked: 1.5px solid #BF372F;
+  --ll-border-focus-ring: 2px solid #224634;
+  --ll-border-focus-offset: 2px;
 
-  /* 间距 */
-  --space-page-x: 16px;
-  --space-gap: 12px;
-  --space-section: 24px;
+  --ll-type-hero-title-size: 28px;
+  --ll-type-hero-title-line-height: 36px;
+  --ll-type-hero-title-weight: 800;
+  --ll-type-hero-title-letter-spacing: 0.02em;
+  --ll-type-page-title-size: 20px;
+  --ll-type-page-title-line-height: 28px;
+  --ll-type-page-title-weight: 700;
+  --ll-type-page-title-letter-spacing: 0.01em;
+  --ll-type-brand-title-size: 18px;
+  --ll-type-brand-title-line-height: 24px;
+  --ll-type-brand-title-weight: 700;
+  --ll-type-brand-title-letter-spacing: 0.02em;
+  --ll-type-section-title-size: 16px;
+  --ll-type-section-title-line-height: 22px;
+  --ll-type-section-title-weight: 700;
+  --ll-type-section-title-letter-spacing: 0.01em;
+  --ll-type-body-default-size: 14px;
+  --ll-type-body-default-line-height: 22px;
+  --ll-type-body-default-weight: 500;
+  --ll-type-body-default-letter-spacing: 0em;
+  --ll-type-label-pill-size: 13px;
+  --ll-type-label-pill-line-height: 18px;
+  --ll-type-label-pill-weight: 600;
+  --ll-type-label-pill-letter-spacing: 0.01em;
+  --ll-type-caption-size: 12px;
+  --ll-type-caption-line-height: 16px;
+  --ll-type-caption-weight: 500;
+  --ll-type-caption-letter-spacing: 0.01em;
+  --ll-type-micro-badge-size: 11px;
+  --ll-type-micro-badge-line-height: 14px;
+  --ll-type-micro-badge-weight: 700;
+  --ll-type-micro-badge-letter-spacing: 0.02em;
 
-  /* 轻墨阴影（仅用于浮层） */
-  --shadow-tray: 0 10px 28px -10px rgba(35, 29, 24, 0.2), 0 1px 4px rgba(35, 29, 24, 0.08);
-  --shadow-sheet: 0 -10px 32px -12px rgba(35, 29, 24, 0.2);
+  --ll-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ll-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ll-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ll-ease-linear: cubic-bezier(0, 0, 1, 1);
 
-  /* 层级 */
+  --ll-font-display: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --ll-font-body: 'PingFang SC', 'SF Pro Text', 'Noto Sans SC', sans-serif;
+  --ll-font-numeric: 'SF Pro Rounded', 'DIN Alternate', 'PingFang SC', sans-serif;
+
+  --ll-z-level-0: 0;
+  --ll-z-level-1: 10;
+  --ll-z-level-2: 20;
+  --ll-z-level-3: 30;
+  --ll-z-level-4: 40;
+
+  --ll-control-hover: #AC312A;
+  --ll-control-disabled-bg: #EFE6D0;
+  --ll-control-disabled-text: #5D5348;
+  --ll-control-top-height: 56px;
+  --ll-control-grid-gap: 14px;
+  --ll-control-icon-size: 24px;
+  --ll-control-primary-rgb: 191, 55, 47;
+
+  /* Ionic theme variables */
+  --ion-color-primary-rgb: var(--ll-control-primary-rgb);
+  --ion-color-primary-shade: var(--ll-primary-pressed);
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-background-color: var(--ll-bg);
+  --ion-text-color: var(--ll-text);
+  --ion-color-primary: var(--ll-primary);
+  --ion-color-primary-contrast: var(--ll-on-primary);
+  --ion-font-family: var(--ll-font-body);
+
+  --ll-touch: 44px;
+  --ll-cta-height: 48px;
+  --ll-cta-radius: 14px;
+  --ll-tab-height: 60px;
+
+  /* 语义别名桥接（全应用复用，统一指向野餐俱乐部调色板） */
+  --bg-paper: var(--ll-bg);
+  --bg-card: var(--ll-bg-elevated);
+  --bg-paper-tint: var(--ll-bg-subtle);
+  --bg-paper-deep: #E5DAC0;
+  --bg-surface: var(--ll-bg-elevated);
+  --bg-card-fallback: #FDF4DD;
+  --bg-subtle: var(--ll-bg-subtle);
+  --bg-hover: #EAE0C7;
+  --ink-primary: var(--ll-text);
+  --ink-secondary: var(--ll-text-secondary);
+  --ink-tertiary: var(--ll-text-muted);
+  --ink-muted: var(--ll-text-muted);
+  --ink-faint: #9B8F7E;
+  --ink-inverse: var(--ll-on-primary);
+  --ink-on-dark: var(--ll-on-primary);
+  --line-hairline: var(--ll-border-default);
+  --line-strong: #D2C5A9;
+  --border-default: var(--ll-border-default);
+  --border-subtle: var(--ll-border-ruled);
+  --border-strong: #D2C5A9;
+  --accent: var(--ll-primary);
+  --accent-press: var(--ll-primary-pressed);
+  --accent-tint: var(--ll-primary-soft);
+  --accent-ink: #9A2922;
+  --cherry: var(--ll-color-cherry);
+  --cherry-deep: var(--ll-color-cherry-pressed);
+  --cherry-tint: var(--ll-color-cherry-soft);
+  --forest: var(--ll-color-forest);
+  --forest-deep: var(--ll-color-forest-deep);
+  --olive: var(--ll-status-stock);
+  --olive-tint: var(--ll-color-pistachio-check);
+  --olive-ink: var(--ll-color-forest);
+  --pistachio-soft: var(--ll-color-pistachio-check);
+  --pistachio-strong: var(--ll-color-pistachio);
+  --butter: var(--ll-color-butter);
+  --butter-deep: var(--ll-color-butter-deep);
+  --butter-tint: #FDF3D7;
+  --amber-tint: #FDF3D7;
+  --amber-ink: var(--ll-status-warning);
+  --danger-tint: var(--ll-primary-soft);
+  --danger-ink: var(--ll-primary-pressed);
+  --gingham-green-light: #EEF4E2;
+  --plate-matte: var(--ll-color-obsidian);
+
+  --font-display: var(--ll-font-display);
+  --font-serif: var(--ll-font-display);
+  --font-sans: var(--ll-font-body);
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  --radius-tag: var(--ll-radius-xs);
+  --radius-media: 14px;
+  --radius-control: var(--ll-radius-md);
+  --radius-sheet: var(--ll-radius-xl);
+  --radius-m: var(--ll-radius-md);
+  --radius-l: var(--ll-radius-lg);
+  --radius-xl: var(--ll-radius-xl);
+
+  --space-page-x: var(--ll-space-page-gutter);
+  --space-gap: var(--ll-space-list-item-gap);
+  --space-section: var(--ll-space-section-gap);
+
+  --shadow-xs: var(--ll-shadow-xs);
+  --shadow-sm: var(--ll-shadow-sm);
+  --shadow-md: var(--ll-shadow-md);
+  --shadow-lg: var(--ll-shadow-lg);
+  --shadow-card: var(--ll-shadow-sm);
+  --shadow-tray: var(--ll-shadow-md);
+  --shadow-sheet: 0 -10px 30px rgba(42, 36, 30, 0.14);
+  --shadow-cherry: var(--ll-shadow-cta-cherry);
+  --shadow-forest: 0 6px 16px rgba(34, 70, 52, 0.24);
+
   --z-sticky: 20;
   --z-nav: 30;
   --z-tray: 35;
+  --z-drawer: 50;
   --z-sheet: 50;
   --z-dialog: 65;
   --z-toast: 80;
   --z-lightbox: 90;
 
-  --ease-bistro: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-bistro: var(--ll-ease-standard);
+  --ease-picnic: var(--ll-ease-standard);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -71,9 +275,32 @@
 }
 
 @media (max-width: 359px) {
-  :root {
+  :root,
+  .lanlan-picnic {
+    --ll-space-page-gutter: 12px;
+    --ll-control-grid-gap: 12px;
     --space-page-x: 12px;
     --space-gap: 10px;
+  }
+}
+
+@media (min-width: 430px) {
+  :root,
+  .lanlan-picnic {
+    --ll-space-page-gutter: 20px;
+    --ll-control-grid-gap: 16px;
+    --space-page-x: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  .lanlan-picnic {
+    --ll-duration-instant: 0ms;
+    --ll-duration-fast: 0ms;
+    --ll-duration-normal: 0ms;
+    --ll-duration-moderate: 0ms;
+    --ll-duration-slow: 0ms;
   }
 }
 
@@ -84,8 +311,8 @@
 }
 
 html {
-  background-color: var(--bg-paper);
-  color: var(--ink-primary);
+  background-color: var(--ll-bg);
+  color: var(--ll-text);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   font-size: 16px;
@@ -94,23 +321,33 @@ html {
 body {
   margin: 0;
   min-height: 100dvh;
-  background-color: var(--bg-paper);
-  background-image:
-    radial-gradient(120% 70% at 50% 0%, rgba(252, 251, 248, 0.65) 0%, rgba(246, 243, 236, 0) 68%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.14 0 0 0 0 0.11 0 0 0 0 0.09 0 0 0 0.024 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
-  color: var(--ink-primary);
-  font-family: var(--font-sans);
-  font-size: 15px;
+  background-color: var(--ll-bg);
+  color: var(--ll-text);
+  font-family: var(--ll-font-body);
+  font-size: 14px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
 }
 
+/* IonApp 保持正常文档流，绝不劫持 window.scrollY 与原生窗口滚动恢复 */
+ion-app.lanlan-picnic {
+  position: static;
+  contain: none;
+  display: block;
+  min-height: 100dvh;
+  background: var(--ll-bg);
+  color: var(--ll-text);
+  overflow: visible;
+}
+
 h1,
 h2,
 h3 {
-  font-weight: 600;
+  font-family: var(--ll-font-display);
+  color: var(--ll-text-heading);
+  font-weight: 700;
 }
 
 img {
@@ -118,21 +355,19 @@ img {
   max-width: 100%;
 }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
-  color: inherit;
-}
-
 button {
-  background: none;
+  font-family: inherit;
   border: 0;
+  background: none;
+  color: inherit;
   padding: 0;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+button:disabled {
+  cursor: not-allowed;
 }
 
 a {
@@ -140,25 +375,35 @@ a {
   text-decoration: none;
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+input,
+textarea,
+select {
+  font-family: inherit;
+  color: inherit;
 }
 
-.tabular {
-  font-variant-numeric: tabular-nums;
+button:focus-visible,
+[role='button']:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: var(--ll-border-focus-ring);
+  outline-offset: var(--ll-border-focus-offset);
 }
 
-.serif,
-.topbar-title,
-.drawer-title,
-.fallback-plaque-title {
-  font-family: var(--font-serif);
-  font-synthesis-weight: none;
+.serif {
+  font-family: var(--ll-font-display);
 }
 
 .mono {
   font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.tabular {
+  font-family: var(--ll-font-numeric);
   font-variant-numeric: tabular-nums;
 }
 
@@ -174,13 +419,24 @@ a {
   border: 0;
 }
 
+.skeleton {
+  background: linear-gradient(90deg, var(--ll-color-cream-warm) 25%, #FAF5E8 50%, var(--ll-color-cream-warm) 75%);
+  background-size: 200% 100%;
+  animation: picnicShimmer 1.4s infinite linear;
+  border-radius: var(--ll-radius-md);
+}
+
+@keyframes picnicShimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  .skeleton {
+    animation: none;
   }
 }

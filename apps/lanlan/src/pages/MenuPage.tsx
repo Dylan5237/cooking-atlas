@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { IonIcon } from '@ionic/react'
+import { notificationsOutline, paperPlaneOutline } from 'ionicons/icons'
+import heroPicnicStageUrl from '../assets/picnic/table-guests.webp'
 import type { Dish, Meal } from '../../contract'
 import {
   chinaDateOffset,
@@ -23,29 +26,23 @@ import {
 } from '../lib/menuViewState'
 import { storageIdentityOf, type StorageIdentity } from '../lib/storage'
 import { useApp } from '../state/AppContext'
-import '../styles/editorial.css'
-import '../styles/menu-ux.css'
-import '../styles/menu-handshake.css'
-import {
-  EditorialDivider,
-  EmptyMenuIllustration,
-  LanlanSeal,
-} from '../components/BrandMarks'
+import '../styles/menu-mobile.css'
 import { DishFallbackCard } from '../components/DishFallbackCard'
-import { PhotoFrame } from '../components/PhotoFrame'
+import { EmptyMenuIllustration, LanlanSeal } from '../components/BrandMarks'
 import {
   CheckIcon,
   ChevronRightIcon,
   CloseIcon,
-  CopyIcon,
+  FlameIcon,
   GridIcon,
   HeartIcon,
   ListIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
-  SparkleIcon,
 } from '../components/Icons'
+import { PhotoFrame } from '../components/PhotoFrame'
+import { PicnicButton, PicnicTabs } from '../components/PicnicUI'
 
 type Props = {
   initialSegment?: string | null
@@ -136,7 +133,7 @@ export function MenuPage({
 
   const { segment, category, query, searchOpen, viewMode, visibleLimit } = viewState
 
-  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const searchBarRef = useRef<HTMLInputElement | null>(null)
   const shouldFocusSearchRef = useRef(false)
   const identityRef = useRef<StorageIdentity | null>(identity)
   identityRef.current = identity
@@ -256,7 +253,7 @@ export function MenuPage({
   useEffect(() => {
     if (searchOpen && shouldFocusSearchRef.current) {
       shouldFocusSearchRef.current = false
-      const id = window.requestAnimationFrame(() => searchInputRef.current?.focus())
+      const id = window.requestAnimationFrame(() => searchBarRef.current?.focus())
       return () => window.cancelAnimationFrame(id)
     }
     shouldFocusSearchRef.current = false
@@ -499,6 +496,7 @@ export function MenuPage({
       prev => ({
         ...prev,
         category: nextCategory,
+        viewMode: nextCategory === '主食' ? 'list' : prev.viewMode,
         visibleLimit: MENU_PAGE_BATCH,
       }),
       { resetScroll: true },
@@ -740,16 +738,6 @@ export function MenuPage({
     { key: 'favorite', label: '收藏', count: matchedFavoriteCount },
   ]
 
-  function renderTabCount(count?: number) {
-    if (count === undefined) return null
-    const extraClass = isSearching
-      ? count > 0
-        ? ' mh-tab-count-search'
-        : ' mh-tab-count-zero'
-      : ''
-    return <span className={`tab-count${extraClass}`}>{count}</span>
-  }
-
   function renderSearchStatusBanner() {
     if (isPureEmpty || !isSearching) return null
     return (
@@ -811,53 +799,65 @@ export function MenuPage({
       const clearShouldResetCat = scopeCount === 0 && hasSegmentFilter && hasCategoryFilter && segmentOnlyCount > 0
 
       return (
-        <div className="paper-block mh-empty-state">
+        <div className="mh-empty-state">
+          <div className="mm-empty-search-icon" aria-hidden="true">
+            <SearchIcon size={20} />
+          </div>
           <p className="mh-empty-title">「{scopeLabel}」里没有包含「{trimmedQuery}」的菜</p>
           <p className="mh-empty-desc tabular">{desc}</p>
           <div className="mh-empty-actions">
             {allMatches > 0 && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                variant="primary"
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 onClick={handleSearchInAll}
               >
                 保留「{shortQuery}」搜全部（{allMatches} 道）
-              </button>
+              </PicnicButton>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm mh-empty-action-btn"
+            <PicnicButton
+              size="sm"
+              pill
+              className="mh-empty-action-btn"
               onClick={() => handleClearSearchKeepScope(clearShouldResetCat)}
             >
               {clearScopeLabel}
-            </button>
+            </PicnicButton>
             {chef && segment !== 'archived' && archivedMatches > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 onClick={handleSearchInArchived}
               >
                 去已归档看（{archivedMatches} 道）
-              </button>
+              </PicnicButton>
             )}
             {allMatches === 0 && scopeCount === 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 onClick={handleResetFilters}
               >
                 看全部菜单
-              </button>
+              </PicnicButton>
             )}
             {allMatches === 0 && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                variant="primary"
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 disabled={isCommandBusy(`wish:${trimmedQuery}`)}
-                onClick={() => void handleQuickWishFromSearch(query)}
+                onClick={() => {
+                  void handleQuickWishFromSearch(query)
+                }}
               >
                 把「{trimmedQuery.slice(0, 12)}」记进许愿池
-              </button>
+              </PicnicButton>
             )}
           </div>
         </div>
@@ -870,34 +870,43 @@ export function MenuPage({
           ? `已归档里有 ${archivedMatches} 道匹配，可以切换查看或重新上架。`
           : '换个菜名、食材词试试，或者先记进许愿池。'
       return (
-        <div className="paper-block mh-empty-state">
+        <div className="mh-empty-state">
+          <div className="mm-empty-search-icon" aria-hidden="true">
+            <SearchIcon size={20} />
+          </div>
           <p className="mh-empty-title">全店 {activeDishes.length} 道在架菜里没有搜到「{trimmedQuery}」</p>
           <p className="mh-empty-desc tabular">{desc}</p>
           <div className="mh-empty-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm mh-empty-action-btn"
+            <PicnicButton
+              size="sm"
+              pill
+              className="mh-empty-action-btn"
               onClick={handleClearSearch}
             >
               清空搜索看全部
-            </button>
+            </PicnicButton>
             {chef && archivedMatches > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 onClick={handleSearchInArchived}
               >
                 看已归档命中（{archivedMatches} 道）
-              </button>
+              </PicnicButton>
             )}
-            <button
-              type="button"
-              className="btn btn-primary btn-sm mh-empty-action-btn"
+            <PicnicButton
+              variant="primary"
+              size="sm"
+              pill
+              className="mh-empty-action-btn"
               disabled={isCommandBusy(`wish:${trimmedQuery}`)}
-              onClick={() => void handleQuickWishFromSearch(query)}
+              onClick={() => {
+                void handleQuickWishFromSearch(query)
+              }}
             >
               把「{trimmedQuery.slice(0, 12)}」记进许愿池
-            </button>
+            </PicnicButton>
           </div>
         </div>
       )
@@ -911,35 +920,38 @@ export function MenuPage({
       const categoryHasAny = activeDishes.some(d => d.category.trim() === category)
 
       return (
-        <div className="paper-block mh-empty-state">
+        <div className="mh-empty-state">
           <p className="mh-empty-title">「{SEGMENT_LABELS[segment]}」下的「{category}」还没有菜品</p>
           <div className="mh-empty-actions">
             {segmentHasAny && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 onClick={handleClearCategoryKeepSegment}
               >
                 看全部{SEGMENT_LABELS[segment]}
-              </button>
+              </PicnicButton>
             )}
             {categoryHasAny && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 onClick={handleClearSegmentKeepCategory}
               >
                 在全部菜单看{category}
-              </button>
+              </PicnicButton>
             )}
             {!segmentHasAny && !categoryHasAny && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm mh-empty-action-btn"
+              <PicnicButton
+                size="sm"
+                pill
+                className="mh-empty-action-btn"
                 onClick={handleResetFilters}
               >
                 看全部菜单
-              </button>
+              </PicnicButton>
             )}
           </div>
         </div>
@@ -947,16 +959,17 @@ export function MenuPage({
     }
 
     return (
-      <div className="paper-block mh-empty-state">
+      <div className="mh-empty-state">
         <p className="mh-empty-title">「{scopeLabel}」里还没有菜品</p>
         <div className="mh-empty-actions">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm mh-empty-action-btn"
+          <PicnicButton
+            size="sm"
+            pill
+            className="mh-empty-action-btn"
             onClick={handleResetFilters}
           >
             看全部菜单
-          </button>
+          </PicnicButton>
         </div>
       </div>
     )
@@ -975,25 +988,34 @@ export function MenuPage({
     return (
       <aside className="mh-incoming-wrap" aria-label="待接点单提醒">
         <div className="mh-incoming-bar">
-          <div className="mh-incoming-copy">
-            <div className="mh-incoming-title tabular">
-              <span className="mh-incoming-dot" aria-hidden="true" />
-              <span>{submitterName}点了{daySlot} · {dishCount} 道</span>
-            </div>
-            {incomingRequestedMeals.length > 1 && (
-              <div className="mh-incoming-sub tabular">
-                共 {incomingRequestedMeals.length} 笔待接单 · 优先查看{daySlot}
+          <div className="mm-incoming-lead">
+            <span className="mm-incoming-icon" aria-hidden="true">
+              <IonIcon icon={notificationsOutline} />
+            </span>
+            <div className="mh-incoming-copy">
+              <div className="mh-incoming-title tabular">
+                <span className="mh-incoming-dot" aria-hidden="true" />
+                <span>{submitterName}点了{daySlot} · {dishCount} 道</span>
               </div>
-            )}
+              {incomingRequestedMeals.length > 1 && (
+                <div className="mh-incoming-sub tabular">
+                  共 {incomingRequestedMeals.length} 笔待接单 · 优先查看{daySlot}
+                </div>
+              )}
+            </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-compact btn-primary mh-incoming-cta"
+          <PicnicButton
+            variant="primary"
+            size="sm"
+            pill
+            className="mh-incoming-cta"
             onClick={() => handleOpenIncomingMeal(primaryMeal.id)}
           >
-            <span>去接单</span>
-            <ChevronRightIcon size={15} />
-          </button>
+            <span className="mm-btn-inner">
+              <span>去接单</span>
+              <ChevronRightIcon size={13} />
+            </span>
+          </PicnicButton>
         </div>
       </aside>
     )
@@ -1003,53 +1025,55 @@ export function MenuPage({
     if (!(chef && state && state.members.length < 2 && state.invite)) return null
     return (
       <div className="menu-invite-strip">
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-primary)' }}>
-            等待第二位入座 · 私发邀请码
+        <div className="mm-invite-copy">
+          <div className="mm-invite-head">
+            <span className="tag tag-accent">限时邀请</span>
+            <span className="mm-invite-title">等待第二位入座 · 私发邀请码</span>
           </div>
-          <div className="tabular" style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 2 }}>
-            邀请码{' '}
-            <strong className="mono" style={{ fontSize: 14, color: 'var(--accent-ink)' }}>
-              {state.invite.code}
-            </strong>{' '}
-            · {formatCountdown(state.invite.expiresAt, nowTick)}
+          <div className="mm-invite-code-row tabular">
+            <span>邀请码</span>
+            <strong className="mm-invite-code-pill">{state.invite.code}</strong>
+            <span>· {formatCountdown(state.invite.expiresAt, nowTick)}</span>
           </div>
           <div className="mh-invite-meta">24 小时内仅用一次 · 两人入座后不再显示</div>
         </div>
-        <button
-          type="button"
-          className="btn btn-compact btn-secondary"
-          onClick={() => void copyInviteText(state.invite!.code)}
+        <PicnicButton
+          size="sm"
+          pill
+          className="mm-invite-btn"
+          onClick={() => {
+            void copyInviteText(state.invite!.code)
+          }}
         >
-          <CopyIcon size={14} />
-          <span>复制微信邀请</span>
-        </button>
+          <span className="mm-btn-inner">
+            <IonIcon icon={paperPlaneOutline} style={{ fontSize: 14 }} aria-hidden="true" />
+            <span>复制微信邀请</span>
+          </span>
+        </PicnicButton>
       </div>
     )
   }
 
   function renderViewToggle() {
     return (
-      <div className="menu-view-toggle" role="group" aria-label="餐牌视图切换">
+      <div className="mm-view-toggle" role="group" aria-label="餐牌视图切换">
         <button
           type="button"
-          className={`menu-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
+          className={`mm-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
           aria-label="切换为画册视图"
           aria-pressed={viewMode === 'grid'}
-          title="画册视图"
           onClick={() => handleSetViewMode('grid')}
         >
-          <GridIcon size={16} />
+          <GridIcon size={17} />
         </button>
         <button
           type="button"
-          className={`menu-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+          className={`mm-view-btn ${viewMode === 'list' ? 'active' : ''}`}
           aria-label="切换为目录视图"
           aria-pressed={viewMode === 'list'}
-          title="目录视图"
           onClick={() => handleSetViewMode('list')}
         >
-          <ListIcon size={16} />
+          <ListIcon size={17} />
         </button>
       </div>
     )
@@ -1085,11 +1109,34 @@ export function MenuPage({
     }
   }
 
+  function renderMediaBadge(dish: Dish) {
+    if (dish.archived) {
+      return (
+        <span className="mm-media-badge-tl">
+          <span className="mm-corner-tag is-archived">已归档</span>
+        </span>
+      )
+    }
+    if (dish.signature) {
+      return (
+        <span className="mm-media-badge-tl">
+          <span className="mm-corner-tag is-signature">
+            <span className="mm-btn-inner">
+              <FlameIcon size={11} />
+              <span>招牌</span>
+            </span>
+          </span>
+        </span>
+      )
+    }
+    return null
+  }
+
   function renderGridCard(
     dish: Dish,
     options: { ratio?: '4x3' | '16x10'; editorialClass?: string } = {},
   ) {
-    const { ratio = '4x3', editorialClass = '' } = options
+    const { editorialClass = '' } = options
     const selected = selectedSet.has(dish.id)
     const fav = favSet.has(dish.id)
     const metaLines = buildCardMetaLines(dish)
@@ -1099,70 +1146,87 @@ export function MenuPage({
         key={dish.id}
         className={`dish-card ${editorialClass} ${dish.archived ? 'archived' : ''}`}
       >
+        <div className="mm-card-media-wrap">
+          <button
+            type="button"
+            className="dish-card-main"
+            style={{ width: '100%' }}
+            onClick={() => handleOpenDishItem(dish.id)}
+          >
+            <div className="ll-plate-stage">
+              <div className="ll-plate-stage-inner">
+                {dish.photo ? (
+                  <PhotoFrame
+                    photoId={dish.photo} size="thumb"
+                    alt={dish.title}
+                    ratio="1x1"
+                    cornerTag={null}
+                  />
+                ) : (
+                  <DishFallbackCard dish={dish} ratio="1x1" />
+                )}
+              </div>
+            </div>
+          </button>
+          {renderMediaBadge(dish)}
+          {fav && (
+            <span className="mm-media-fav-tr is-fav" aria-label="已收藏">
+              <HeartIcon filled size={15} />
+            </span>
+          )}
+          {!dish.archived && (
+            <button
+              type="button"
+              className={`ll-plate-fab mm-order-fab ${selected ? 'selected' : ''}`}
+              aria-label={selected ? `从今晚点单移出 ${dish.title}` : `把 ${dish.title} 点进今晚`}
+              aria-pressed={selected}
+              onClick={() => toggleTrayDish(dish.id)}
+            >
+              {selected ? <CheckIcon size={16} /> : <PlusIcon size={16} />}
+            </button>
+          )}
+        </div>
+
         <button
           type="button"
           className="dish-card-main"
           onClick={() => handleOpenDishItem(dish.id)}
         >
-          {dish.photo ? (
-            <PhotoFrame
-              photoId={dish.photo}
-              alt={dish.title}
-              ratio={ratio}
-              cornerTag={dish.archived ? '已归档' : dish.signature ? '招牌' : null}
-            />
-          ) : (
-            <DishFallbackCard dish={dish} ratio={ratio} />
-          )}
-
-          <h3 className="dish-card-title">
-            {fav && (
-              <span
-                style={{
-                  color: 'var(--accent)',
-                  marginRight: 4,
-                  verticalAlign: '-2px',
-                  display: 'inline-flex',
-                }}
-                aria-label="已收藏"
-              >
-                <HeartIcon size={13} filled />
-              </span>
-            )}
-            {dish.title}
-          </h3>
+          <div className="mm-card-body">
+            <h3 className="dish-card-title">
+              {fav && !dish.photo && (
+                <span className="mm-title-fav" aria-label="已收藏">
+                  <HeartIcon filled size={13} />
+                </span>
+              )}
+              {dish.title}
+            </h3>
+          </div>
         </button>
 
-        <div className="dish-card-foot">
-          <div className="dish-card-meta-lines tabular">
-            <span>{metaLines.primary}</span>
-            {metaLines.secondary && (
-              <span className="dish-card-meta-secondary">{metaLines.secondary}</span>
-            )}
-          </div>
+        <div className="mm-card-body" style={{ paddingTop: 0 }}>
+          <div className="dish-card-foot">
+            <div className="dish-card-meta-lines tabular">
+              <span>{metaLines.primary}</span>
+              {metaLines.secondary && (
+                <span className="dish-card-meta-secondary">{metaLines.secondary}</span>
+              )}
+            </div>
 
-          {dish.archived ? (
-            chef && (
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
+            {dish.archived && chef && (
+              <PicnicButton
+                size="xs"
+                pill
+                className="mm-restore-btn"
                 disabled={isCommandBusy(`archive:${dish.id}`)}
-                onClick={() => void handleQuickRestore(dish)}
+                onClick={() => {
+                  void handleQuickRestore(dish)
+                }}
               >
                 恢复
-              </button>
-            )
-          ) : (
-            <button
-              type="button"
-              className={`order-pill-btn ${selected ? 'selected' : ''}`}
-              aria-label={selected ? `从今晚点单移出 ${dish.title}` : `把 ${dish.title} 点进今晚`}
-              aria-pressed={selected}
-              onClick={() => toggleTrayDish(dish.id)}
-            >
-              {selected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
-            </button>
-          )}
+              </PicnicButton>
+            )}
+          </div>
         </div>
       </article>
     )
@@ -1181,36 +1245,46 @@ export function MenuPage({
     return (
       <article
         key={dish.id}
-        className={`dish-feature-card editorial-enter ${dish.archived ? 'archived' : ''}`}
+        className={`dish-feature-card ${dish.archived ? 'archived' : ''}`}
       >
         <button
           type="button"
           className="dish-feature-media"
           onClick={() => handleOpenDishItem(dish.id)}
         >
-          {dish.photo ? (
-            <PhotoFrame
-              photoId={dish.photo}
-              alt={dish.title}
-              ratio="4x3"
-              cornerTag={dish.archived ? '已归档' : dish.signature ? '招牌' : null}
-            />
-          ) : (
-            <DishFallbackCard dish={dish} ratio="16x10" />
-          )}
+          <div className="mm-card-media-wrap">
+            {dish.photo ? (
+              <>
+                <PhotoFrame
+                  photoId={dish.photo} size="thumb"
+                  alt={dish.title}
+                  ratio="4x3"
+                  cornerTag={null}
+                />
+                {renderMediaBadge(dish)}
+                {fav && (
+                  <span className="mm-media-fav-tr is-fav" aria-label="已收藏">
+                    <HeartIcon filled size={15} />
+                  </span>
+                )}
+              </>
+            ) : (
+              <DishFallbackCard dish={dish} ratio="16x10" />
+            )}
+          </div>
         </button>
 
         <div className="dish-feature-body">
           <div className="dish-feature-head">
             <button
               type="button"
-              style={{ textAlign: 'left', flex: 1, minWidth: 0 }}
+              style={{ textAlign: 'left', flex: 1, minWidth: 0, border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }}
               onClick={() => handleOpenDishItem(dish.id)}
             >
               <h2 className="dish-feature-title">
-                {fav && (
-                  <span style={{ color: 'var(--accent)', display: 'inline-flex' }} aria-label="已收藏">
-                    <HeartIcon size={15} filled />
+                {fav && !dish.photo && (
+                  <span className="mm-title-fav" aria-label="已收藏">
+                    <HeartIcon filled size={14} />
                   </span>
                 )}
                 <span>{dish.title}</span>
@@ -1224,37 +1298,45 @@ export function MenuPage({
           {noteLine && <p className="dish-feature-note">{noteLine}</p>}
 
           <div className="dish-feature-actions">
-            <button
-              type="button"
-              className="btn btn-ghost btn-compact"
-              style={{ paddingLeft: 2 }}
+            <PicnicButton
+              variant="ghost"
+              size="sm"
+              className="mm-feature-detail-btn"
               onClick={() => handleOpenDishItem(dish.id)}
             >
-              <span>{dish.steps.length > 0 ? '看做法' : '看详情'}</span>
-              <ChevronRightIcon size={15} />
-            </button>
+              <span className="mm-btn-inner">
+                <span>{dish.steps.length > 0 ? '看做法' : '看详情'}</span>
+                <ChevronRightIcon size={14} />
+              </span>
+            </PicnicButton>
 
             {dish.archived ? (
               chef && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
+                <PicnicButton
+                  size="sm"
+                  pill
                   disabled={isCommandBusy(`archive:${dish.id}`)}
-                  onClick={() => void handleQuickRestore(dish)}
+                  onClick={() => {
+                    void handleQuickRestore(dish)
+                  }}
                 >
                   恢复上架
-                </button>
+                </PicnicButton>
               )
             ) : (
-              <button
-                type="button"
-                className={`btn btn-sm ${selected ? 'btn-olive' : 'btn-primary'}`}
+              <PicnicButton
+                variant={selected ? 'olive' : 'primary'}
+                size="sm"
+                pill
+                className="mm-feature-order-btn"
                 aria-pressed={selected}
                 onClick={() => toggleTrayDish(dish.id)}
               >
-                {selected ? <CheckIcon size={16} /> : <PlusIcon size={16} />}
-                <span>{selected ? '已在今晚' : '点进今晚'}</span>
-              </button>
+                <span className="mm-btn-inner">
+                  {selected ? <CheckIcon size={15} /> : <PlusIcon size={15} />}
+                  <span>{selected ? '已在今晚' : '点进今晚'}</span>
+                </span>
+              </PicnicButton>
             )}
           </div>
         </div>
@@ -1262,52 +1344,70 @@ export function MenuPage({
     )
   }
 
+  const heroDish = useMemo(() => {
+    if (activeDishes.length === 0) return null
+    return (
+      activeDishes.find(d => d.signature && d.photo) ??
+      activeDishes.find(d => d.signature) ??
+      activeDishes.find(d => d.photo) ??
+      activeDishes[0]
+    )
+  }, [activeDishes])
+  const showPicnicHeroStage =
+    !isPureEmpty &&
+    !isSearching &&
+    segment === 'all' &&
+    category === '全部' &&
+    displayedDishes.length >= 2 &&
+    heroDish !== null
+
   return (
-    <div>
-      {/* 顶部餐厅门面招牌（移动端随页面滚动，避免 320 窄屏挤折及双固定遮挡） */}
-      <header className="menu-masthead-shell">
-        <div className="menu-masthead-top">
-          <div className="menu-masthead-brand">
-            <LanlanSeal name={state.name} size={28} />
-            <h1 className="menu-brand-title">{state.name}</h1>
+    <div className={`mm-page${showPicnicHeroStage ? ' picnic-home' : ''}${searchOpen || isEarlyMenu ? ' tools-open' : ''}`}>
+      {/* 顶部餐厅门面招牌（Plan C 双人俱乐部） */}
+      <header className="mm-masthead">
+        <div className="mm-masthead-top">
+          <div className="mm-masthead-brand">
+            <LanlanSeal name={state.name} size={36} />
+            <div style={{ minWidth: 0 }}>
+              <h1 className="mm-brand-title">{state.name}</h1>
+              <span className="mm-masthead-hours">
+                <span className={`mm-hours-dot ${hoursInfo.closed ? 'closed' : ''}`} />
+                <span>{hoursInfo.text}</span>
+              </span>
+            </div>
           </div>
 
-          <span className="menu-masthead-hours">
-            <span className={`hours-dot ${hoursInfo.closed ? 'closed' : ''}`} />
-            <span>{hoursInfo.text}</span>
-          </span>
-
-          {!isPureEmpty && !isEarlyMenu && activeDishes.length > 0 && (
-            <div className="menu-masthead-ai">
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
-                onClick={() => setAiRecommendOpen(true)}
-              >
-                <SparkleIcon size={15} />
-                <span>配一桌</span>
+          <div className="mm-masthead-primary">
+            {showPicnicHeroStage && !isEarlyMenu && (
+              <button type="button" className="mm-find" aria-label="搜索与筛选" aria-expanded={searchOpen}
+                onClick={() => {
+                  shouldFocusSearchRef.current = !searchOpen
+                  applyUserViewChange(prev => ({ ...prev, searchOpen: !prev.searchOpen }))
+                }}>
+                <SearchIcon size={21} />
               </button>
-            </div>
-          )}
-
-          <div className="menu-masthead-primary">
+            )}
             {chef && !isPureEmpty && (
-              <button
-                type="button"
-                className="btn btn-compact btn-primary"
+              <PicnicButton
+                variant="primary"
+                size="sm"
+                pill
+                className="mm-add-dish-btn"
                 onClick={() => setDishEditor({ mode: 'create', initialTab: 'manual' })}
               >
-                <PlusIcon size={15} />
-                <span>录菜</span>
-              </button>
+                <span className="mm-btn-inner">
+                  <PlusIcon size={15} />
+                  <span>录菜</span>
+                </span>
+              </PicnicButton>
             )}
             <button
               type="button"
-              className="icon-btn"
+              className="btn mm-settings-btn"
               aria-label="小馆设置"
               onClick={handleOpenSettingsPage}
             >
-              <SettingsIcon size={19} />
+              <SettingsIcon size={18} />
             </button>
           </div>
         </div>
@@ -1315,33 +1415,131 @@ export function MenuPage({
 
       {renderIncomingRequestedBanner()}
 
-      {/* 检索槽 + 画册/目录切换（0 菜时不出现，1-3 菜时默认收进下方轻量条；吸顶仅保留这一条） */}
+      {showPicnicHeroStage && heroDish && (
+        <section className="mm-body-section picnic-table" aria-label="今日推荐主舞台">
+          <div className="mm-hero-greeting">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#bf372f" d="M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3z" />
+            </svg>
+            <h2 className="mm-hero-greeting-title">今晚吃什么？</h2>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#bf372f" d="M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3z" />
+            </svg>
+          </div>
+
+          <div className="ll-hero-stage">
+            <div className="ll-hero-stage-art">
+              <img src={heroPicnicStageUrl} alt="" aria-hidden="true" />
+              <img
+                src={heroPicnicStageUrl}
+                alt=""
+                aria-hidden="true"
+                width={640}
+                height={320}
+              />
+            </div>
+
+            <div className="ll-hero-stage-center">
+              <div className="ll-hero-dish-plate-wrap">
+                <div
+                  className="ll-hero-dish-plate"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`查看推荐菜 ${heroDish.title}`}
+                  onClick={() => handleOpenDishItem(heroDish.id)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      handleOpenDishItem(heroDish.id)
+                    }
+                  }}
+                >
+                  <div className="ll-hero-dish-plate-inner">
+                    {heroDish.photo ? (
+                      <PhotoFrame photoId={heroDish.photo} size="thumb" alt={heroDish.title} ratio="1x1" priority />
+                    ) : (
+                      <DishFallbackCard dish={heroDish} ratio="1x1" />
+                    )}
+                  </div>
+                </div>
+                {!heroDish.archived && (
+                  <button
+                    type="button"
+                    className={`ll-plate-fab mm-order-fab ${selectedSet.has(heroDish.id) ? 'selected' : ''}`}
+                    aria-label={selectedSet.has(heroDish.id) ? `从今晚点单移出 ${heroDish.title}` : `把 ${heroDish.title} 点进今晚`}
+                    aria-pressed={selectedSet.has(heroDish.id)}
+                    onClick={() => toggleTrayDish(heroDish.id)}
+                  >
+                    {selectedSet.has(heroDish.id) ? <CheckIcon size={16} /> : <PlusIcon size={16} />}
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="ll-hero-ribbon-banner"
+                onClick={() => handleOpenDishItem(heroDish.id)}
+              >
+                <div className="ll-hero-ribbon-title">{heroDish.title}</div>
+                <div className="ll-hero-ribbon-sub tabular">
+                  {['今日推荐', heroDish.minutes ? `${heroDish.minutes}分钟` : heroDish.category.trim() || null]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              </button>
+            </div>
+
+            <div className="ll-hero-quick-actions">
+              <button
+                type="button"
+                className="ll-hero-quick-pill"
+                onClick={() => setAiRecommendOpen(true)}
+              >
+                <FlameIcon size={15} />
+                <span>配一桌</span>
+              </button>
+              <button
+                type="button"
+                className="ll-hero-quick-pill"
+                onClick={handleOpenWishesPage}
+              >
+                <HeartIcon filled size={15} />
+                <span>许愿</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 检索槽 + 画册/目录切换 */}
       {showFullSearchBar && (
-        <div className="menu-sticky-search">
-          <div className="menu-search-row">
-            <div className="menu-search-box">
-              <span className="menu-search-icon">
-                <SearchIcon size={15} />
+        <div className="mm-sticky-search">
+          <div
+            className={`mm-search-row ${isEarlyMenu ? 'has-early-ai' : ''}`}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                handleClearSearch()
+              }
+            }}
+          >
+            <div className="ll-search-wrap">
+              <span className="ll-search-icon" aria-hidden="true">
+                <SearchIcon size={16} />
               </span>
               <input
-                ref={searchInputRef}
+                ref={searchBarRef}
                 type="search"
+                className="ll-search-input"
                 aria-label="搜索菜名、食材或做菜心得"
-                className={`menu-search-input ${query || isEarlyMenu ? 'has-value' : ''}`}
                 placeholder="搜菜名、食材或笔记"
                 value={query}
                 onChange={e => handleQueryChange(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Escape') {
-                    handleClearSearch()
-                  }
-                }}
               />
-              {(query || (isEarlyMenu && searchOpen)) && (
+              {query && (
                 <button
                   type="button"
-                  className="menu-search-clear"
-                  aria-label={query ? '清除搜索' : '收起搜索'}
+                  className="ll-search-clear"
+                  aria-label="清空搜索"
                   onClick={handleClearSearch}
                 >
                   <CloseIcon size={15} />
@@ -1349,15 +1547,24 @@ export function MenuPage({
               )}
             </div>
 
-            {isEarlyMenu && (
-              <button
-                type="button"
-                className="btn btn-compact btn-secondary"
+            {isEarlyMenu && searchOpen && !query && (
+              <PicnicButton size="sm" variant="ghost" onClick={handleClearSearch}>
+                收起
+              </PicnicButton>
+            )}
+
+            {!showPicnicHeroStage && activeDishes.length > 0 && (
+              <PicnicButton
+                size="sm"
+                pill
+                className="mm-ai-pill-btn"
                 onClick={() => setAiRecommendOpen(true)}
               >
-                <SparkleIcon size={14} />
-                <span>配一桌</span>
-              </button>
+                <span className="mm-btn-inner">
+                  <FlameIcon size={13} />
+                  <span>配一桌</span>
+                </span>
+              </PicnicButton>
             )}
 
             {renderViewToggle()}
@@ -1368,38 +1575,37 @@ export function MenuPage({
       {/* 非空态下：早期 1-3 道菜使用轻巧单行条，4+ 道菜使用完整分段和分类条 */}
       {state.dishes.length > 0 && !isPureEmpty && (
         isEarlyMenu && !showFullSearchBar ? (
-          <div className="menu-compact-bar">
-            <div className="menu-compact-tabs" role="tablist" aria-label="菜单分组">
-              {compactTabs.map(tab => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={segment === tab.key}
-                  className={`tab-underline-item ${segment === tab.key ? 'active' : ''}`}
-                  onClick={() => handleSelectSegment(tab.key)}
-                >
-                  <span>{tab.label}</span>
-                  {renderTabCount(tab.count)}
-                </button>
-              ))}
-            </div>
+          <div className="mm-compact-bar">
+            <PicnicTabs
+              items={compactTabs.map(tab => ({
+                key: tab.key,
+                label: tab.label,
+                badge: tab.count,
+                badgeClassName: isSearching
+                  ? tab.count && tab.count > 0
+                    ? 'mh-tab-count-search'
+                    : 'mh-tab-count-zero'
+                  : '',
+              }))}
+              activeKey={segment}
+              onChange={key => handleSelectSegment(key)}
+              layoutId="menu-compact-tab"
+              ariaLabel="菜单分组"
+            />
 
-            <div className="menu-compact-tools">
+            <div className="mm-compact-tools">
               <button
                 type="button"
-                className="menu-tool-icon"
+                className="btn mm-compact-tool-btn"
                 aria-label="帮我配一桌"
-                title="配一桌"
                 onClick={() => setAiRecommendOpen(true)}
               >
-                <SparkleIcon size={17} />
+                <FlameIcon size={16} />
               </button>
               <button
                 type="button"
-                className="menu-tool-icon"
+                className="btn mm-compact-tool-btn"
                 aria-label="展开搜索"
-                title="搜索菜单"
                 onClick={() => {
                   shouldFocusSearchRef.current = true
                   applyUserViewChange(prev => ({ ...prev, searchOpen: true }))
@@ -1409,10 +1615,9 @@ export function MenuPage({
               </button>
               <button
                 type="button"
-                className="menu-tool-icon"
+                className="btn mm-compact-tool-btn"
                 aria-label={viewMode === 'grid' ? '切换为目录视图' : '切换为画册视图'}
                 aria-pressed={viewMode === 'list'}
-                title={viewMode === 'grid' ? '目录视图' : '画册视图'}
                 onClick={() => handleSetViewMode(viewMode === 'grid' ? 'list' : 'grid')}
               >
                 {viewMode === 'grid' ? <ListIcon size={17} /> : <GridIcon size={17} />}
@@ -1421,30 +1626,33 @@ export function MenuPage({
           </div>
         ) : (
           <>
-            <div className="tab-underline-bar" role="tablist" aria-label="菜单分组">
-              {segmentTabs.map(tab => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={segment === tab.key}
-                  className={`tab-underline-item ${segment === tab.key ? 'active' : ''}`}
-                  onClick={() => handleSelectSegment(tab.key)}
-                >
-                  <span>{tab.label}</span>
-                  {renderTabCount(tab.count)}
-                </button>
-              ))}
+            <div className="mm-tabs-shell">
+              <PicnicTabs
+                items={segmentTabs.map(tab => ({
+                  key: tab.key,
+                  label: tab.label,
+                  badge: tab.count,
+                  badgeClassName: isSearching
+                    ? tab.count && tab.count > 0
+                      ? 'mh-tab-count-search'
+                      : 'mh-tab-count-zero'
+                    : '',
+                }))}
+                activeKey={segment}
+                onChange={key => handleSelectSegment(key)}
+                layoutId="menu-segment-tab"
+                ariaLabel="菜单分组"
+              />
             </div>
 
             {segment !== 'archived' && categories.length > 2 && (
-              <div className="menu-cat-index" aria-label="菜品分类">
+              <div className="mm-cat-strip" aria-label="菜品分类">
                 {categories.map(cat => (
                   <button
                     key={cat}
                     type="button"
                     aria-pressed={category === cat}
-                    className={`cat-chip ${category === cat ? 'active' : ''}`}
+                    className={`mm-cat-btn ${category === cat ? 'active' : ''}`}
                     onClick={() => handleSelectCategory(cat)}
                   >
                     {cat}
@@ -1460,43 +1668,46 @@ export function MenuPage({
 
       {/* 邀请条：有菜时放在菜单顶部，空态时放在开张餐牌页下方 */}
       {!isPureEmpty && chef && state.members.length < 2 && state.invite && (
-        <div className="page-section" style={{ paddingBottom: 0 }}>
-          {renderInviteStrip()}
-        </div>
+        <div className="mm-invite-wrap">{renderInviteStrip()}</div>
       )}
 
       {/* 菜品展示主体 */}
-      <section className="page-section" style={{ paddingTop: isPureEmpty ? 16 : 12 }}>
+      <section className={`mm-body-section ${isPureEmpty ? 'is-empty' : ''}`}>
         {isPureEmpty ? (
-          /* 真实空菜单态：开张餐牌扉页 */
-          <div className="editorial-enter">
-            <div className="menu-empty-folio">
-              <div className="menu-empty-frame" aria-hidden="true" />
-              <div className="menu-empty-eyebrow">{archivedDishes.length ? '私人餐牌' : '今日开张 · 私人餐牌'}</div>
+          /* 真实空菜单态：开张餐牌扉页（Trip 9-1 篮子） */
+          <div>
+            <div className="mm-empty-hero">
+              <div className="mm-empty-medallion" aria-hidden="true">
+                <EmptyMenuIllustration size={156} />
+              </div>
+              <span className="mm-empty-eyebrow-tag">
+                {archivedDishes.length ? '私人餐牌' : '今日开张 · 私人餐牌'}
+              </span>
 
-              <EmptyMenuIllustration role={chef ? 'chef' : 'taster'} />
-
-              <h2 className="menu-empty-title">
-                {archivedDishes.length ? '今天的餐牌还是空的' :
-                  chef ? `${state.name}刚挂牌，写下第一道菜` : `${state.name}刚刚挂牌`}
-              </h2>
-              <p className="menu-empty-desc">
+              <h2 className="mm-empty-hero-title">
                 {archivedDishes.length
-                  ? chef ? '可以把以前做过的菜重新上架，也可以添一道新菜。' : '有想吃的菜，可以先告诉主厨。'
+                  ? '今天的餐牌还是空的'
                   : chef
-                  ? '只写菜名就能先上架，照片、用料和做法以后做饭时随时补。'
-                  : '主厨正在准备第一批拿手菜。今晚嘴馋什么，先去留个愿望吧。'}
+                    ? `${state.name}刚挂牌，写下第一道菜`
+                    : `${state.name}刚刚挂牌`}
+              </h2>
+              <p className="mm-empty-hero-desc">
+                {archivedDishes.length
+                  ? chef
+                    ? '可以把以前做过的菜重新上架，也可以添一道新菜。'
+                    : '有想吃的菜，可以先告诉主厨。'
+                  : chef
+                    ? '只写菜名就能先上架，照片、用料和做法以后做饭时随时补。'
+                    : '主厨正在准备第一批拿手菜。今晚嘴馋什么，先去留个愿望吧。'}
               </p>
 
-              <EditorialDivider compact />
-
-              <div className="menu-empty-actions">
+              <div className="mm-empty-hero-actions">
                 {chef ? (
                   <>
                     {archivedDishes.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-block"
+                      <PicnicButton
+                        block
+                        pill
                         onClick={() => {
                           applyUserViewChange(
                             prev => ({
@@ -1513,45 +1724,53 @@ export function MenuPage({
                         }}
                       >
                         查看已归档的 {archivedDishes.length} 道菜
-                      </button>
+                      </PicnicButton>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-block"
+                    <PicnicButton
+                      variant="primary"
+                      block
+                      pill
                       onClick={() => setDishEditor({ mode: 'create', initialTab: 'manual' })}
                     >
-                      <PlusIcon size={17} />
-                      <span>{archivedDishes.length ? '添一道新菜' : '录下第一道菜'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-block"
+                      <span className="mm-btn-inner">
+                        <PlusIcon size={16} />
+                        <span>{archivedDishes.length ? '添一道新菜' : '录下第一道菜'}</span>
+                      </span>
+                    </PicnicButton>
+                    <PicnicButton
+                      block
+                      pill
                       onClick={() => setDishEditor({ mode: 'create', initialTab: 'ai' })}
                     >
-                      <SparkleIcon size={16} />
-                      <span>AI 整理已有菜谱</span>
-                    </button>
+                      <span className="mm-btn-inner">
+                        <FlameIcon size={15} />
+                        <span>AI 整理已有菜谱</span>
+                      </span>
+                    </PicnicButton>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-block"
+                  <PicnicButton
+                    variant="primary"
+                    block
+                    pill
                     onClick={handleOpenWishesPage}
                   >
-                    <span>先许个今晚想吃的愿</span>
-                  </button>
+                    先许个今晚想吃的愿
+                  </PicnicButton>
                 )}
               </div>
 
-              <div className="menu-empty-colophon tabular">
+              <div className="mm-empty-hero-colophon tabular">
                 <span>{hoursInfo.text}</span>
                 {state.members.length > 0 && (
-                  <span>在席：{state.members.map(m => m.name).join(' · ')}</span>
+                  <span> · 在席：{state.members.map(m => m.name).join(' · ')}</span>
                 )}
               </div>
             </div>
 
-            {renderInviteStrip()}
+            {chef && state.members.length < 2 && state.invite && (
+              <div style={{ marginTop: 12 }}>{renderInviteStrip()}</div>
+            )}
           </div>
         ) : filteredDishes.length === 0 ? (
           renderFilteredEmptyState()
@@ -1559,13 +1778,11 @@ export function MenuPage({
           displayedDishes.length === 1 && !query.trim() && segment !== 'archived' ? (
             renderSingleFeatureCard(displayedDishes[0])
           ) : displayedDishes.length === 2 && !query.trim() && segment !== 'archived' ? (
-            <div className="dish-editorial-duo editorial-enter">
-              {displayedDishes.map(dish =>
-                renderGridCard(dish, { ratio: '16x10', editorialClass: 'dish-editorial-card' }),
-              )}
+            <div className="dish-editorial-duo">
+              {displayedDishes.map(dish => renderGridCard(dish, { ratio: '16x10' }))}
             </div>
           ) : displayedDishes.length === 3 && !query.trim() && segment !== 'archived' ? (
-            <div className="dish-editorial-trio editorial-enter">
+            <div className="dish-editorial-trio">
               {displayedDishes.map((dish, idx) =>
                 renderGridCard(dish, {
                   ratio: idx === 0 ? '16x10' : '4x3',
@@ -1575,12 +1792,15 @@ export function MenuPage({
             </div>
           ) : (
             <div className="dish-grid">
-              {displayedDishes.map(dish => renderGridCard(dish))}
+              {/* Keep the cover dish accessible without repeating it in the first pair. */}
+              {displayedDishes.filter(dish => !showPicnicHeroStage || dish !== heroDish).map(dish => renderGridCard(dish))}
+              {showPicnicHeroStage && heroDish && displayedDishes.includes(heroDish) && renderGridCard(heroDish)}
             </div>
           )
         ) : (
-          /* 单列目录视图（专为多道菜快速浏览点单设计） */
-          <div className="dish-list">
+          /* 单列目录视图（专为多道菜快速浏览点单设计，Trip 2-2） */
+          <div className={category === '主食' ? 'dish-list staple-index' : 'dish-list'}>
+            {category === '主食' && <h2 className="staple-title">主食分类图鉴</h2>}
             {displayedDishes.map(dish => {
               const selected = selectedSet.has(dish.id)
               const stats = dishStats.get(dish.id)
@@ -1594,18 +1814,11 @@ export function MenuPage({
               ].filter(Boolean)
 
               return (
-                <div key={dish.id} className="dish-list-row">
+                <div key={dish.id} className={`dish-list-row ${dish.archived ? 'archived' : ''}`}>
                   <button
                     type="button"
+                    className="mm-list-row-main"
                     onClick={() => handleOpenDishItem(dish.id)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      flex: 1,
-                      minWidth: 0,
-                      textAlign: 'left',
-                    }}
                   >
                     <div className="dish-list-thumb">
                       {dish.photo ? (
@@ -1615,24 +1828,14 @@ export function MenuPage({
                       )}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 15,
-                          fontWeight: 600,
-                          color: 'var(--ink-primary)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
-                      >
+                      <div className="mm-list-title-row">
                         {fav && (
-                          <span style={{ color: 'var(--accent)', display: 'inline-flex' }}>
-                            <HeartIcon size={13} filled />
+                          <span className="mm-title-fav" style={{ marginRight: 0 }} aria-label="已收藏">
+                            <HeartIcon filled size={13} />
                           </span>
                         )}
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {dish.title}
-                        </span>
+                        <span className="mm-list-title-text">{dish.title}</span>
+                        {dish.signature && <span className="mm-list-sig-tag">招牌</span>}
                       </div>
                       <div className="dish-list-sub tabular">
                         {subParts.join(' · ')}
@@ -1642,24 +1845,27 @@ export function MenuPage({
 
                   {dish.archived ? (
                     chef && (
-                      <button
-                        type="button"
-                        className="btn btn-compact btn-secondary"
+                      <PicnicButton
+                        size="xs"
+                        pill
+                        className="mm-restore-btn"
                         disabled={isCommandBusy(`archive:${dish.id}`)}
-                        onClick={() => void handleQuickRestore(dish)}
+                        onClick={() => {
+                          void handleQuickRestore(dish)
+                        }}
                       >
                         恢复
-                      </button>
+                      </PicnicButton>
                     )
                   ) : (
                     <button
                       type="button"
-                      className={`order-pill-btn ${selected ? 'selected' : ''}`}
+                      className={`mm-order-fab ${selected ? 'selected' : ''}`}
                       aria-label={selected ? `从今晚点单移出 ${dish.title}` : `把 ${dish.title} 点进今晚`}
                       aria-pressed={selected}
                       onClick={() => toggleTrayDish(dish.id)}
                     >
-                      {selected ? <CheckIcon size={17} /> : <PlusIcon size={17} />}
+                      {selected ? <CheckIcon size={16} /> : <PlusIcon size={16} />}
                     </button>
                   )}
                 </div>
@@ -1669,39 +1875,45 @@ export function MenuPage({
         )}
 
         {isEarlyMenu && !query.trim() && segment === 'all' && (
-          <div className="menu-early-footer tabular">
+          <div className="mm-early-footer tabular">
             <span>共收录 {activeDishes.length} 道拿手菜</span>
             {chef ? (
-              <button
-                type="button"
-                className="btn btn-compact btn-ghost"
+              <PicnicButton
+                variant="ghost"
+                size="sm"
+                className="mm-early-footer-btn"
                 onClick={() => setDishEditor({ mode: 'create', initialTab: 'manual' })}
               >
-                <PlusIcon size={14} />
-                <span>再记一道</span>
-              </button>
+                <span className="mm-btn-inner">
+                  <PlusIcon size={14} />
+                  <span>再记一道</span>
+                </span>
+              </PicnicButton>
             ) : (
-              <button
-                type="button"
-                className="btn btn-compact btn-ghost"
+              <PicnicButton
+                variant="ghost"
+                size="sm"
+                className="mm-early-footer-btn"
                 onClick={handleOpenWishesPage}
               >
-                <span>去许愿池点新菜</span>
-                <ChevronRightIcon size={14} />
-              </button>
+                <span className="mm-btn-inner">
+                  <span>去许愿池点新菜</span>
+                  <ChevronRightIcon size={13} />
+                </span>
+              </PicnicButton>
             )}
           </div>
         )}
 
         {hasMore && (
-          <div style={{ marginTop: 18, textAlign: 'center' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
+          <div className="mm-load-more">
+            <PicnicButton
+              pill
+              className="mm-load-more-btn"
               onClick={handleLoadMore}
             >
               继续展开更多（剩余 {filteredDishes.length - visibleLimit} 道）
-            </button>
+            </PicnicButton>
           </div>
         )}
       </section>

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
+import { PicnicButton, PicnicTabs } from '../components/PicnicUI'
 import { formatShortChinaDate } from '../lib/date'
 import { getMemberName, isChef } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
@@ -106,16 +108,12 @@ export function WishesPage({ onOpenDish }: Props) {
         <div className="topbar-row">
           <h1 className="topbar-title">许愿与学会</h1>
           <div className="topbar-actions">
-            <button
-              type="button"
-              className="btn btn-compact btn-secondary"
-              onClick={() => setPantryOpen(true)}
-            >
+            <PicnicButton size="sm" onClick={() => setPantryOpen(true)}>
               家里食材({state.pantry.length})
-            </button>
-            <button
-              type="button"
-              className="btn btn-compact btn-primary"
+            </PicnicButton>
+            <PicnicButton
+              variant="primary"
+              size="sm"
               onClick={() => {
                 setError(null)
                 setWishOpen(true)
@@ -123,32 +121,25 @@ export function WishesPage({ onOpenDish }: Props) {
             >
               <PlusIcon size={15} />
               <span>许个愿</span>
-            </button>
+            </PicnicButton>
           </div>
         </div>
       </header>
 
-      <div className="tab-underline-bar" role="tablist" aria-label="许愿状态">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'pending'}
-          className={`tab-underline-item ${tab === 'pending' ? 'active' : ''}`}
-          onClick={() => setTab('pending')}
-        >
-          <span>想吃清单</span>
-          <span className="tab-count">{pendingWishes.length}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'unlocked'}
-          className={`tab-underline-item ${tab === 'unlocked' ? 'active' : ''}`}
-          onClick={() => setTab('unlocked')}
-        >
-          <span>已学会解锁</span>
-          <span className="tab-count">{unlockedWishes.length}</span>
-        </button>
+      <div className="page-section" style={{ paddingBottom: 0 }}>
+        <div className="ll-twin-banner" style={{ marginBottom: 12 }}>
+          <img src={twinBowlsBannerUrl} alt="" aria-hidden="true" width={460} height={112} />
+        </div>
+        <PicnicTabs
+          items={[
+            { key: 'pending' as const, label: '想吃清单', badge: pendingWishes.length },
+            { key: 'unlocked' as const, label: '已学会解锁', badge: unlockedWishes.length },
+          ]}
+          activeKey={tab}
+          onChange={key => setTab(key)}
+          layoutId="wishes-tab"
+          ariaLabel="许愿状态"
+        />
       </div>
 
       <section className="page-section">
@@ -161,14 +152,10 @@ export function WishesPage({ onOpenDish }: Props) {
               <p style={{ margin: '0 0 16px', fontSize: 14, color: 'var(--ink-secondary)' }}>
                 在外吃到惊艳的菜、或者忽然馋某个味道时，随时记在这里让主厨去学。
               </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setWishOpen(true)}
-              >
+              <PicnicButton variant="primary" onClick={() => setWishOpen(true)}>
                 <PlusIcon size={16} />
                 <span>{unlockedWishes.length ? '再许一个愿' : '许第一个愿'}</span>
-              </button>
+              </PicnicButton>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -191,9 +178,8 @@ export function WishesPage({ onOpenDish }: Props) {
 
                   {chef ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
+                      <PicnicButton
+                        size="sm"
                         onClick={() =>
                           setDishEditor({
                             mode: 'create',
@@ -206,10 +192,10 @@ export function WishesPage({ onOpenDish }: Props) {
                       >
                         <SparkleIcon size={15} />
                         <span>AI 学习整理</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
+                      </PicnicButton>
+                      <PicnicButton
+                        variant="primary"
+                        size="sm"
                         onClick={() =>
                           setDishEditor({
                             mode: 'create',
@@ -221,7 +207,7 @@ export function WishesPage({ onOpenDish }: Props) {
                         }
                       >
                         <span>学会了 · 上架解锁</span>
-                      </button>
+                      </PicnicButton>
                     </div>
                   ) : (
                     <div style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-tertiary)' }}>
@@ -301,22 +287,16 @@ export function WishesPage({ onOpenDish }: Props) {
         subtitle="写下菜名就行，也可以附上做法来源或馋的理由"
         footer={
           <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={wishBusy}
-              onClick={() => setWishOpen(false)}
-            >
+            <PicnicButton disabled={wishBusy} onClick={() => setWishOpen(false)}>
               取消
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
+            </PicnicButton>
+            <PicnicButton
+              variant="primary"
               disabled={wishBusy}
               onClick={e => void handleAddWish(e)}
             >
               {wishBusy ? '提交中…' : '记进许愿池'}
-            </button>
+            </PicnicButton>
           </>
         }
       >
@@ -328,7 +308,7 @@ export function WishesPage({ onOpenDish }: Props) {
             </label>
             <input
               id="wish-title-input"
-              className="input"
+              className="input-box"
               type="text"
               maxLength={60}
               placeholder="例如：油焖春笋、泰式罗勒肉末"
@@ -363,31 +343,30 @@ export function WishesPage({ onOpenDish }: Props) {
                         </div>
                       </div>
                       <div className="df-wish-match-actions">
-                        <button
-                          type="button"
-                          className="btn btn-compact btn-secondary"
+                        <PicnicButton
+                          size="sm"
                           onClick={() => {
                             setWishOpen(false)
                             onOpenDish(dish.id)
                           }}
                         >
                           去看菜
-                        </button>
+                        </PicnicButton>
                         {inTray ? (
-                          <button
-                            type="button"
-                            className="btn btn-compact btn-primary"
+                          <PicnicButton
+                            variant="primary"
+                            size="sm"
                             onClick={() => {
                               setWishOpen(false)
                               setOrderSheetOpen(true)
                             }}
                           >
                             已加点单 · 去递单
-                          </button>
+                          </PicnicButton>
                         ) : (
-                          <button
-                            type="button"
-                            className="btn btn-compact btn-secondary df-wish-order-btn"
+                          <PicnicButton
+                            size="sm"
+                            className="df-wish-order-btn"
                             onClick={() => {
                               if (tray.dishIds.length >= 30) {
                                 pushToast({ kind: 'info', text: '本桌已选满 30 道菜，先去托盘删几道吧' })
@@ -398,7 +377,7 @@ export function WishesPage({ onOpenDish }: Props) {
                             }}
                           >
                             加入点单
-                          </button>
+                          </PicnicButton>
                         )}
                       </div>
                     </div>
@@ -417,7 +396,7 @@ export function WishesPage({ onOpenDish }: Props) {
             </label>
             <textarea
               id="wish-note-input"
-              className="textarea"
+              className="textarea-box"
               rows={3}
               maxLength={500}
               placeholder="例如：上周在巷口小馆吃到的，甜咸带一点点焦香…"

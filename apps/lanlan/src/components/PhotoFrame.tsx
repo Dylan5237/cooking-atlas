@@ -1,3 +1,4 @@
+import { PicnicButton } from './PicnicUI'
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { photoUrl } from '../lib/api'
 import '../styles/photo-frame.css'
@@ -134,13 +135,13 @@ export function PhotoFrame({
                   (embedded ? (
                     <span className="photo-state-hint">点开详情后可重试</span>
                   ) : (
-                    <button
-                      type="button"
-                      className="btn btn-compact btn-secondary photo-state-retry"
+                    <PicnicButton
+                      size="sm"
+                      className="photo-state-retry"
                       onClick={handleRetry}
                     >
                       重新加载
-                    </button>
+                    </PicnicButton>
                   ))}
               </>
             )}
@@ -170,13 +171,13 @@ export function PhotoFrame({
               {embedded ? (
                 <span className="photo-state-hint">点开详情后可重试</span>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-compact btn-secondary photo-state-retry"
+                <PicnicButton
+                  size="sm"
+                  className="photo-state-retry"
                   onClick={handleRetry}
                 >
                   重试
-                </button>
+                </PicnicButton>
               )}
             </>
           )}
@@ -187,6 +188,7 @@ export function PhotoFrame({
           ref={imgRef}
           src={src}
           alt={alt}
+          fetchPriority={priority ? 'high' : 'auto'}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
           style={{ opacity: status === 'loaded' ? 1 : 0 }}

@@ -1,3 +1,4 @@
+import { PicnicButton } from './PicnicUI'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ApiError, photoUrl, uploadPhoto } from '../lib/api'
 import { CameraIcon, RefreshIcon, TrashIcon } from './Icons'
@@ -170,24 +171,23 @@ export function PhotoUploader({
             )}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-compact btn-secondary"
+            <PicnicButton
+              size="sm"
               disabled={uploading}
               onClick={() => inputRef.current?.click()}
             >
               <CameraIcon size={15} />
               <span>换一张</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-compact btn-ghost"
+            </PicnicButton>
+            <PicnicButton
+              variant="ghost"
+              size="sm"
               disabled={uploading}
               onClick={handleClear}
             >
               <TrashIcon size={15} />
               <span>移除图片</span>
-            </button>
+            </PicnicButton>
           </div>
         </div>
       ) : (
@@ -230,15 +230,14 @@ export function PhotoUploader({
         >
           <span>{value ? `${error}（原照片仍保留）` : error}</span>
           {lastFile && (
-            <button
-              type="button"
-              className="btn btn-compact btn-secondary"
+            <PicnicButton
+              size="sm"
               disabled={uploading}
               onClick={() => void processFile(lastFile)}
             >
               <RefreshIcon size={14} />
               <span>重试</span>
-            </button>
+            </PicnicButton>
           )}
         </div>
       )}

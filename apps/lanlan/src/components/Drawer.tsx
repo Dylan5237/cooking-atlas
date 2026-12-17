@@ -1,24 +1,43 @@
-import type { ReactNode } from 'react'
+import { useId, useRef, type ReactNode, type SyntheticEvent } from 'react'
+import { m } from 'motion/react'
 import { CloseIcon } from './Icons'
 import { useModalFocus } from './useModalFocus'
+import { useSheetSwipeDismiss } from '../lib/ionicGestures'
+import { picnicSprings } from '../lib/motion'
 
-type Props = {
+export interface DrawerProps {
   open: boolean
   title: string
   subtitle?: string
   bodyKey?: string
-  onClose: () => void
+  narrow?: boolean
   busy?: boolean
+  onClose: () => void
   footer?: ReactNode
   children: ReactNode
 }
 
-export function Drawer({ open, title, subtitle, bodyKey, onClose, busy = false, footer, children }: Props) {
+export function Drawer({
+  open,
+  title,
+  subtitle,
+  bodyKey,
+  narrow = false,
+  busy = false,
+  onClose,
+  footer,
+  children,
+}: DrawerProps) {
+  const titleId = useId()
+  const handleRef = useRef<HTMLDivElement>(null)
   const requestClose = () => {
     if (!busy) onClose()
   }
   const { dialogRef, panelRef } = useModalFocus(open, requestClose)
-  const blockWhileBusy = (e: React.SyntheticEvent) => {
+
+  useSheetSwipeDismiss(handleRef, panelRef, open && !busy, requestClose)
+
+  const blockWhileBusy = (e: SyntheticEvent) => {
     if (!busy) return
     e.preventDefault()
     e.stopPropagation()
@@ -29,18 +48,21 @@ export function Drawer({ open, title, subtitle, bodyKey, onClose, busy = false, 
   return (
     <div
       ref={dialogRef}
-      className="drawer-backdrop"
+      className="drawer-backdrop lanlan-picnic"
       role="dialog"
       aria-modal="true"
-      aria-label={title}
-      onClick={e => {
+      aria-labelledby={titleId}
+      onClick={(e) => {
         if (e.target === e.currentTarget) requestClose()
       }}
     >
-      <div
+      <m.div
         ref={panelRef}
+        className={`drawer-panel ${narrow ? 'narrow' : ''}`}
         tabIndex={-1}
-        className="drawer-panel"
+        initial={{ y: 20, opacity: 0.96 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={picnicSprings.sheetSnap}
         onClickCapture={blockWhileBusy}
         onKeyDownCapture={blockWhileBusy}
         onBeforeInputCapture={blockWhileBusy}
@@ -52,28 +74,29 @@ export function Drawer({ open, title, subtitle, bodyKey, onClose, busy = false, 
         onCompositionStartCapture={blockWhileBusy}
         onCompositionEndCapture={blockWhileBusy}
       >
-        <div className="drawer-header">
-          <div style={{ minWidth: 0 }}>
-            <h2 className="drawer-title">{title}</h2>
-            {subtitle && (
-              <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginTop: 2 }}>
-                {subtitle}
-              </div>
-            )}
+        <div ref={handleRef} className="ll-drawer-handle-wrap" aria-hidden="true">
+          <span className="ll-drawer-handle" />
+        </div>
+        <div className="drawer-head">
+          <div className="drawer-head-main">
+            <h2 id={titleId} className="drawer-title">
+              {title}
+            </h2>
+            {subtitle && <p className="drawer-subtitle">{subtitle}</p>}
           </div>
           <button
             type="button"
-            className="icon-btn"
-            aria-label="关闭"
-            disabled={busy}
+            className="btn btn-ghost btn-icon"
             onClick={requestClose}
+            disabled={busy}
+            aria-label="关闭"
           >
-            <CloseIcon size={20} />
+            <CloseIcon size={18} />
           </button>
         </div>
         <div key={bodyKey} className="drawer-body">
-          {/* 原生禁用容器常驻，busy 切换不重挂载子树；display: contents 不改变普通编辑布局 */}
           <fieldset
+            className="drawer-fieldset"
             disabled={busy}
             style={{
               display: 'contents',
@@ -86,8 +109,8 @@ export function Drawer({ open, title, subtitle, bodyKey, onClose, busy = false, 
             {children}
           </fieldset>
         </div>
-        {footer && <div className="drawer-footer">{footer}</div>}
-      </div>
+        {footer && <div className="drawer-foot">{footer}</div>}
+      </m.div>
     </div>
   )
 }
