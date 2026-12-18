@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { ThumbnailContext } from './components/PhotoFrame'
+import { useMemo, lazy, Suspense, useEffect } from 'react'
 import { AppShell, type ActiveTab } from './components/AppShell'
 import { DesktopOrderAside, MobileOrderTray } from './components/OrderTrayBar'
 import type { RouteMatch } from './lib/router'
@@ -84,6 +85,7 @@ export default function DiningRoom({ route, navigate }: Props) {
     </div>
   )
 
+  const thumbnails = useMemo(() => new Map<string, HTMLCanvasElement>(), [state?.me.id])
   const activeTab: ActiveTab =
     route.name === 'tonight' || route.name === 'cook'
       ? 'tonight'
@@ -195,7 +197,7 @@ export default function DiningRoom({ route, navigate }: Props) {
   }
 
   return (
-    <>
+    <ThumbnailContext.Provider value={thumbnails}>
       <AppShell
         activeTab={activeTab}
         detailDishId={route.name === 'dish' ? route.id : undefined}
@@ -266,6 +268,6 @@ export default function DiningRoom({ route, navigate }: Props) {
           />
         </Suspense>
       )}
-    </>
+    </ThumbnailContext.Provider>
   )
 }

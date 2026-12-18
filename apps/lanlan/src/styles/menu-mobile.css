@@ -1482,9 +1482,15 @@
   .picnic-table .ll-hero-quick-actions {margin-top:-8px;justify-content:space-between;padding-inline:5%}
   .picnic-table .ll-hero-quick-pill {min-width:0;border-radius:10px;min-height:44px;padding:6px 10px}
   .picnic-home .dish-card {background:transparent;border-color:transparent;padding:2px}
-  .picnic-home .ll-plate-stage {padding:8%;background:radial-gradient(#262625 57%,#151514 61%,#30302d 68%,#141413 70%)}
+
   .picnic-home .ll-plate-fab {background:#df3935}
   .mm-page .staple-index .dish-list-thumb {width:34%;border-radius:12px}
   .mm-page .staple-index .dish-list-row {background:#fffaec;box-shadow:0 4px 10px #66481720}
   .staple-index .dish-list-sub {background:#e7efd7;color:#264732;width:fit-content;padding:2px 5px;border-radius:4px}
+}
+
+@media (max-width: 359px) {
+  .picnic-home .mm-masthead-hours { display: none }
+  .picnic-home .mm-cat-strip { flex-wrap: wrap; gap: 8px 5px }
+  .picnic-home .mm-cat-btn { min-width: 44px; padding-inline: 8px; flex: 1 0 auto }
 }

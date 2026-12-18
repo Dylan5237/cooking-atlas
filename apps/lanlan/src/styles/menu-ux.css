@@ -141,7 +141,7 @@
   justify-content: center;
 }
 
-.dish-detail-page .photo-box.dish-hero-photo img {
+.dish-detail-page .photo-box.dish-hero-photo :is(img, canvas) {
   width: 100%;
   height: auto;
   max-height: min(46dvh, 380px);
@@ -548,7 +548,7 @@
 }
 @media(max-width:480px){
   .dish-detail-page .dish-ingredients-head {margin-bottom:0}
-  .dish-detail-page .photo-box.dish-hero-photo img {max-height:min(34dvh,58vw)}
+  .dish-detail-page .photo-box.dish-hero-photo :is(img, canvas) {max-height:min(34dvh,58vw)}
   .dish-detail-page .ll-notebook-sheet.has-spine-rings {padding:10px 11px 16px 23px}
 }
 

@@ -1,11 +1,14 @@
 import { PicnicButton } from './PicnicUI'
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { photoUrl } from '../lib/api'
 import '../styles/photo-frame.css'
 
 export const PHOTO_SLOW_LOAD_MS = 2500
 
 const INTERACTIVE_ANCESTOR_SELECTOR = 'button, [role="button"], a[href]'
+
+// The authenticated room owns these decoded thumbnails. Never persist private photos.
+export const ThumbnailContext = createContext<Map<string, HTMLCanvasElement> | null>(null)
 
 type Props = {
   photoId: string
@@ -28,6 +31,8 @@ export function PhotoFrame({
   priority = false,
   onZoom,
 }: Props) {
+  const thumbnails = useContext(ThumbnailContext)
+  const preview = priority && size === 'full' ? thumbnails?.get(photoId) : undefined
   const baseSrc = photoUrl(photoId, size === 'thumb' ? 'thumb' : undefined)
   const [retryState, setRetryState] = useState<{ baseSrc: string; tick: number }>({
     baseSrc,
@@ -106,9 +111,19 @@ export function PhotoFrame({
       onClick={canZoom ? () => onZoom!(zoomUrl, alt) : undefined}
       style={canZoom ? { cursor: 'zoom-in' } : undefined}
     >
-      {status === 'loading' && (
+      {preview && status === 'loading' && (
+        <canvas
+          aria-hidden="true"
+          width={preview.width}
+          height={preview.height}
+          style={{ width: '100%', height: 'auto', objectFit: 'contain' }}
+          ref={node => node?.getContext('2d')?.drawImage(preview, 0, 0)}
+        />
+      )}
+      {status === 'loading' && (!preview || isSlow) && (
         <>
           <div
+            hidden={Boolean(preview)}
             className="skeleton"
             style={{ position: 'absolute', inset: 0, borderRadius: 0 }}
             aria-hidden="true"
@@ -191,8 +206,20 @@ export function PhotoFrame({
           fetchPriority={priority ? 'high' : 'auto'}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
-          style={{ opacity: status === 'loaded' ? 1 : 0 }}
-          onLoad={() => setLoadResult({ src, status: 'loaded' })}
+          style={{ opacity: status === 'loaded' ? 1 : 0, position: preview && status === 'loading' ? 'absolute' : undefined }}
+          onLoad={event => {
+            const image = event.currentTarget
+            if (size === 'thumb' && thumbnails && image.naturalWidth) {
+              thumbnails.delete(photoId)
+              const buffer = document.createElement('canvas')
+              buffer.width = image.naturalWidth
+              buffer.height = image.naturalHeight
+              buffer.getContext('2d')?.drawImage(image, 0, 0)
+              thumbnails.set(photoId, buffer)
+              if (thumbnails.size > 24) thumbnails.delete(thumbnails.keys().next().value!)
+            }
+            setLoadResult({ src, status: 'loaded' })
+          }}
           onError={() => setLoadResult({ src, status: 'error' })}
         />
       )}

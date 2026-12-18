@@ -192,7 +192,7 @@
   border-radius: 999px;
   overflow: hidden;
   border: 1.5px solid rgba(253, 251, 244, 0.18);
-  background: #272421;
+  background: #faf7ed;
 }
 
 .ll-hero-dish-plate-inner > .photo-box,
@@ -297,12 +297,10 @@
   position: relative;
   width: 100%;
   aspect-ratio: 1;
-  padding: 9px;
-  border-radius: 999px;
-  background: radial-gradient(circle at 34% 28%, #3c3631 0%, #1d1b19 66%, #12110f 100%);
-  box-shadow:
-    0 12px 22px -12px rgba(31, 29, 27, 0.56),
-    inset 0 1px 1px rgba(255, 255, 255, 0.14);
+  padding: 5%;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #fff, #f6f3e9 65%, #e6dfce);
+  box-shadow: 0 4px 9px #54462420, inset 0 0 0 1px #dfd8c6;
 }
 
 .ll-plate-stage-inner {
@@ -313,7 +311,7 @@
   border-radius: 999px;
   overflow: hidden;
   border: 1.5px solid rgba(253, 251, 244, 0.18);
-  background: #272421;
+  background: #faf7ed;
 }
 
 .ll-plate-stage-inner > .photo-box,
