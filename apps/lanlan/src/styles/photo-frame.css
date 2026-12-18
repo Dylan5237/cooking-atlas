@@ -1,0 +1,115 @@
+/* =========================================================
+   PhotoFrame 局部加载、慢网与失败重试样式（严格限定作用域）
+   ========================================================= */
+
+.photo-state-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.photo-state-overlay.is-slow,
+.photo-state-overlay.is-error {
+  pointer-events: auto;
+}
+
+/* 嵌在可点击卡片内时，状态层不拦截点击，统一交给父级按钮处理 */
+.photo-box.is-embedded .photo-state-overlay {
+  pointer-events: none;
+}
+
+.photo-state-overlay.is-error {
+  background: var(--bg-paper-deep);
+  color: var(--ink-secondary);
+}
+
+.photo-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(252, 251, 248, 0.9);
+  border: 1px solid var(--line-hairline);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.photo-spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.75px solid rgba(94, 83, 73, 0.24);
+  border-top-color: var(--accent);
+  animation: photoFrameSpin 0.85s linear infinite;
+}
+
+@keyframes photoFrameSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.photo-state-text {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.photo-state-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-tertiary);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.photo-state-retry {
+  background: var(--bg-surface);
+  font-size: 13px;
+}
+
+.photo-thumb-retry {
+  width: 100%;
+  height: 100%;
+  min-width: 36px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  background: var(--bg-paper-deep);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  transition: background-color 160ms var(--ease-bistro), color 160ms var(--ease-bistro);
+}
+
+.photo-thumb-retry:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-spinner {
+    animation: none;
+    border-color: var(--accent);
+    opacity: 0.72;
+  }
+}

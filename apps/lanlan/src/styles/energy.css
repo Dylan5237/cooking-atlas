@@ -1,0 +1,454 @@
+/* =========================================================
+   菜谱与餐桌热量 · 纸墨克制信息层
+   ========================================================= */
+
+.energy-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+}
+
+.energy-card.is-partial {
+  border-left: 3px solid rgba(125, 80, 18, 0.68);
+}
+
+.energy-card.is-unknown {
+  background: var(--bg-paper);
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.energy-card.is-zero {
+  border-left: 3px solid rgba(63, 97, 72, 0.55);
+}
+
+.energy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.energy-title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.energy-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.energy-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  border-radius: var(--radius-tag);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 160ms var(--ease-bistro), background-color 160ms var(--ease-bistro);
+}
+
+.energy-toggle:hover {
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+}
+
+.energy-chevron {
+  display: inline-flex;
+  transition: transform 180ms var(--ease-bistro);
+}
+
+.energy-toggle[aria-expanded="true"] .energy-chevron {
+  transform: rotate(180deg);
+}
+
+.energy-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin-top: 10px;
+}
+
+.energy-metric {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.energy-metric + .energy-metric {
+  padding-left: 12px;
+  border-left: 1px solid var(--line-hairline);
+}
+
+.energy-metric-caption {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.energy-metric-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.energy-metric-value.is-partial-val {
+  color: var(--amber-ink);
+}
+
+.energy-metric-prefix,
+.energy-metric-unit {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  font-weight: 400;
+}
+
+.energy-metric-num {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+@media (max-width: 359px) {
+  .energy-metric-num {
+    font-size: 18px;
+  }
+}
+
+.energy-unknown-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.energy-unknown-main {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.energy-unknown-sub {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.energy-nowrap {
+  white-space: nowrap;
+}
+
+.energy-missing-strip {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-media);
+  border-left: 3px solid rgba(125, 80, 18, 0.55);
+  background: var(--amber-tint);
+  color: var(--amber-ink);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.energy-unknown-body .energy-missing-strip {
+  margin-top: 0;
+}
+
+.energy-partial-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.energy-partial-headline {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--amber-ink);
+}
+
+.energy-partial-body .energy-missing-strip {
+  margin-top: 0;
+}
+
+.energy-partial-subtotal {
+  padding-top: 7px;
+  border-top: 1px dashed var(--line-hairline);
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 400;
+  color: var(--ink-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 10px;
+  word-break: break-word;
+}
+
+.energy-partial-subtotal-label {
+  color: var(--ink-tertiary);
+}
+
+.energy-partial-subtotal-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 4px;
+  color: var(--ink-secondary);
+}
+
+.energy-zero-strip {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: var(--radius-media);
+  border-left: 3px solid rgba(63, 97, 72, 0.5);
+  background: var(--olive-tint);
+  color: var(--olive-ink);
+  font-size: 13px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+/* compact 日记收纳态 */
+.energy-compact {
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-media);
+}
+
+.energy-compact.is-partial {
+  border-left: 3px solid rgba(125, 80, 18, 0.68);
+}
+
+.energy-compact.is-unknown {
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.energy-compact.is-zero {
+  border-left: 3px solid rgba(63, 97, 72, 0.55);
+}
+
+.energy-compact-trigger {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  text-align: left;
+  transition: background-color 160ms var(--ease-bistro);
+}
+
+.energy-compact-trigger:hover {
+  background: var(--bg-subtle);
+}
+
+.energy-compact-head {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.energy-compact-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.energy-compact-figures {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.energy-compact-partial-title {
+  color: var(--amber-ink);
+  font-weight: 600;
+}
+
+.energy-compact-missing {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--amber-ink);
+  word-break: break-word;
+}
+
+.energy-compact-subtotal {
+  padding-top: 5px;
+  border-top: 1px dashed var(--line-hairline);
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 400;
+  color: var(--ink-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  word-break: break-word;
+}
+
+.energy-compact-side {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.energy-compact-trigger[aria-expanded="true"] .energy-chevron {
+  transform: rotate(180deg);
+}
+
+/* 可展开依据说明区 */
+.energy-details {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.energy-compact .energy-details {
+  margin-top: 0;
+  padding: 10px 12px 12px;
+}
+
+.energy-detail-row {
+  margin: 0;
+  word-break: break-word;
+}
+
+.energy-detail-missing {
+  color: var(--amber-ink);
+}
+
+.energy-detail-row strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.energy-detail-missing strong {
+  color: var(--amber-ink);
+}
+
+/* 编辑器热量区与明细微注 */
+.energy-editor-box {
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-control);
+  background: var(--bg-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.energy-manual-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.energy-manual-row .input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-surface);
+}
+
+.energy-manual-unit {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.energy-field-error {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--danger-ink);
+}
+
+.energy-guidance {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.energy-row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* 详情页每样食材计入微注 */
+.energy-ing-note {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-tertiary);
+}
+
+.energy-ing-note.is-counted {
+  color: var(--olive-ink);
+}
+
+.energy-ing-note.is-missing {
+  color: var(--amber-ink);
+}
+
+.energy-manual-banner {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-media);
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}

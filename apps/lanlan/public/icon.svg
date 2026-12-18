@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <radialGradient id="plateRim" cx="44%" cy="38%" r="58%">
+      <stop offset="0%" stop-color="#F6E5AD" />
+      <stop offset="68%" stop-color="#E9D18A" />
+      <stop offset="100%" stop-color="#C8A554" />
+    </radialGradient>
+    <radialGradient id="plateInner" cx="45%" cy="40%" r="55%">
+      <stop offset="0%" stop-color="#FBF0CB" />
+      <stop offset="72%" stop-color="#E5C878" />
+      <stop offset="100%" stop-color="#CAA452" />
+    </radialGradient>
+  </defs>
+  <rect width="120" height="120" rx="28" fill="#F8F3E6" />
+  <circle cx="62" cy="63" r="44" fill="#2A241E" fill-opacity="0.14" />
+  <circle cx="60" cy="60" r="44" fill="url(#plateRim)" stroke="#B79245" stroke-width="1.5" />
+  <circle cx="60" cy="60" r="35" fill="url(#plateInner)" stroke="#D2B264" stroke-width="1" />
+  <circle cx="71" cy="68" r="8" fill="#BF372F" />
+  <g stroke-linecap="round">
+    <path d="M27 89 L89 23" stroke="#8F6543" stroke-width="6.5" />
+    <path d="M27 89 L42 73" stroke="#BF372F" stroke-width="6.5" />
+    <path d="M27 89 L32 83.5" stroke="#E9D18A" stroke-width="6.5" />
+    <path d="M36 96 L96 30" stroke="#A67852" stroke-width="6.5" />
+    <path d="M36 96 L51 79.5" stroke="#BF372F" stroke-width="6.5" />
+    <path d="M36 96 L41 90.5" stroke="#E9D18A" stroke-width="6.5" />
+  </g>
+</svg>

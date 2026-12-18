@@ -12,7 +12,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install
+      - run: npm ci
+      - run: npm --workspace @cooking-atlas/lanlan run typecheck
+      - run: npm --workspace @cooking-atlas/lanlan test
+      - run: npm --workspace @cooking-atlas/lanlan run build
+      - run: bash deploy/lanlan/selftest.sh
       - run: npm run db:generate
       - run: npm test
       - run: npm exec -- vitest run packages/family-agent/src arena/agent arena/demo-server
