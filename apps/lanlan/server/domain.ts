@@ -697,6 +697,27 @@ export function applyCommand(
       break
     }
 
+    case 'feedback': {
+      const cmd = asObject(rawInput, ['type', 'page', 'viewport', 'text'], '体验反馈')
+      const page = readString(cmd.page, '页面', 1, 180)
+      const viewport = readString(cmd.viewport, '屏幕尺寸', 3, 11)
+      if (!/^\d{1,5}×\d{1,5}$/.test(viewport)) fail(400, 'INVALID_INPUT', '屏幕尺寸格式错误')
+      const text = readString(cmd.text, '反馈内容', 1, 500)
+      store.feedback ??= []
+      store.feedback.unshift({ id: uid(), by: member.id, createdAt: now, resolved: false, page, viewport, text })
+      break
+    }
+
+    case 'resolveFeedback': {
+      requireChef(member)
+      const cmd = asObject(rawInput, ['type', 'id', 'resolved'], '处理反馈')
+      const id = readId(cmd.id, '反馈 ID')
+      const entry = store.feedback?.find(item => item.id === id)
+      if (!entry) fail(404, 'NOT_FOUND', '反馈不存在')
+      entry.resolved = readBoolean(cmd.resolved, '处理状态')
+      break
+    }
+
     case 'wish': {
       const cmd = asObject(rawInput, ['type', 'title', 'note'], '许愿命令')
       const title = readString(cmd.title, '愿望标题', 1, 60)

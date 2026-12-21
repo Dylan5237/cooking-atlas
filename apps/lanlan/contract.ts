@@ -24,6 +24,11 @@ export type DishInput = {
 export type Dish = Required<Omit<DishInput, 'manualKcal'>> & Pick<DishInput, 'manualKcal'> & {
   id: string; createdAt: string; updatedAt: string; version: number; archived: boolean
 }
+export type Feedback = {
+  id: string; by: string; createdAt: string; resolved: boolean
+  page: string; viewport: string; text: string
+}
+
 export type Wish = {
   id: string; title: string; note: string; by: string; createdAt: string
   dishId: string | null; unlockedAt: string | null
@@ -57,6 +62,7 @@ export type Meal = {
 export type Restaurant = {
   id: string; name: string; hours: string; pantry: string[]
   members: Person[]; dishes: Dish[]; meals: Meal[]; wishes: Wish[]
+  feedback?: Feedback[]
   favorites: Record<string, string[]> // personId -> dishIds
 }
 export type State = Restaurant & {
@@ -78,6 +84,8 @@ export type Command =
   | { type: 'archiveDish'; id: string; version: number; archived: boolean }
   | { type: 'favorite'; dishId: string; on: boolean }
   | { type: 'wish'; title: string; note?: string }
+  | { type: 'feedback'; page: string; viewport: string; text: string }
+  | { type: 'resolveFeedback'; id: string; resolved: boolean }
   | { type: 'order'; date: string; slot: Meal['slot']; dishIds: string[]; note?: string }
   | { type: 'accept' | 'cancel' | 'confirm' | 'complete'; id: string; version: number }
   | { type: 'adjust'; id: string; version: number; dishIds: string[]; reply?: string }

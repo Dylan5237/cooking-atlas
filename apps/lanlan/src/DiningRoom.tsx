@@ -5,6 +5,7 @@ import { DesktopOrderAside, MobileOrderTray } from './components/OrderTrayBar'
 import type { RouteMatch } from './lib/router'
 import { MenuPage } from './pages/MenuPage'
 import { useApp } from './state/AppContext'
+import { FeedbackButton } from './components/FeedbackButton'
 
 const ShoppingPage = lazy(() => import('./pages/ShoppingPage'))
 const CookModePage = lazy(() =>
@@ -268,6 +269,7 @@ export default function DiningRoom({ route, navigate }: Props) {
           />
         </Suspense>
       )}
+      <FeedbackButton route={route} />
     </ThumbnailContext.Provider>
   )
 }

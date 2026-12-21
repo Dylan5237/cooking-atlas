@@ -6,6 +6,7 @@ import type { Dish, Meal, Person, State } from '../contract'
 import { CompleteMealDialog } from '../src/components/CompleteMealDialog'
 import { computeAllDishStats } from '../src/lib/domainView'
 import { MenuPage } from '../src/pages/MenuPage'
+import { FeedbackButton } from '../src/components/FeedbackButton'
 import { ShoppingPage } from '../src/pages/ShoppingPage'
 import { useApp } from '../src/state/AppContext'
 
@@ -139,6 +140,34 @@ async function mountNode(node: ReturnType<typeof createElement>) {
   })
   return host
 }
+
+test('反馈收起时不显示表单，展开时定位菜品和当前弹窗，提交失败保留输入', async () => {
+  await import('../src/components/FeedbackPanel')
+  const { executeCommand } = mockAppContext(makeBaseState())
+  executeCommand.mockResolvedValueOnce({ ok: false, error: { message: '网络异常' } })
+  const host = await mountNode(createElement(FeedbackButton, { route: { name: 'dish', id: 'd-fish' } }))
+  expect(host.querySelector('textarea')).toBeNull()
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'dialog')
+  dialog.setAttribute('aria-label', '编辑菜品')
+  host.appendChild(dialog)
+  await act(async () => host.querySelector('button')!.click())
+  const field = host.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '按钮太大了')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const submit = host.querySelector<HTMLButtonElement>('.drawer-foot button')!
+  await act(async () => submit.click())
+  expect(field.value).toBe('按钮太大了')
+  expect(host.textContent).toContain('网络异常')
+  expect(executeCommand.mock.calls[0][0]).toEqual({
+    type: 'feedback', page: '菜品详情 · 清蒸鲈鱼 / 编辑菜品',
+    text: '按钮太大了', viewport: window.innerWidth + '×' + window.innerHeight,
+  })
+  await act(async () => submit.click())
+  expect(host.querySelector('textarea')).toBeNull()
+})
 
 describe('Plan C 野餐俱乐部关键交互与边界流', () => {
   test('ShoppingPage 空篮态提示确认菜单或去点一桌', async () => {

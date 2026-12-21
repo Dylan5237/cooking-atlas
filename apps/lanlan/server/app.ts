@@ -204,6 +204,7 @@ function toClientRestaurant(doc: Restaurant): Restaurant {
     dishes: Array.isArray(raw.dishes) ? doc.dishes : [],
     meals: Array.isArray(raw.meals) ? doc.meals.map(readMealDate) : [],
     wishes: Array.isArray(raw.wishes) ? doc.wishes : [],
+    feedback: Array.isArray(raw.feedback) ? doc.feedback : [],
     favorites: isPlainObject(raw.favorites) ? (doc.favorites as Record<string, string[]>) : {},
   }
 }
