@@ -9,6 +9,7 @@ type Props = {
   label?: string
   emptyText?: string
   compact?: boolean
+  purpose?: 'avatar' | 'photo'
   onUploadingChange?: (uploading: boolean) => void
 }
 
@@ -18,6 +19,7 @@ export function PhotoUploader({
   label = '实拍照片',
   emptyText = '拍照或从相册选一张图',
   compact = false,
+  purpose = 'photo',
   onUploadingChange,
 }: Props) {
   const inputId = useId()
@@ -95,7 +97,7 @@ export function PhotoUploader({
     showPreview(file)
     setUploading(true)
     try {
-      const res = await uploadPhoto(file, controller.signal)
+      const res = await uploadPhoto(file, controller.signal, purpose)
       if (uploadRef.current?.id !== uploadId) return
       uploadRef.current = null
       clearPreview()

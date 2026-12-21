@@ -76,6 +76,7 @@ export type AuthInput =
   | { action: 'login'; username: string; password: string }
 export type Command =
   | { type: 'profile'; name: string; avatar: string | null }
+  | { type: 'avatar'; avatar: string | null }
   | { type: 'restaurant'; name: string; hours: string }
   | { type: 'pantry'; items: string[] }
   | { type: 'invite' }

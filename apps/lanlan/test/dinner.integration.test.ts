@@ -73,6 +73,10 @@ test('从两人入座到下一次做菜，刷新、重登、重启及第三人�
     const form = new FormData()
     form.append('file', new Blob([new Uint8Array(file)], { type: 'image/jpeg' }), 'noodles.jpg')
     const { id: photo } = await chef.read<{ id: string }>('photo', form)
+    const originalName = a.me.name
+    a = await chef.send(a, { type: 'avatar', avatar: photo })
+    expect(a.me).toMatchObject({ name: originalName, avatar: photo })
+    expect((await stranger.request('command', mutation(c, { type: 'avatar', avatar: photo }))).status).toBe(400)
     const add = mutation(a, { type: 'addDish', dish: {
       title: '鲜虾鸡蛋面', photo, minutes: 15, category: '主食',
       ingredients: [{ name: '鸡蛋', quantity: 2, unit: '个' }, { name: '虾', quantity: null, unit: '适量' }],
@@ -167,7 +171,10 @@ test('从两人入座到下一次做菜，刷新、重登、重启及第三人�
     expect(meal(again)).toEqual(meal(b))
     expect(again.feedback).toEqual(a.feedback)
     const otherDevice = browser()
-    expect((await otherDevice.auth({ action: 'login', ...chefLogin })).dishes).toEqual(a.dishes)
+    const loggedIn = await otherDevice.auth({ action: 'login', ...chefLogin })
+    expect(loggedIn.dishes).toEqual(a.dishes)
+    expect(loggedIn.me.avatar).toBe(photo)
+    expect((await otherDevice.send(loggedIn, { type: 'avatar', avatar: null })).me.avatar).toBeNull()
     const restored = await otherDevice.request('photo/' + photo)
     expect(Buffer.compare(Buffer.from(await restored.arrayBuffer()), Buffer.from(bytes))).toBe(0)
   } finally {

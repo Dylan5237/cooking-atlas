@@ -295,13 +295,12 @@ function isSupportedImageFile(file: File): boolean {
   return /\.(jpe?g|png|webp)$/i.test(file.name)
 }
 
-async function compressImageIfNeeded(file: File): Promise<Blob> {
+async function compressImageIfNeeded(file: File, maxEdge: number): Promise<Blob> {
   if (typeof document === 'undefined' || typeof createImageBitmap === 'undefined') {
     return file
   }
   try {
     const bitmap = await createImageBitmap(file)
-    const maxEdge = 1600
     const longest = Math.max(bitmap.width, bitmap.height)
     const shouldScale = longest > maxEdge || file.size > 1.5 * 1024 * 1024
     if (!shouldScale && ACCEPTED_MIME.has(file.type)) {
@@ -365,14 +364,14 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined): Pro
   })
 }
 
-export async function uploadPhoto(file: File, signal?: AbortSignal): Promise<{ id: string }> {
+export async function uploadPhoto(file: File, signal?: AbortSignal, purpose: 'avatar' | 'photo' = 'photo'): Promise<{ id: string }> {
   if (signal?.aborted) throw uploadCancelledError()
   if (!isSupportedImageFile(file)) {
     throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', '请选择 JPEG、PNG 或 WebP 格式的照片')
   }
   // 压缩会 await；在压缩开始前锁定期望成员，期间换号后不得以新身份上传。
   const expectedMember = expectedMemberId
-  const processed = await abortable(compressImageIfNeeded(file), signal)
+  const processed = await abortable(compressImageIfNeeded(file, purpose === 'avatar' ? 512 : 1600), signal)
   if (signal?.aborted) throw uploadCancelledError()
   if (expectedMemberId !== expectedMember) {
     throw new ApiError(401, 'SESSION_CHANGED', '登录身份已变化，请重新登录')

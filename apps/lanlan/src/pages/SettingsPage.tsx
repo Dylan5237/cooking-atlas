@@ -38,7 +38,7 @@ export function SettingsPage({ onBack }: Props) {
   } = useApp()
 
   const [myName, setMyName] = useState('')
-  const [myAvatar, setMyAvatar] = useState<string | null>(null)
+  const [failedAvatar, setFailedAvatar] = useState<{ value: string | null; message: string } | null>(null)
   const [avatarUploading, setAvatarUploading] = useState(false)
 
   const [restName, setRestName] = useState('')
@@ -53,10 +53,13 @@ export function SettingsPage({ onBack }: Props) {
   useEffect(() => {
     if (!state) return
     setMyName(state.me.name)
-    setMyAvatar(state.me.avatar)
+  }, [state?.me.name])
+
+  useEffect(() => {
+    if (!state) return
     setRestName(state.name)
     setRestHours(state.hours)
-  }, [state?.me.name, state?.me.avatar, state?.name, state?.hours])
+  }, [state?.name, state?.hours])
 
   useEffect(() => {
     if (!state?.invite) return
@@ -79,8 +82,18 @@ export function SettingsPage({ onBack }: Props) {
   const isWeChat = typeof navigator !== 'undefined' && /MicroMessenger/i.test(navigator.userAgent)
   const isIos = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent)
 
+  async function saveAvatar(value: string | null) {
+    setFailedAvatar(null)
+    const result = await executeCommand(
+      { type: 'avatar', avatar: value },
+      { lockKey: 'profile', silentError: true, successText: value ? '新头像已保存' : '头像已移除' },
+    )
+    if (!result.ok) setFailedAvatar({ value, message: result.error.message })
+  }
+
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault()
+    if (!state || isCommandBusy('profile')) return
     if (avatarUploading) {
       pushToast({ kind: 'info', text: '头像正在上传，请稍候再保存' })
       return
@@ -91,8 +104,8 @@ export function SettingsPage({ onBack }: Props) {
       return
     }
     await executeCommand(
-      { type: 'profile', name: clean, avatar: myAvatar },
-      { lockKey: 'profile', successText: '已保存个人昵称与头像' },
+      { type: 'profile', name: clean, avatar: state.me.avatar },
+      { lockKey: 'profile', successText: '已保存昵称' },
     )
   }
 
@@ -177,15 +190,24 @@ export function SettingsPage({ onBack }: Props) {
           <div className="field">
             <span className="field-label">
               <span>头像照片</span>
-              <span className="field-hint">可随时更换或移除</span>
+              <span className="field-hint">更换或移除后自动保存</span>
             </span>
-            <PhotoUploader
-              value={myAvatar}
-              onChange={setMyAvatar}
-              emptyText="上传一张我的头像"
-              compact
-              onUploadingChange={setAvatarUploading}
-            />
+            <fieldset disabled={isCommandBusy('profile')} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+              <PhotoUploader
+                value={state.me.avatar}
+                purpose="avatar"
+                onChange={saveAvatar}
+                emptyText="上传一张我的头像"
+                compact
+                onUploadingChange={setAvatarUploading}
+              />
+              {failedAvatar && !avatarUploading && (
+                <div role="alert">
+                  头像未确认保存，{failedAvatar.message}
+                  <button type="button" className="btn" onClick={() => saveAvatar(failedAvatar.value)}>重试保存头像</button>
+                </div>
+              )}
+            </fieldset>
           </div>
 
           <div className="field">
@@ -209,7 +231,7 @@ export function SettingsPage({ onBack }: Props) {
             block
             disabled={isCommandBusy('profile') || avatarUploading}
           >
-            {isCommandBusy('profile') ? '保存中…' : '保存我的资料'}
+            {isCommandBusy('profile') ? '保存中…' : '保存昵称'}
           </PicnicButton>
         </form>
 

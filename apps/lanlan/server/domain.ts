@@ -587,6 +587,13 @@ export function applyCommand(
       break
     }
 
+    case 'avatar': {
+      const cmd = asObject(rawInput, ['type', 'avatar'], '更换头像')
+      if (!hasOwn(cmd, 'avatar')) fail(400, 'INVALID_INPUT', '缺少头像')
+      member.avatar = readNullablePhoto(cmd.avatar, '头像', ownsPhoto)
+      break
+    }
+
     case 'profile': {
       const cmd = asObject(rawInput, ['type', 'name', 'avatar'], '个人资料命令')
       const name = readString(cmd.name, '昵称', 1, 30)
