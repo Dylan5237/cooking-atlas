@@ -349,7 +349,8 @@ def walk_node_modules(deps: Path) -> tuple[dict[str, Path], list[str]]:
 
 
 def validate_platform(deps: Path, nm_files: dict[str, Path], nm_dirs: list[str]) -> None:
-    esbuild_dirs = [d for d in nm_dirs if path_parts(d)[-1] == "@esbuild"]
+    # npm may leave an empty scope at the root when only tsx's nested copy is installed.
+    esbuild_dirs = [d for d in nm_dirs if path_parts(d)[-1] == "@esbuild" and any((deps / d).iterdir())]
     if not esbuild_dirs:
         fail("no @esbuild platform package found in --deps/node_modules")
     for rel_dir in esbuild_dirs:
