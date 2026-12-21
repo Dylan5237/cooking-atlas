@@ -53,18 +53,13 @@ npm ci --workspace @cooking-atlas/lanlan
 npm --workspace @cooking-atlas/lanlan run typecheck
 npm --workspace @cooking-atlas/lanlan test
 work=$(mktemp -d)
-mkdir "$work/deps"
-git archive HEAD -- package.json package-lock.json 'apps/*/package.json' 'packages/*/package.json' > "$work/manifests.tar"
-tar -xf "$work/manifests.tar" -C "$work/deps"
-(
-  cd "$work/deps"
-  npm ci --os=linux --cpu=x64 --libc=glibc --omit=dev --workspace @cooking-atlas/lanlan --ignore-scripts --no-audit --no-fund
-)
 rev=$(git rev-parse HEAD)
 file="$work/release-$rev.tar.gz"
-python3 deploy/lanlan/pack.py --deps "$work/deps" --output "$file"
+python3 deploy/lanlan/pack.py --output "$file"
 sha256sum "$file"
 ```
+
+默认在输出目录内临时导出 HEAD 的工作区清单，通过 npm ci 隔离安装 Linux x64 glibc 生产依赖并自动清理。前端库只参与构建，放在 devDependencies。已有同一提交的 Linux 生产依赖目录时可传 `--deps`。详见[工作区发布 Skill](../../.agents/skills/lanlan-release/SKILL.md)。
 
 [打包脚本](pack.py)校验锁文件与本次提交、原生依赖平台和文件白名单，重新构建前端。归档只包含 `.revision`、应用静态资源、服务端及共用模块、契约、必要的工作区包和生产依赖。脚本拒绝覆盖同名文件。通过已核对主机身份的通道将归档和当前版本[安装脚本](lanlan-v1.sh)上传至服务器专用目录。保留可信端的完整提交号和摘要，用于安装时比对。
 

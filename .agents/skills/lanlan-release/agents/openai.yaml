@@ -1,0 +1,3 @@
+interface:
+  display_name: "兰兰餐厅发布"
+  short_description: "打包兰兰餐厅 Linux 离线发布包，核验体验服务器部署与回滚"

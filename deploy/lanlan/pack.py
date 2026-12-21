@@ -2,7 +2,7 @@
 """Build a reproducible, auditable Ubuntu x64 offline release archive for Lanlan V1.
 
 Usage:
-  python deploy/lanlan/pack.py --deps <linux-deps dir> --output <new .tar.gz>
+  python deploy/lanlan/pack.py [--deps <linux-deps dir>] --output <new .tar.gz>
 
 The archive contains only whitelisted relative paths accepted by lanlan-v1.sh:
   .revision, apps/lanlan/{dist,server,shared,contract.ts,package.json},
@@ -11,7 +11,7 @@ The archive contains only whitelisted relative paths accepted by lanlan-v1.sh:
 Sources:
   * app dist is rebuilt by vite from the clean, committed working tree
   * server/contract/workspace packages come from git HEAD blobs
-  * linux production dependencies come from --deps (read-only), after
+  * linux production dependencies are installed in isolation or come from --deps (read-only), after
     verifying package-lock.json matches HEAD and native binaries are linux x64
   * workspace packages are copied into node_modules/@cooking-atlas/<pkg>;
     Windows junctions and any node_modules/.bin directories are never followed
@@ -713,20 +713,33 @@ def publish_no_overwrite(tmp_path: Path, output: Path) -> None:
         raise
 
 
+def install_runtime(deps: Path, revision: str) -> None:
+    # Export only committed manifests. Never run npm ci in the working checkout.
+    manifests = run_git(["ls-tree", "-r", "--name-only", revision, "--", "apps", "packages"])
+    paths = [p for p in manifests.splitlines() if re.fullmatch(r"(apps|packages)/[\w.-]+/package.json", p)]
+    for name in ["package.json", "package-lock.json", *paths]:
+        target = deps / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(run_git(["show", f"{revision}:{name}"], binary=True))
+    cmd = ["npm.cmd" if os.name == "nt" else "npm", "ci", "--os=linux", "--cpu=x64",
+           "--libc=glibc", "--omit=dev", "--workspace", "@cooking-atlas/lanlan",
+           "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund"]
+    if subprocess.run(cmd, cwd=deps).returncode:
+        fail("Linux runtime dependency installation failed")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Pack a reproducible Ubuntu x64 offline release tarball for Lanlan V1."
     )
-    parser.add_argument("--deps", required=True, help="directory produced by npm ci --os=linux --cpu=x64 --libc=glibc --workspace @cooking-atlas/lanlan --omit=dev")
+    parser.add_argument("--deps", required=False, help="directory produced by npm ci --os=linux --cpu=x64 --libc=glibc --workspace @cooking-atlas/lanlan --omit=dev")
     parser.add_argument("--output", required=True, help="new .tar.gz path; must not already exist")
     args = parser.parse_args(argv)
 
     tmp_path: Path | None = None
+    scratch = None
     try:
-        deps = Path(args.deps).resolve()
         output = Path(args.output).absolute()
-        if not deps.is_dir():
-            fail(f"--deps is not a directory: {deps}")
         parent = output.parent
         if not parent.is_dir():
             fail(f"output parent directory does not exist: {parent}")
@@ -734,7 +747,16 @@ def main(argv: list[str] | None = None) -> int:
             fail(f"output already exists, refusing to overwrite: {output}")
 
         revision = check_clean_sources()
+        if args.deps:
+            deps = Path(args.deps).resolve()
+        else:
+            scratch = tempfile.TemporaryDirectory(dir=parent, prefix=".lanlan-deps-")
+            deps = Path(scratch.name)
+            install_runtime(deps, revision)
         lock_sha = check_deps_manifests(deps)
+        for name in ("@ionic/react", "ionicons", "motion", "react", "react-dom", "vite"):
+            if (deps / "node_modules" / name).exists():
+                fail(f"frontend dependency in production package: {name}")
 
         tracked_files, tracked_meta = collect_workspace_sources(revision)
         dist_files = build_dist()
@@ -747,6 +769,8 @@ def main(argv: list[str] | None = None) -> int:
         tmp_path = Path(tmp_name)
         write_archive(tmp_path, revision, mtime, tracked_files, tracked_meta, dist_files, nm_files)
         member_count = verify_archive(tmp_path, revision)
+        if check_clean_sources() != revision:
+            fail("HEAD changed during packaging")
         publish_no_overwrite(tmp_path, output)
         archive_sha = sha256_file(output)
         size = output.stat().st_size
@@ -761,6 +785,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pack: error: {exc}", file=sys.stderr)
         return 1
     finally:
+        if scratch is not None:
+            scratch.cleanup()
         if tmp_path is not None:
             try:
                 tmp_path.unlink()
