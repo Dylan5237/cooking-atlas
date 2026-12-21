@@ -134,7 +134,7 @@
 
 .dish-detail-page .photo-box.dish-hero-photo {
   aspect-ratio: auto;
-  min-height: 160px;
+  min-height: 0;
   background: var(--bg-paper-deep);
   display: flex;
   align-items: center;
@@ -144,8 +144,18 @@
 .dish-detail-page .photo-box.dish-hero-photo :is(img, canvas) {
   width: 100%;
   height: auto;
-  max-height: min(46dvh, 380px);
   object-fit: contain;
+}
+
+.dish-detail-page .dish-hero-photo[data-photo-status="loading"]:not(:has(canvas)),
+.dish-detail-page .dish-hero-photo[data-photo-status="error"] {
+  min-height: 160px;
+}
+
+@media (min-width: 960px) {
+  .dish-detail-page .photo-box.dish-hero-photo :is(img, canvas) {
+    max-height: min(60dvh, 600px);
+  }
 }
 
 .dish-meta-wrap {
@@ -245,13 +255,6 @@
   .dish-detail-dock .dish-detail-order-checkout {
     padding: 8px 10px;
     gap: 4px;
-  }
-}
-
-@media (max-width: 959px) {
-  .app-shell.has-detail-dock ~ .toast-host,
-  .app-shell:has(.dish-detail-dock) ~ .toast-host {
-    bottom: calc(132px + var(--safe-bottom));
   }
 }
 
@@ -548,7 +551,6 @@
 }
 @media(max-width:480px){
   .dish-detail-page .dish-ingredients-head {margin-bottom:0}
-  .dish-detail-page .photo-box.dish-hero-photo :is(img, canvas) {max-height:min(34dvh,58vw)}
   .dish-detail-page .ll-notebook-sheet.has-spine-rings {padding:10px 11px 16px 23px}
 }
 

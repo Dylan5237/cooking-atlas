@@ -39,7 +39,6 @@ import {
   ListIcon,
   PlusIcon,
   SearchIcon,
-  SettingsIcon,
 } from '../components/Icons'
 import { PhotoFrame } from '../components/PhotoFrame'
 import { PicnicButton, PicnicTabs } from '../components/PicnicUI'
@@ -48,7 +47,7 @@ type Props = {
   initialSegment?: string | null
   initialQuery?: string | null
   onOpenDish: (id: string) => void
-  onOpenSettings: () => void
+  onOpenSettings?: () => void
   onOpenWishes: () => void
   onOpenTonight?: (to: string) => void
 }
@@ -130,8 +129,10 @@ export function MenuPage({
     })
   })
   const [nowTick, setNowTick] = useState(() => Date.now())
+  const [stapleViewOverride, setStapleViewOverride] = useState<MenuViewMode | null>(null)
 
   const { segment, category, query, searchOpen, viewMode, visibleLimit } = viewState
+  const effectiveViewMode: MenuViewMode = category === '主食' ? (stapleViewOverride ?? 'list') : viewMode
 
   const searchBarRef = useRef<HTMLInputElement | null>(null)
   const shouldFocusSearchRef = useRef(false)
@@ -492,11 +493,11 @@ export function MenuPage({
 
   function handleSelectCategory(nextCategory: string) {
     if (nextCategory === category) return
+    setStapleViewOverride(null)
     applyUserViewChange(
       prev => ({
         ...prev,
         category: nextCategory,
-        viewMode: nextCategory === '主食' ? 'list' : prev.viewMode,
         visibleLimit: MENU_PAGE_BATCH,
       }),
       { resetScroll: true },
@@ -615,6 +616,10 @@ export function MenuPage({
   }
 
   function handleSetViewMode(nextMode: MenuViewMode) {
+    if (category === '主食') {
+      setStapleViewOverride(nextMode)
+      return
+    }
     if (nextMode === viewMode) return
     applyUserViewChange(prev => ({ ...prev, viewMode: nextMode }))
   }
@@ -632,11 +637,6 @@ export function MenuPage({
   function handleOpenDishItem(dishId: string) {
     snapshotScrollBeforeLeave()
     onOpenDish(dishId)
-  }
-
-  function handleOpenSettingsPage() {
-    snapshotScrollBeforeLeave()
-    onOpenSettings()
   }
 
   function handleOpenWishesPage() {
@@ -1059,18 +1059,18 @@ export function MenuPage({
       <div className="mm-view-toggle" role="group" aria-label="餐牌视图切换">
         <button
           type="button"
-          className={`mm-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
+          className={`mm-view-btn ${effectiveViewMode === 'grid' ? 'active' : ''}`}
           aria-label="切换为画册视图"
-          aria-pressed={viewMode === 'grid'}
+          aria-pressed={effectiveViewMode === 'grid'}
           onClick={() => handleSetViewMode('grid')}
         >
           <GridIcon size={17} />
         </button>
         <button
           type="button"
-          className={`mm-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+          className={`mm-view-btn ${effectiveViewMode === 'list' ? 'active' : ''}`}
           aria-label="切换为目录视图"
-          aria-pressed={viewMode === 'list'}
+          aria-pressed={effectiveViewMode === 'list'}
           onClick={() => handleSetViewMode('list')}
         >
           <ListIcon size={17} />
@@ -1366,26 +1366,65 @@ export function MenuPage({
       {/* 顶部餐厅门面招牌（Plan C 双人俱乐部） */}
       <header className="mm-masthead">
         <div className="mm-masthead-top">
-          <div className="mm-masthead-brand">
-            <LanlanSeal name={state.name} size={36} />
-            <div style={{ minWidth: 0 }}>
-              <h1 className="mm-brand-title">{state.name}</h1>
-              <span className="mm-masthead-hours">
-                <span className={`mm-hours-dot ${hoursInfo.closed ? 'closed' : ''}`} />
-                <span>{hoursInfo.text}</span>
-              </span>
+          {onOpenSettings ? (
+            <button
+              type="button"
+              className="mm-masthead-brand mm-brand-trigger"
+              aria-label="打开小馆设置"
+              onClick={() => {
+                snapshotScrollBeforeLeave()
+                onOpenSettings()
+              }}
+            >
+              <LanlanSeal name={state.name} size={36} />
+              <div style={{ minWidth: 0 }}>
+                <h1 className="mm-brand-title">{state.name}</h1>
+                <span className="mm-masthead-hours">
+                  <span className={`mm-hours-dot ${hoursInfo.closed ? 'closed' : ''}`} />
+                  <span>{hoursInfo.text}</span>
+                </span>
+              </div>
+            </button>
+          ) : (
+            <div className="mm-masthead-brand">
+              <LanlanSeal name={state.name} size={36} />
+              <div style={{ minWidth: 0 }}>
+                <h1 className="mm-brand-title">{state.name}</h1>
+                <span className="mm-masthead-hours">
+                  <span className={`mm-hours-dot ${hoursInfo.closed ? 'closed' : ''}`} />
+                  <span>{hoursInfo.text}</span>
+                </span>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="mm-masthead-primary">
             {showPicnicHeroStage && !isEarlyMenu && (
-              <button type="button" className="mm-find" aria-label="搜索与筛选" aria-expanded={searchOpen}
+              <button
+                type="button"
+                className={`mm-find${searchOpen ? ' is-open' : ''}`}
+                aria-label={searchOpen ? '收起搜索与筛选' : '搜索与筛选'}
+                aria-expanded={searchOpen}
                 onClick={() => {
                   shouldFocusSearchRef.current = !searchOpen
                   applyUserViewChange(prev => ({ ...prev, searchOpen: !prev.searchOpen }))
-                }}>
-                <SearchIcon size={21} />
+                }}
+              >
+                {searchOpen ? <CloseIcon size={18} /> : <SearchIcon size={21} />}
               </button>
+            )}
+            {!showPicnicHeroStage && !isPureEmpty && !isEarlyMenu && activeDishes.length > 0 && (
+              <PicnicButton
+                size="sm"
+                pill
+                className="mm-ai-pill-btn"
+                onClick={() => setAiRecommendOpen(true)}
+              >
+                <span className="mm-btn-inner">
+                  <FlameIcon size={13} />
+                  <span>配一桌</span>
+                </span>
+              </PicnicButton>
             )}
             {chef && !isPureEmpty && (
               <PicnicButton
@@ -1401,14 +1440,6 @@ export function MenuPage({
                 </span>
               </PicnicButton>
             )}
-            <button
-              type="button"
-              className="btn mm-settings-btn"
-              aria-label="小馆设置"
-              onClick={handleOpenSettingsPage}
-            >
-              <SettingsIcon size={18} />
-            </button>
           </div>
         </div>
       </header>
@@ -1504,7 +1535,7 @@ export function MenuPage({
                 onClick={handleOpenWishesPage}
               >
                 <HeartIcon filled size={15} />
-                <span>许愿</span>
+                <span>许愿池</span>
               </button>
             </div>
           </div>
@@ -1550,20 +1581,6 @@ export function MenuPage({
             {isEarlyMenu && searchOpen && !query && (
               <PicnicButton size="sm" variant="ghost" onClick={handleClearSearch}>
                 收起
-              </PicnicButton>
-            )}
-
-            {!showPicnicHeroStage && activeDishes.length > 0 && (
-              <PicnicButton
-                size="sm"
-                pill
-                className="mm-ai-pill-btn"
-                onClick={() => setAiRecommendOpen(true)}
-              >
-                <span className="mm-btn-inner">
-                  <FlameIcon size={13} />
-                  <span>配一桌</span>
-                </span>
               </PicnicButton>
             )}
 
@@ -1616,11 +1633,11 @@ export function MenuPage({
               <button
                 type="button"
                 className="btn mm-compact-tool-btn"
-                aria-label={viewMode === 'grid' ? '切换为目录视图' : '切换为画册视图'}
-                aria-pressed={viewMode === 'list'}
-                onClick={() => handleSetViewMode(viewMode === 'grid' ? 'list' : 'grid')}
+                aria-label={effectiveViewMode === 'grid' ? '切换为目录视图' : '切换为画册视图'}
+                aria-pressed={effectiveViewMode === 'list'}
+                onClick={() => handleSetViewMode(effectiveViewMode === 'grid' ? 'list' : 'grid')}
               >
-                {viewMode === 'grid' ? <ListIcon size={17} /> : <GridIcon size={17} />}
+                {effectiveViewMode === 'grid' ? <ListIcon size={17} /> : <GridIcon size={17} />}
               </button>
             </div>
           </div>
@@ -1774,7 +1791,7 @@ export function MenuPage({
           </div>
         ) : filteredDishes.length === 0 ? (
           renderFilteredEmptyState()
-        ) : viewMode === 'grid' ? (
+        ) : effectiveViewMode === 'grid' ? (
           displayedDishes.length === 1 && !query.trim() && segment !== 'archived' ? (
             renderSingleFeatureCard(displayedDishes[0])
           ) : displayedDishes.length === 2 && !query.trim() && segment !== 'archived' ? (
@@ -1810,7 +1827,6 @@ export function MenuPage({
                 dish.minutes ? `${dish.minutes}分钟` : null,
                 stats && stats.cookedCount > 0 ? `做过${stats.cookedCount}次` : null,
                 stats?.wantAgainActive ? '下次还想吃' : null,
-                dish.signature ? '招牌' : null,
               ].filter(Boolean)
 
               return (

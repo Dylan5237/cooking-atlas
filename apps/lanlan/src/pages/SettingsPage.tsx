@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import ginghamPeekUrl from '../assets/picnic/gingham-peek-strip.webp'
 import { ApiError, exportRestaurantJson } from '../lib/api'
+import '../styles/dinner-flow.css'
 import { formatCountdown } from '../lib/date'
 import { isChef } from '../lib/domainView'
 import { useApp } from '../state/AppContext'
@@ -165,9 +165,6 @@ export function SettingsPage({ onBack }: Props) {
       </header>
 
       <section className="page-section" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div className="ll-peek-strip" style={{ borderRadius: 16 }}>
-          <img src={ginghamPeekUrl} alt="" aria-hidden="true" width={460} height={76} />
-        </div>
         {/* 我的个人资料（双方都可改） */}
         <form className="paper-block" onSubmit={handleSaveProfile}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>

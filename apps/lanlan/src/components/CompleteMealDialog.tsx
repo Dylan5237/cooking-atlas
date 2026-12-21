@@ -10,6 +10,7 @@ export interface CompleteMealDialogProps {
   cancelLabel?: string
   dishNames?: string[]
   isEarlyCompletion?: boolean
+  earlyWarningText?: string
   onClose: () => void
   onConfirm: () => void
 }
@@ -23,6 +24,7 @@ export function CompleteMealDialog({
   cancelLabel,
   dishNames = [],
   isEarlyCompletion = false,
+  earlyWarningText,
   onClose,
   onConfirm,
 }: CompleteMealDialogProps) {
@@ -56,7 +58,7 @@ export function CompleteMealDialog({
           </div>
           {isEarlyCompletion && (
             <div className="notice notice-amber">
-              采购清单还有未勾选食材，或暂未开启做饭模式；如已提前准备妥当，也可直接提前上菜开饭。
+              {earlyWarningText ?? '采购清单还有未勾选食材；如已买齐或备好，可直接上菜开饭。'}
             </div>
           )}
         </div>

@@ -9,7 +9,6 @@ import {
   storefrontOutline,
 } from 'ionicons/icons'
 import type { AuthInput } from '../../contract'
-import ginghamPeekUrl from '../assets/picnic/gingham-peek-strip.webp'
 import propGarlicUrl from '../assets/picnic/prop-garlic.webp'
 import propScallionUrl from '../assets/picnic/prop-scallion.webp'
 import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
@@ -298,11 +297,7 @@ export function WelcomePage({ onSuccess }: Props) {
               <div style={{ width: 38, flexShrink: 0 }} aria-hidden="true" />
             </header>
 
-            <section className="wm-card" style={{ overflow: 'hidden', paddingTop: 0 }}>
-              <div className="ll-peek-strip" style={{ margin: '0 -16px 2px' }}>
-                <img src={ginghamPeekUrl} alt="" aria-hidden="true" width={460} height={76} />
-              </div>
-
+            <section className="wm-card">
               {authNotice && (
                 <div className="wm-alert wm-alert-amber">
                   <IonIcon icon={alertCircle} className="wm-alert-icon" aria-hidden="true" />

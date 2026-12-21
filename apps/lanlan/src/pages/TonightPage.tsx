@@ -1,6 +1,4 @@
 import { mealEnergy } from '../../shared/energy'
-import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
-import ginghamPeekUrl from '../assets/picnic/gingham-peek-strip.webp'
 import { EnergySummary } from '../components/EnergySummary'
 import { CompleteMealDialog } from '../components/CompleteMealDialog'
 import { PicnicButton } from '../components/PicnicUI'
@@ -980,13 +978,8 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook, onOpenShopping }
               </div>
             )}
 
-            {/* 餐单头部与本餐菜品（Plan C 双边框餐单 + 欢呼碗插图横幅） */}
+            {/* 餐单头部与本餐菜品（Plan C 双边框餐单） */}
             <div className="ll-menu-parchment">
-              {meal.status !== 'completed' && (
-                <div className="ll-twin-banner" style={{ marginBottom: 12 }}>
-                  <img src={twinBowlsBannerUrl} alt="" aria-hidden="true" width={460} height={112} />
-                </div>
-              )}
               <div className="df-meal-header">
                 <div className="df-meal-meta-row">
                   <div className="df-meal-date tabular">
@@ -1546,9 +1539,6 @@ export function TonightPage({ onGoMenu, onOpenDish, onOpenCook, onOpenShopping }
             </div>
           ) : (
             <div className="df-stack" style={{ paddingBottom: 16 }}>
-              <div className="ll-peek-strip">
-                <img src={ginghamPeekUrl} alt="" aria-hidden="true" width={460} height={76} />
-              </div>
               {closeGuardOpen && adjustDirty && (
                 <div className="df-adjust-guard" role="alert">
                   <div style={{ fontWeight: 600, fontSize: 14 }}>

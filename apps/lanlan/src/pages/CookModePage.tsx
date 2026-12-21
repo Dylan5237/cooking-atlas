@@ -669,6 +669,13 @@ export function CookModePage({ mealId, onBack, onCompleted }: Props) {
         confirmLabel={isFutureMeal ? '提前到今天开饭' : '上菜开饭'}
         dishNames={mealDishes.map(d => d.title)}
         isEarlyCompletion={!allDishesDone || meal.shopping.some(i => i.status === 'needed')}
+        earlyWarningText={
+          meal.shopping.some(i => i.status === 'needed') && !allDishesDone
+            ? '采购清单还有未勾选食材，且有菜尚未标「出锅」；如已做好可直接上菜开饭。'
+            : meal.shopping.some(i => i.status === 'needed')
+              ? '采购清单还有未勾选食材；如已买齐或家里已有，可直接上菜开饭。'
+              : '还有菜尚未标「出锅」；如已全部做好，可直接上菜开饭。'
+        }
         busy={completeBusy}
         onClose={() => setCompleteConfirmOpen(false)}
         onConfirm={() => void handleCompleteMeal()}

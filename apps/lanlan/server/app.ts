@@ -376,6 +376,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     } else if (reply.statusCode === 200) {
       if (isHashedEntryAssetPath(pathname)) {
         reply.header('Cache-Control', 'public, max-age=31536000, immutable')
+      } else if (pathname === '/sw.js') {
+        reply.header('Cache-Control', 'no-cache')
       } else if (String(reply.getHeader('content-type') || '').toLowerCase().startsWith('text/html')) {
         reply.header('Cache-Control', 'no-cache')
       }

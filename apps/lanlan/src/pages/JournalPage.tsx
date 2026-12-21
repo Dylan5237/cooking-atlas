@@ -1,4 +1,3 @@
-import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
 import { PicnicButton } from '../components/PicnicUI'
 import { mealEnergy } from '../../shared/energy'
 import type { Energy, Meal, Memory, State } from '../../contract'
@@ -438,10 +437,6 @@ export function JournalPage({
       </header>
 
       <section className="page-section df-stack" style={{ gap: 16 }}>
-        <div className="ll-twin-banner">
-          <img src={twinBowlsBannerUrl} alt="" aria-hidden="true" width={460} height={112} />
-        </div>
-
         <details className="journal-archive">
           <summary>小馆档案 · {completedMealsDesc.length} 顿饭</summary>
         <div className="journal-summary">
@@ -725,17 +720,8 @@ export function JournalPage({
                         </div>
                       )}
 
-                      {hasAnySnapshotEnergy && (
-                        <EnergySummary
-                          energy={displayEnergy}
-                          servings={2}
-                          compact
-                          scopeLabel={filterDishId ? '仅这道菜' : '整餐'}
-                        />
-                      )}
-
                       {/* 菜品与双人餐后记事 */}
-                      <div className="df-stack-sm" style={{ marginTop: hasAnySnapshotEnergy && mealPhotos.length === 0 ? 10 : 0 }}>
+                      <div className="df-stack-sm" style={{ marginTop: 0 }}>
                         {dishEntries.map(entry => {
                           if (filterDishId && entry.id !== filterDishId) return null
                           const fallbackSnapPhoto = !photoDishSet.has(entry.id)
@@ -825,6 +811,17 @@ export function JournalPage({
                           )
                         })}
                       </div>
+
+                      {hasAnySnapshotEnergy && (
+                        <div style={{ marginTop: 10 }}>
+                          <EnergySummary
+                            energy={displayEnergy}
+                            servings={2}
+                            compact
+                            scopeLabel={filterDishId ? '仅这道菜' : '整餐'}
+                          />
+                        </div>
+                      )}
                     </article>
                     </div>
                   )

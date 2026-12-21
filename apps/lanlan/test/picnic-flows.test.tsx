@@ -308,7 +308,6 @@ describe('Plan C 野餐俱乐部关键交互与边界流', () => {
     const host = await mountNode(
       createElement(MenuPage, {
         onOpenDish: vi.fn(),
-        onOpenSettings: vi.fn(),
         onOpenWishes,
       }),
     )
@@ -339,5 +338,31 @@ describe('Plan C 野餐俱乐部关键交互与边界流', () => {
     expect(host.querySelectorAll('.staple-index .dish-list-row').length).toBe(1)
     expect(host.querySelector('.staple-title')?.textContent).toBe('主食分类图鉴')
     expect(host.textContent).toContain('番茄牛肉面')
+
+    // 离开「主食」后恢复画册视图，不篡改持久化 viewMode
+    const allBtn = [...host.querySelectorAll('.mm-cat-btn')].find(
+      b => b.textContent?.trim() === '全部',
+    ) as HTMLButtonElement
+    await act(async () => allBtn.click())
+    expect(host.querySelector('.staple-index')).toBeNull()
+    expect(host.querySelector('.dish-grid')).not.toBeNull()
+  })
+
+  test('MenuPage 点击左侧店招触发 onOpenSettings', async () => {
+    const state = makeBaseState()
+    mockAppContext(state)
+    const onOpenSettings = vi.fn()
+    const host = await mountNode(
+      createElement(MenuPage, {
+        onOpenDish: vi.fn(),
+        onOpenSettings,
+        onOpenWishes: vi.fn(),
+      }),
+    )
+
+    const brandBtn = host.querySelector<HTMLButtonElement>('.mm-brand-trigger')!
+    expect(brandBtn).not.toBeNull()
+    await act(async () => brandBtn.click())
+    expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })
 })

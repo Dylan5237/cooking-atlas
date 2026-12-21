@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import twinBowlsBannerUrl from '../assets/picnic/twin-bowls-banner.webp'
 import { PicnicButton, PicnicTabs } from '../components/PicnicUI'
 import { formatShortChinaDate } from '../lib/date'
 import { getMemberName, isChef } from '../lib/domainView'
@@ -106,7 +105,7 @@ export function WishesPage({ onOpenDish }: Props) {
     <div>
       <header className="page-topbar">
         <div className="topbar-row">
-          <h1 className="topbar-title">许愿与学会</h1>
+          <h1 className="topbar-title">许愿池</h1>
           <div className="topbar-actions">
             <PicnicButton size="sm" onClick={() => setPantryOpen(true)}>
               家里食材({state.pantry.length})
@@ -127,9 +126,6 @@ export function WishesPage({ onOpenDish }: Props) {
       </header>
 
       <div className="page-section" style={{ paddingBottom: 0 }}>
-        <div className="ll-twin-banner" style={{ marginBottom: 12 }}>
-          <img src={twinBowlsBannerUrl} alt="" aria-hidden="true" width={460} height={112} />
-        </div>
         <PicnicTabs
           items={[
             { key: 'pending' as const, label: '想吃清单', badge: pendingWishes.length },

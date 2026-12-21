@@ -193,7 +193,6 @@ test('主厨打开菜单看到对方提交的 requested 餐单并直达 /tonight
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={onOpenTonight}
     />,
@@ -239,7 +238,6 @@ test('多餐单给出准确数量与优先目标，不误报已接/已完成/自
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={onOpenTonight}
     />,
@@ -264,7 +262,6 @@ test('多餐单给出准确数量与优先目标，不误报已接/已完成/自
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={onOpenTonight}
     />,
@@ -287,7 +284,6 @@ test('多餐单给出准确数量与优先目标，不误报已接/已完成/自
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={onOpenTonight}
     />,
@@ -306,7 +302,6 @@ test('多餐单给出准确数量与优先目标，不误报已接/已完成/自
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={onOpenTonight}
     />,
@@ -336,7 +331,6 @@ test('121 道菜单搜「芦笋」切「收藏」无交集时清晰解释、切�
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={vi.fn()}
     />,
@@ -468,7 +462,6 @@ test('开店页保留 open.cmd 与关店/登录逻辑且去掉换手机暗示，
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={vi.fn()}
     />,
@@ -486,7 +479,6 @@ test('开店页保留 open.cmd 与关店/登录逻辑且去掉换手机暗示，
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
       onOpenTonight={vi.fn()}
     />,

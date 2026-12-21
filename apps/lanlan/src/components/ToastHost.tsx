@@ -17,29 +17,37 @@ export function ToastHost({ toasts, onDismiss }: Props) {
   return (
     <div className="toast-host" aria-live="polite">
       {toasts.map(item => (
-        <div key={item.id} className={`toast-item ${item.kind}`}>
+        <div
+          key={item.id}
+          className={`toast-item ${item.kind} is-${item.kind}`}
+          role={item.kind === 'error' ? 'alert' : undefined}
+          onClick={() => onDismiss(item.id)}
+        >
           <span style={{ flex: 1, lineHeight: 1.4 }}>{item.text}</span>
           {item.actionLabel && item.onAction && (
             <button
               type="button"
-              onClick={() => {
+              className="toast-action-btn"
+              onClick={e => {
+                e.stopPropagation()
                 onDismiss(item.id)
                 item.onAction?.()
-              }}
-              style={{
-                padding: '6px 10px',
-                minHeight: 32,
-                borderRadius: 4,
-                background: 'rgba(252, 251, 248, 0.18)',
-                color: '#FCFBF8',
-                fontSize: 12,
-                fontWeight: 600,
-                flexShrink: 0,
               }}
             >
               {item.actionLabel}
             </button>
           )}
+          <button
+            type="button"
+            className="toast-close-btn"
+            aria-label="关闭提示"
+            onClick={e => {
+              e.stopPropagation()
+              onDismiss(item.id)
+            }}
+          >
+            ×
+          </button>
         </div>
       ))}
     </div>

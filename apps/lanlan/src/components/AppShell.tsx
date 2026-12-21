@@ -238,7 +238,7 @@ export function AppShell({
             >
               <span className="sidebar-nav-label">
                 {renderNavIcon('wishes', activeTab === 'wishes')}
-                <span>想吃池</span>
+                <span>许愿池</span>
               </span>
               {unfulfilledWishes > 0 && <span className="tab-count">{unfulfilledWishes}</span>}
             </button>

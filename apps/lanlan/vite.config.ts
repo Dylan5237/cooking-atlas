@@ -19,7 +19,27 @@ function ionicPureAnnotationsPlugin(): Plugin {
 
 export default defineConfig({
   esbuild: { jsx: 'automatic' },
-  plugins: [ionicPureAnnotationsPlugin()],
+  plugins: [
+    ionicPureAnnotationsPlugin(),
+    {
+      name: 'lanlan-menu-preload',
+      apply: 'build',
+      transformIndexHtml(html, { bundle }) {
+        // Start fetching the menu alongside the entry without executing it before login.
+        const menu = Object.values(bundle ?? {}).find(item => item.type === 'chunk' && item.name === 'DiningRoom')
+        if (!menu || menu.type !== 'chunk') return []
+        // The inline loading screen can paint before the full stylesheet arrives.
+        const sheet = html.match(/<link rel="stylesheet"[^>]*href="\/assets\/index-[^"]+\.css"[^>]*>/)?.[0]
+        if (sheet) html = html.replace(sheet, '').replace('</body>', sheet + '\n  </body>')
+        return { html, tags: [
+          { tag: 'link', attrs: { rel: 'modulepreload', href: '/' + menu.fileName, crossorigin: '', fetchpriority: 'low' } },
+          ...Array.from(menu.viteMetadata?.importedCss ?? [], file => ({
+            tag: 'link', attrs: { rel: 'preload', as: 'style', href: '/' + file, crossorigin: '', fetchpriority: 'low' },
+          })),
+        ] }
+      },
+    },
+  ],
   build: {
     rollupOptions: {
       // 登录后各页面沿用服务端 DiningRoom 哈希资源的预压缩和缓存策略。

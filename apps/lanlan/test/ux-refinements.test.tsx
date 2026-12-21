@@ -6,6 +6,7 @@ import type { Dish, State } from '../contract'
 import { AppShell } from '../src/components/AppShell'
 import { OrderSheet } from '../src/components/OrderSheet'
 import { MobileOrderTray } from '../src/components/OrderTrayBar'
+import { ToastHost } from '../src/components/ToastHost'
 import { computeAllDishStats } from '../src/lib/domainView'
 import { DishDetailPage } from '../src/pages/DishDetailPage'
 import { MenuPage } from '../src/pages/MenuPage'
@@ -345,6 +346,28 @@ test('OrderSheet 明示固定 2 人份点单规则，且未分类菜品不伪装
   expect(metaItems).toContain('1 道菜')
   expect(text).toContain('未分类')
   expect(text).not.toContain('家常菜')
+  expect(text.indexOf('已选菜品')).toBeLessThan(text.indexOf('用餐日期'))
+})
+
+test('ToastHost 支持点击关闭按钮和轻点提示条关闭', async () => {
+  const onDismiss = vi.fn()
+  const { host, render } = setupMount()
+
+  await render(
+    <ToastHost
+      toasts={[{ id: 't-1', kind: 'success', text: '已保存' }]}
+      onDismiss={onDismiss}
+    />,
+  )
+
+  const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="关闭提示"]')!
+  expect(closeBtn).not.toBeNull()
+  await act(async () => closeBtn.click())
+  expect(onDismiss).toHaveBeenCalledWith('t-1')
+
+  const item = host.querySelector<HTMLElement>('.toast-item')!
+  await act(async () => item.click())
+  expect(onDismiss).toHaveBeenCalledTimes(2)
 })
 
 test('MenuPage 空菜单明示菜名即可上架且不强迫拍照，未分类菜品在各视图显式展示未分类（LL-25）', async () => {
@@ -355,7 +378,6 @@ test('MenuPage 空菜单明示菜名即可上架且不强迫拍照，未分类�
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
     />,
   )
@@ -370,7 +392,6 @@ test('MenuPage 空菜单明示菜名即可上架且不强迫拍照，未分类�
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
     />,
   )
@@ -384,7 +405,6 @@ test('MenuPage 空菜单明示菜名即可上架且不强迫拍照，未分类�
   await render(
     <MenuPage
       onOpenDish={vi.fn()}
-      onOpenSettings={vi.fn()}
       onOpenWishes={vi.fn()}
     />,
   )

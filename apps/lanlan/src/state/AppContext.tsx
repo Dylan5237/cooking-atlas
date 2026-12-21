@@ -228,13 +228,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const pushToast = useCallback(
-    (toast: Omit<ToastMessage, 'id'>, durationMs = 3600) => {
+    (toast: Omit<ToastMessage, 'id'>, durationMs?: number) => {
       const id = createRequestId()
-      setToasts(prev => [...prev.slice(-2), { ...toast, id }])
-      if (durationMs > 0) {
+      const ms = durationMs ?? (toast.kind === 'error' ? 3600 : 2800)
+      setToasts([{ ...toast, id }])
+      if (ms > 0) {
         window.setTimeout(() => {
           setToasts(prev => prev.filter(item => item.id !== id))
-        }, durationMs)
+        }, ms)
       }
     },
     [],

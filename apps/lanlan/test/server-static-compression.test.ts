@@ -514,4 +514,13 @@ describe('静态入口与 DiningRoom 分块预压缩', () => {
     expect(missingAsset.statusCode).toBe(404)
     expect(String(missingAsset.headers['cache-control'] || '')).not.toContain('immutable')
   })
+
+  it('sw.js 返回 no-cache 以便发版后浏览器及时检查更新', async () => {
+    const fixture = makeFixture()
+    fs.writeFileSync(path.join(fixture.distDir, 'sw.js'), 'self.addEventListener("fetch", () => {})')
+    const { app } = await openApp(fixture.distDir)
+    const res = await app.inject({ method: 'GET', url: '/sw.js' })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-cache')
+  })
 })

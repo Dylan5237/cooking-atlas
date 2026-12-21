@@ -625,6 +625,25 @@ button.paper-block {
   flex-direction: column;
   overflow: hidden;
   outline: none;
+  opacity: 1;
+  animation: ll-drawer-in 180ms var(--ease-picnic) both;
+}
+
+@keyframes ll-drawer-in {
+  from {
+    transform: translateY(16px);
+    opacity: 0.01;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer-panel {
+    animation: none;
+  }
 }
 
 .drawer-panel.narrow {
@@ -907,7 +926,8 @@ button.paper-block {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(82px + var(--safe-bottom));
+  top: calc(12px + var(--safe-top));
+  bottom: auto;
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -924,7 +944,7 @@ button.paper-block {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  padding: 10px 14px;
+  padding: 10px 12px 10px 14px;
   border-radius: 14px;
   background: var(--ink-primary);
   color: var(--bg-paper);
@@ -932,6 +952,7 @@ button.paper-block {
   font-weight: 500;
   line-height: 1.4;
   box-shadow: var(--shadow-md);
+  cursor: pointer;
 }
 
 .toast-item.is-success {
@@ -952,6 +973,23 @@ button.paper-block {
   color: var(--ink-on-dark);
   font-size: 12.5px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.toast-close-btn {
+  flex-shrink: 0;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(253, 251, 244, 0.14);
+  color: var(--ink-on-dark);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 

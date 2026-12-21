@@ -9,7 +9,11 @@ import { AppProvider, useApp } from './state/AppContext'
 
 const loadDiningRoom = () => import('./DiningRoom')
 const DiningRoom = lazy(loadDiningRoom)
-const loadMotionFeatures = () => import('./lib/motionFeatures').then(mod => mod.default)
+// Keep animation code off the critical path on bandwidth-limited connections.
+const loadMotionFeatures = async () => {
+  await new Promise(resolve => window.setTimeout(resolve, 1800))
+  return (await import('./lib/motionFeatures')).default
+}
 
 function LoadingScreen() {
   return (

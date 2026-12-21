@@ -3,14 +3,14 @@
    ========================================================= */
 
 .energy-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--line-hairline);
+  background: var(--bg-paper);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  padding: 12px 14px;
+  padding: 8px 11px;
 }
 
 .energy-card.is-partial {
-  border-left: 3px solid rgba(125, 80, 18, 0.68);
+  border-left: 2px solid var(--border-strong);
 }
 
 .energy-card.is-unknown {
@@ -20,7 +20,7 @@
 }
 
 .energy-card.is-zero {
-  border-left: 3px solid rgba(63, 97, 72, 0.55);
+  border-left: 2px solid rgba(63, 97, 72, 0.38);
 }
 
 .energy-head {
@@ -158,14 +158,14 @@
 }
 
 .energy-missing-strip {
-  margin-top: 10px;
-  padding: 7px 10px;
-  border-radius: var(--radius-media);
-  border-left: 3px solid rgba(125, 80, 18, 0.55);
-  background: var(--amber-tint);
-  color: var(--amber-ink);
-  font-size: 13px;
-  line-height: 1.5;
+  margin-top: 6px;
+  padding: 0;
+  border-radius: 0;
+  border-left: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
   word-break: break-word;
   display: flex;
   flex-direction: column;
@@ -177,17 +177,17 @@
 }
 
 .energy-partial-body {
-  margin-top: 8px;
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 4px;
 }
 
 .energy-partial-headline {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.4;
-  color: var(--amber-ink);
+  color: var(--ink-secondary);
 }
 
 .energy-partial-body .energy-missing-strip {
@@ -236,12 +236,12 @@
 /* compact 日记收纳态 */
 .energy-compact {
   background: var(--bg-paper);
-  border: 1px solid var(--line-hairline);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-media);
 }
 
 .energy-compact.is-partial {
-  border-left: 3px solid rgba(125, 80, 18, 0.68);
+  border-left: 2px solid var(--border-strong);
 }
 
 .energy-compact.is-unknown {
@@ -250,17 +250,17 @@
 }
 
 .energy-compact.is-zero {
-  border-left: 3px solid rgba(63, 97, 72, 0.55);
+  border-left: 2px solid rgba(63, 97, 72, 0.38);
 }
 
 .energy-compact-trigger {
   width: 100%;
   min-height: 44px;
-  padding: 9px 11px;
+  padding: 7px 10px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 5px;
+  gap: 3px;
   text-align: left;
   transition: background-color 160ms var(--ease-bistro);
 }
@@ -284,25 +284,25 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 6px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--ink-secondary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
 }
 
 .energy-compact-figures {
-  color: var(--ink-primary);
+  color: var(--ink-secondary);
   font-weight: 600;
 }
 
 .energy-compact-partial-title {
-  color: var(--amber-ink);
-  font-weight: 600;
+  color: var(--ink-secondary);
+  font-weight: 500;
 }
 
 .energy-compact-missing {
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--amber-ink);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
   word-break: break-word;
 }
 

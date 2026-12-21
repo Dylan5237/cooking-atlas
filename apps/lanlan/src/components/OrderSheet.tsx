@@ -1,4 +1,3 @@
-import ginghamPeekUrl from '../assets/picnic/gingham-peek-strip.webp'
 import { PicnicButton } from './PicnicUI'
 import { useEffect, useMemo, useState } from 'react'
 import type { Dish } from '../../contract'
@@ -162,30 +161,121 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
       }
     >
       <div className="order-sheet-content">
-        <div className="ll-peek-strip" style={{ marginBottom: 12 }}>
-          <img src={ginghamPeekUrl} alt="" aria-hidden="true" width={460} height={76} />
-        </div>
         <div className="order-sheet-summary" role="status">
           <div className="order-sheet-summary-head">
-            <span className="order-sheet-summary-label">本次核对</span>
+            <div className="order-sheet-summary-meta tabular">
+              <span className="order-sheet-meta-item">{dateLabel}</span>
+              <span className="order-sheet-meta-dot" aria-hidden="true">·</span>
+              <span className="order-sheet-meta-item">{slotLabel}</span>
+              <span className="order-sheet-meta-dot" aria-hidden="true">·</span>
+              <span className="order-sheet-meta-item">{selectedDishes.length} 道菜</span>
+            </div>
             <span className="tag order-sheet-summary-servings tabular">固定 2 人份</span>
           </div>
-          <div className="order-sheet-summary-meta tabular">
-            <span className="order-sheet-meta-item">{dateLabel}</span>
-            <span className="order-sheet-meta-dot" aria-hidden="true">·</span>
-            <span className="order-sheet-meta-item">{slotLabel}</span>
-            <span className="order-sheet-meta-dot" aria-hidden="true">·</span>
-            <span className="order-sheet-meta-item">{selectedDishes.length} 道菜</span>
-          </div>
           <span className="order-sheet-summary-hint">
-            采购与整桌热量同按 2 人份，详情页份数仅作预览
+            采购与热量同按 2 人份，详情页份数仅作预览
           </span>
+        </div>
+
+        {existingActiveMeal && (
+          <div className="df-inline-banner df-inline-banner-amber" style={{ marginBottom: 12 }}>
+            <span>
+              {formatChinaDateLabel(tray.date)}
+              {tray.slot === 'lunch' ? '午餐' : '晚餐'}已有进行中的安排，请换个餐期或先去「今晚」查看。
+            </span>
+            <div className="df-banner-actions">
+              <PicnicButton
+                size="sm"
+                onClick={() => {
+                  onClose()
+                  onOrdered()
+                }}
+              >
+                去看看当前安排
+              </PicnicButton>
+            </div>
+          </div>
+        )}
+
+        <div className="order-sheet-dishes-top" style={{ marginBottom: 14 }}>
+          <div className="df-order-head">
+            <div>
+              <div className="section-heading" style={{ margin: 0 }}>
+                已选菜品（{selectedDishes.length}/30）
+              </div>
+              {durationLabel && (
+                <div className="df-order-summary tabular" style={{ marginTop: 2 }}>
+                  {durationLabel}
+                </div>
+              )}
+            </div>
+            {selectedDishes.length > 0 && (
+              <PicnicButton
+                variant="ghost"
+                size="sm"
+                onClick={handleClearWithUndo}
+              >
+                全部清空
+              </PicnicButton>
+            )}
+          </div>
+
+          {clearedSnapshot && selectedDishes.length === 0 && (
+            <div className="df-undo-strip" style={{ marginBottom: 10 }}>
+              <span>已清空刚才选的 {clearedSnapshot.dishIds.length} 道菜</span>
+              <PicnicButton
+                size="sm"
+                onClick={handleUndoClear}
+              >
+                撤销清空
+              </PicnicButton>
+            </div>
+          )}
+
+          {selectedDishes.length === 0 ? (
+            <div className="df-inline-banner">
+              <span>餐单里还没有菜，先回菜单挑几道，或者让「配一桌」帮你搭好。</span>
+            </div>
+          ) : (
+            <ul className="df-hairline-list">
+              {selectedDishes.map(dish => (
+                <li key={dish.id} className="df-dish-row" style={{ padding: '9px 0' }}>
+                  <div className="df-dish-link" style={{ minHeight: 48 }}>
+                    <div className="df-dish-thumb-sm">
+                      {dish.photo ? (
+                        <PhotoFrame photoId={dish.photo} alt={dish.title} size="thumb" ratio="1x1" />
+                      ) : (
+                        <DishFallbackCard dish={dish} ratio="1x1" />
+                      )}
+                    </div>
+                    <div className="df-dish-meta">
+                      <div className="df-dish-title" style={{ fontSize: 15 }}>{dish.title}</div>
+                      <div className="df-dish-sub tabular">
+                        {dish.category.trim() || '未分类'}
+                        {dish.minutes ? ` · 约 ${dish.minutes} 分钟` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`移出 ${dish.title}`}
+                    onClick={() => {
+                      setClearedSnapshot(null)
+                      toggleTrayDish(dish.id)
+                    }}
+                  >
+                    <TrashIcon size={17} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div className="field">
           <span className="field-label">
             <span>用餐日期</span>
-            <span className="field-hint">已选：{dateLabel}</span>
           </span>
           <div className="df-date-row" role="group" aria-label="快捷选择用餐日期">
             <button
@@ -230,7 +320,6 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
         <div className="field">
           <span className="field-label">
             <span>餐期</span>
-            <span className="field-hint">已选：{slotLabel}</span>
           </span>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }} role="group" aria-label="选择餐期">
             {(['dinner', 'lunch'] as const).map(slot => {
@@ -254,120 +343,24 @@ export function OrderSheet({ open, onClose, onOrdered }: Props) {
           </div>
         </div>
 
-      {existingActiveMeal && (
-        <div className="df-inline-banner df-inline-banner-amber" style={{ marginBottom: 14 }}>
-          <span>
-            {formatChinaDateLabel(tray.date)}
-            {tray.slot === 'lunch' ? '午餐' : '晚餐'}已有进行中的安排，请换个餐期或先去「今晚」查看。
+        <div className="field">
+          <span className="field-label">
+            <span>点餐备注</span>
+            <span className="field-hint tabular">{tray.note.length}/500</span>
           </span>
-          <div className="df-banner-actions">
-            <PicnicButton
-              size="sm"
-              onClick={() => {
-                onClose()
-                onOrdered()
-              }}
-            >
-              去看看当前安排
-            </PicnicButton>
-          </div>
-        </div>
-      )}
-
-      <div className="field">
-        <span className="field-label">
-          <span>点餐备注</span>
-          <span className="field-hint tabular">{tray.note.length}/500</span>
-        </span>
-        <textarea
-          className="textarea"
-          rows={2}
-          maxLength={500}
-          placeholder="例如：少盐微辣、晚点开饭、想喝热汤…"
-          value={tray.note}
-          onChange={e => updateTrayMeta({ note: e.target.value })}
-        />
-      </div>
-
-      <div style={{ marginTop: 14 }}>
-        <div className="df-order-head">
-          <div>
-            <div className="section-heading" style={{ margin: 0 }}>
-              已选菜品（{selectedDishes.length}/30）
-            </div>
-            {durationLabel && (
-              <div className="df-order-summary tabular" style={{ marginTop: 2 }}>
-                {durationLabel}
-              </div>
-            )}
-          </div>
-          {selectedDishes.length > 0 && (
-            <PicnicButton
-              variant="ghost"
-              size="sm"
-              onClick={handleClearWithUndo}
-            >
-              全部清空
-            </PicnicButton>
-          )}
+          <textarea
+            className="textarea"
+            rows={2}
+            maxLength={500}
+            placeholder="例如：少盐微辣、晚点开饭、想喝热汤…"
+            value={tray.note}
+            onChange={e => updateTrayMeta({ note: e.target.value })}
+          />
         </div>
 
         {selectedDishes.length > 0 && (
           <EnergySummary energy={sumEnergy(selectedDishes.map(dish => dishEnergy(dish, 2)))} servings={2} compact />
         )}
-
-        {clearedSnapshot && selectedDishes.length === 0 && (
-          <div className="df-undo-strip" style={{ marginBottom: 10 }}>
-            <span>已清空刚才选的 {clearedSnapshot.dishIds.length} 道菜</span>
-            <PicnicButton
-              size="sm"
-              onClick={handleUndoClear}
-            >
-              撤销清空
-            </PicnicButton>
-          </div>
-        )}
-
-        {selectedDishes.length === 0 ? (
-          <div className="df-inline-banner">
-            <span>餐单里还没有菜，先回菜单挑几道，或者让「配一桌」帮你搭好。</span>
-          </div>
-        ) : (
-          <ul className="df-hairline-list">
-            {selectedDishes.map(dish => (
-              <li key={dish.id} className="df-dish-row" style={{ padding: '9px 0' }}>
-                <div className="df-dish-link" style={{ minHeight: 48 }}>
-                  <div className="df-dish-thumb-sm">
-                    {dish.photo ? (
-                      <PhotoFrame photoId={dish.photo} alt={dish.title} size="thumb" ratio="1x1" />
-                    ) : (
-                      <DishFallbackCard dish={dish} ratio="1x1" />
-                    )}
-                  </div>
-                  <div className="df-dish-meta">
-                    <div className="df-dish-title" style={{ fontSize: 15 }}>{dish.title}</div>
-                    <div className="df-dish-sub tabular">
-                      {dish.category.trim() || '未分类'}
-                      {dish.minutes ? ` · 约 ${dish.minutes} 分钟` : ''}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={`移出 ${dish.title}`}
-                  onClick={() => {
-                    setClearedSnapshot(null)
-                    toggleTrayDish(dish.id)
-                  }}
-                >
-                  <TrashIcon size={17} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
 
       {conflictNotice && (
         <div className="df-inline-banner df-inline-banner-amber" style={{ marginTop: 14 }}>

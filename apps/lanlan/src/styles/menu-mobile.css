@@ -80,6 +80,21 @@
   flex: 1;
 }
 
+.mm-brand-trigger {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px 2px 0;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 12px;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mm-brand-trigger:active {
+  background: var(--bg-subtle);
+}
+
 .mm-brand-mark {
   width: 38px;
   height: 38px;
@@ -190,15 +205,6 @@
   font-weight: 700;
 }
 
-.mm-settings-btn {
-  min-width: 40px;
-  min-height: 40px;
-  border-radius: 999px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  color: var(--ink-secondary);
-}
-
 /* ---------- Incoming Order Strip (Chef Handshake) ---------- */
 
 .mm-page .mh-incoming-wrap {
@@ -247,9 +253,13 @@
   align-items: center;
   gap: 6px;
   font-family: var(--font-display);
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 800;
+  line-height: 1.35;
   color: var(--cherry-deep);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mm-page .mh-incoming-dot {
@@ -338,9 +348,18 @@
 }
 
 .mm-tabs-shell {
-  padding: 8px var(--mm-pad-x) 4px;
+  padding: 4px var(--mm-pad-x) 2px;
   overflow-x: auto;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+}
+
+@media (min-width: 960px) {
+  .mm-tabs-shell {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
 }
 
 .mm-tabs-shell::-webkit-scrollbar {
@@ -531,7 +550,13 @@
 .mm-invite-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.mm-invite-head .tag {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mm-invite-title {
@@ -729,6 +754,8 @@
 }
 
 .mm-page .dish-card-meta-secondary {
+  display: block;
+  margin-top: 2px;
   font-size: 11.5px;
   color: var(--forest);
   font-weight: 600;
@@ -974,7 +1001,9 @@
   font-family: var(--font-display);
   font-size: 21px;
   font-weight: 800;
+  line-height: 1.3;
   color: var(--forest-deep);
+  text-wrap: balance;
 }
 
 .mm-empty-hero-desc {
@@ -1446,13 +1475,18 @@
 
 /* Keep the table, category rail and first pair of dishes in one viewport. */
 .mm-find { display:none }
+@media (min-width: 960px) {
+  .mm-masthead-brand { display: none; }
+  .mm-masthead-top { justify-content: flex-end; }
+}
 @media(max-width:959px) {
-  .picnic-home .mm-find { display:grid; place-items:center; width:44px; height:44px; color:var(--forest-deep) }
-  .picnic-home:not(.tools-open) :is(.mm-sticky-search,.mm-tabs-shell) { display:none }
+  .mm-page { margin-inline: calc(-1 * var(--space-page-x)); --mm-pad-x: 14px; }
+  .picnic-home .mm-find { display:grid; place-items:center; width:40px; height:40px; border:0; border-radius:999px; background:transparent; color:var(--forest-deep); cursor:pointer }
+  .picnic-home .mm-find.is-open { background:var(--cherry-tint); color:var(--cherry-deep) }
+  .picnic-home:not(.tools-open) .mm-sticky-search { display:none }
   .picnic-home:has(.mm-find[aria-expanded="true"]) .picnic-table { display:none }
-  .picnic-home .mm-masthead-primary { gap:0 }
-  .picnic-home .mm-masthead { padding-top:16px }
-  .picnic-home .mm-settings-btn { background:none; border:0; box-shadow:none }
+  .picnic-home .mm-masthead-primary { gap:4px }
+  .picnic-home .mm-masthead { padding-top:12px }
   .picnic-home .mm-hero-greeting-title { font-size:clamp(30px,8.6vw,38px); letter-spacing:-.04em; color:#16432e }
   .picnic-home .mm-hero-greeting { margin:10px 0 0 }
   .picnic-home .mm-cat-btn:not(.active) { border:1px solid #d8caab; background:#fff9e9 }
@@ -1490,6 +1524,7 @@
 }
 
 @media (max-width: 359px) {
+  .mm-page { --mm-pad-x: 10px; }
   .picnic-home .mm-masthead-hours { display: none }
   .picnic-home .mm-cat-strip { flex-wrap: wrap; gap: 8px 5px }
   .picnic-home .mm-cat-btn { min-width: 44px; padding-inline: 8px; flex: 1 0 auto }

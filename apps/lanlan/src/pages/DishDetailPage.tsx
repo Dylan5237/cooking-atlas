@@ -20,13 +20,11 @@ import {
   sliceDishHistory,
 } from '../lib/dishDetailHelpers'
 import {
-  formatApproxKcal,
   formatIngredientAmount,
   formatKcal,
   formatRatingText,
   getFavoritesSet,
   getMemberName,
-  inspectIngredientEnergy,
   isChef,
   isDishUsedInActiveMeal,
 } from '../lib/domainView'
@@ -308,7 +306,7 @@ export function DishDetailPage({
           </PicnicButton>
 
           <span className="topbar-title" style={{ flex: 1, textAlign: 'center' }}>
-            {dish.title}
+            菜品详情
           </span>
 
           <div className="topbar-actions">
@@ -577,23 +575,10 @@ export function DishDetailPage({
 
               {(dish.ingredients.length > 0 || hasManualKcal) ? (
                 <>
-                  <div ref={energySummaryRef} className="dish-energy-summary-wrap">
-                    <EnergySummary energy={displayEnergy} servings={servings} />
-                  </div>
-
-                  {hasManualKcal && dish.ingredients.length > 0 && (
-                    <div className="energy-manual-banner">
-                      按手填热量折算（原 {dish.servings} 人份 {formatKcal(dish.manualKcal!)}），下列食材仅作备料参考，不重复计算。
-                    </div>
-                  )}
-
                   {dish.ingredients.length > 0 && (
                     <ul className="recipe-ledger" style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid var(--line-hairline)' }}>
                       {dish.ingredients.map((item, idx) => {
                         const inPantry = pantryLowerSet.has(item.name.trim().toLowerCase())
-                        const inspection = !hasManualKcal
-                          ? inspectIngredientEnergy(item, dish.servings, servings)
-                          : null
                         return (
                           <li
                             key={`${item.name}-${idx}`}
@@ -620,23 +605,6 @@ export function DishDetailPage({
                                   </span>
                                 )}
                               </div>
-                              {inspection && (
-                                <div
-                                  className={`energy-ing-note tabular ${
-                                    inspection.status === 'counted'
-                                      ? 'is-counted'
-                                      : inspection.status === 'missing'
-                                        ? 'is-missing'
-                                        : ''
-                                  }`}
-                                >
-                                  {inspection.status === 'counted'
-                                    ? `已计入 · ${formatApproxKcal(inspection.kcal)}`
-                                    : inspection.status === 'zero'
-                                      ? '已计入 · 0 千卡'
-                                      : `未计入 · ${inspection.reason}`}
-                                </div>
-                              )}
                             </div>
                             <span
                               className="tabular"
@@ -654,6 +622,16 @@ export function DishDetailPage({
                       })}
                     </ul>
                   )}
+
+                  {hasManualKcal && dish.ingredients.length > 0 && (
+                    <div className="energy-manual-banner" style={{ marginTop: 10, marginBottom: 0 }}>
+                      按手填热量折算（原 {dish.servings} 人份 {formatKcal(dish.manualKcal!)}），下列食材仅作备料参考，不重复计算。
+                    </div>
+                  )}
+
+                  <div ref={energySummaryRef} className="dish-energy-summary-wrap" style={{ marginTop: 10, marginBottom: 0 }}>
+                    <EnergySummary energy={displayEnergy} servings={servings} />
+                  </div>
                 </>
               ) : (
                 <div className="dish-subtle-hint">

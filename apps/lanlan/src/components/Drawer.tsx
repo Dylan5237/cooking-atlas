@@ -1,9 +1,7 @@
 import { useId, useRef, type ReactNode, type SyntheticEvent } from 'react'
-import { m } from 'motion/react'
 import { CloseIcon } from './Icons'
 import { useModalFocus } from './useModalFocus'
 import { useSheetSwipeDismiss } from '../lib/ionicGestures'
-import { picnicSprings } from '../lib/motion'
 
 export interface DrawerProps {
   open: boolean
@@ -56,13 +54,10 @@ export function Drawer({
         if (e.target === e.currentTarget) requestClose()
       }}
     >
-      <m.div
+      <div
         ref={panelRef}
         className={`drawer-panel ${narrow ? 'narrow' : ''}`}
         tabIndex={-1}
-        initial={{ y: 20, opacity: 0.96 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={picnicSprings.sheetSnap}
         onClickCapture={blockWhileBusy}
         onKeyDownCapture={blockWhileBusy}
         onBeforeInputCapture={blockWhileBusy}
@@ -110,7 +105,7 @@ export function Drawer({
           </fieldset>
         </div>
         {footer && <div className="drawer-foot">{footer}</div>}
-      </m.div>
+      </div>
     </div>
   )
 }
