@@ -1,3 +1,4 @@
+import { clearThumbnails } from '../lib/thumbnailStore'
 import {
   createContext,
   Fragment,
@@ -598,6 +599,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return
       }
     }
+    void clearThumbnails(identityKeyBefore).catch(() => {})
     if (sessionEpochRef.current === startedEpoch) {
       sessionEpochRef.current += 1
       sessionIdentityRef.current = null

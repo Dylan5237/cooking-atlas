@@ -4,7 +4,8 @@ import { AppShell, type ActiveTab } from './components/AppShell'
 import { DesktopOrderAside, MobileOrderTray } from './components/OrderTrayBar'
 import type { RouteMatch } from './lib/router'
 import { MenuPage } from './pages/MenuPage'
-import { useApp } from './state/AppContext'
+import { sessionIdentityKey, useApp } from './state/AppContext'
+import { ThumbnailOwner } from './lib/useThumbnail'
 import { FeedbackButton } from './components/FeedbackButton'
 
 const ShoppingPage = lazy(() => import('./pages/ShoppingPage'))
@@ -86,7 +87,8 @@ export default function DiningRoom({ route, navigate }: Props) {
     </div>
   )
 
-  const thumbnails = useMemo(() => new Map<string, HTMLCanvasElement>(), [state?.me.id])
+  const owner = state ? sessionIdentityKey(state) : null
+  const thumbnails = useMemo(() => new Map<string, HTMLCanvasElement>(), [owner])
   const activeTab: ActiveTab =
     route.name === 'tonight' || route.name === 'cook'
       ? 'tonight'
@@ -198,6 +200,7 @@ export default function DiningRoom({ route, navigate }: Props) {
   }
 
   return (
+    <ThumbnailOwner.Provider value={owner}>
     <ThumbnailContext.Provider value={thumbnails}>
       <AppShell
         activeTab={activeTab}
@@ -271,5 +274,6 @@ export default function DiningRoom({ route, navigate }: Props) {
       )}
       <FeedbackButton route={route} />
     </ThumbnailContext.Provider>
+    </ThumbnailOwner.Provider>
   )
 }

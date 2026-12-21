@@ -1,13 +1,14 @@
 import { PicnicButton } from './PicnicUI'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { photoUrl } from '../lib/api'
+import { useThumbnail } from '../lib/useThumbnail'
 import '../styles/photo-frame.css'
 
 export const PHOTO_SLOW_LOAD_MS = 2500
 
 const INTERACTIVE_ANCESTOR_SELECTOR = 'button, [role="button"], a[href]'
 
-// The authenticated room owns these decoded thumbnails. Never persist private photos.
+// Decoded canvases stay in memory. Only compressed thumbnails go to IndexedDB.
 export const ThumbnailContext = createContext<Map<string, HTMLCanvasElement> | null>(null)
 
 type Props = {
@@ -53,6 +54,7 @@ export function PhotoFrame({
   )
   const [slowSrc, setSlowSrc] = useState<string | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
+  const thumbnail = useThumbnail(size === 'thumb' && !cached && !retryTick ? photoId : null, imgRef, priority)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [embedded, setEmbedded] = useState(false)
 
@@ -210,7 +212,7 @@ export function PhotoFrame({
         <img
           key={src}
           ref={imgRef}
-          src={src}
+          src={size === 'thumb' && !retryTick ? thumbnail : src}
           alt={alt}
           fetchPriority={priority ? 'high' : 'auto'}
           loading={priority ? 'eager' : 'lazy'}

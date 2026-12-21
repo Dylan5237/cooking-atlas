@@ -497,7 +497,7 @@ export function SettingsPage({ onBack }: Props) {
       <ConfirmDialog
         open={logoutConfirmOpen}
         title="退出当前设备登录？"
-        message="退出会清除这台设备上未提交的点单和草稿。已保存的菜谱与日记，重新登录就能看到。"
+        message="退出会清除本账号在这台设备上的缩略图缓存、未提交的点单和草稿。已保存的菜谱与日记，重新登录就能看到。"
         confirmLabel="确认退出"
         danger
         onCancel={() => setLogoutConfirmOpen(false)}
