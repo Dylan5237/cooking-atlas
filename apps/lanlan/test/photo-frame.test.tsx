@@ -2,7 +2,31 @@
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { PHOTO_SLOW_LOAD_MS, PhotoFrame } from '../src/components/PhotoFrame'
+import { PHOTO_SLOW_LOAD_MS, PhotoFrame, ThumbnailContext } from '../src/components/PhotoFrame'
+
+test('从菜单返回日记复用已加载缩略图，切换身份不再复用', async () => {
+  const cache = new Map<string, HTMLCanvasElement>()
+  const drawImage = vi.fn()
+  const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
+  try {
+    const frame = <PhotoFrame photoId="a" alt="米饭" size="thumb" />
+    const view = <ThumbnailContext.Provider value={cache}>{frame}</ThumbnailContext.Provider>
+    const page = mountPhoto(view)
+    await page.render()
+    const img = page.host.querySelector('img')!
+    Object.defineProperty(img, 'naturalWidth', { value: 120 })
+    await act(async () => { img.dispatchEvent(new Event('load')) })
+    await page.render(<div />)
+    await page.render(view)
+    expect(page.host.querySelector('img')).toBeNull()
+    expect(page.host.querySelector('canvas')?.getAttribute('aria-label')).toBe('米饭')
+    expect(drawImage).toHaveBeenLastCalledWith(cache.get('a'), 0, 0)
+    await page.render(<ThumbnailContext.Provider value={new Map()}>{frame}</ThumbnailContext.Provider>)
+    expect(page.host.querySelector('img')).not.toBeNull()
+  } finally {
+    ctx.mockRestore()
+  }
+})
 
 const mounted: { root: Root; host: HTMLElement }[] = []
 

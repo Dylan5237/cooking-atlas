@@ -1,5 +1,5 @@
 import { PicnicButton } from './PicnicUI'
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { photoUrl } from '../lib/api'
 import '../styles/photo-frame.css'
 
@@ -32,6 +32,13 @@ export function PhotoFrame({
   onZoom,
 }: Props) {
   const thumbnails = useContext(ThumbnailContext)
+  // Reuse the decoded image when returning to a page, without a second authenticated GET.
+  const cached = useMemo(() => size === 'thumb' ? thumbnails?.get(photoId) : undefined,
+    [size, thumbnails, photoId])
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  useLayoutEffect(() => {
+    if (cached) canvasRef.current?.getContext('2d')?.drawImage(cached, 0, 0)
+  }, [cached])
   const preview = priority && size === 'full' ? thumbnails?.get(photoId) : undefined
   const baseSrc = photoUrl(photoId, size === 'thumb' ? 'thumb' : undefined)
   const [retryState, setRetryState] = useState<{ baseSrc: string; tick: number }>({
@@ -54,7 +61,7 @@ export function PhotoFrame({
   })
 
   const status: 'loading' | 'loaded' | 'error' =
-    loadResult && loadResult.src === src ? loadResult.status : 'loading'
+    cached ? 'loaded' : loadResult && loadResult.src === src ? loadResult.status : 'loading'
   const isSlow = status === 'loading' && slowSrc === src
 
   useEffect(() => {
@@ -197,6 +204,8 @@ export function PhotoFrame({
             </>
           )}
         </div>
+      ) : cached ? (
+        <canvas ref={canvasRef} role="img" aria-label={alt} width={cached.width} height={cached.height} />
       ) : (
         <img
           key={src}
@@ -214,8 +223,11 @@ export function PhotoFrame({
               const buffer = document.createElement('canvas')
               buffer.width = image.naturalWidth
               buffer.height = image.naturalHeight
-              buffer.getContext('2d')?.drawImage(image, 0, 0)
-              thumbnails.set(photoId, buffer)
+              const context = buffer.getContext('2d')
+              if (context) {
+                context.drawImage(image, 0, 0)
+                thumbnails.set(photoId, buffer)
+              }
               if (thumbnails.size > 24) thumbnails.delete(thumbnails.keys().next().value!)
             }
             setLoadResult({ src, status: 'loaded' })

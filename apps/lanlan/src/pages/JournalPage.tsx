@@ -711,6 +711,7 @@ export function JournalPage({
                             <PhotoFrame
                               key={`${pic.photoId}-${idx}`}
                               photoId={pic.photoId}
+                              size="thumb"
                               alt={`${pic.label} 实拍`}
                               ratio={mealPhotos.length === 1 ? '16x10' : '4x3'}
                               cornerTag={!filterDishId && dishEntries.length > 1 ? pic.label : null}

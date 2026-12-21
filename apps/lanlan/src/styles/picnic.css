@@ -328,8 +328,8 @@
   border-radius: 999px;
 }
 
-.ll-plate-stage-inner .photo-box img,
-.ll-hero-dish-plate-inner .photo-box img {
+.ll-plate-stage-inner .photo-box :is(img, canvas),
+.ll-hero-dish-plate-inner .photo-box :is(img, canvas) {
   width: 100%;
   height: 100%;
   object-fit: cover;
