@@ -715,9 +715,7 @@ def publish_no_overwrite(tmp_path: Path, output: Path) -> None:
 
 def install_runtime(deps: Path, revision: str) -> None:
     # Export only committed manifests. Never run npm ci in the working checkout.
-    manifests = run_git(["ls-tree", "-r", "--name-only", revision, "--", "apps", "packages"])
-    paths = [p for p in manifests.splitlines() if re.fullmatch(r"(apps|packages)/[\w.-]+/package.json", p)]
-    for name in ["package.json", "package-lock.json", *paths]:
+    for name in MANIFEST_PATHS:
         target = deps / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(run_git(["show", f"{revision}:{name}"], binary=True))
