@@ -3,6 +3,38 @@
    完全自定义视觉（Zero Ant），绑定 .lanlan-picnic 语义令牌
    ========================================================= */
 
+.healthy-column {
+  margin: 8px 16px;
+  padding: 0 14px;
+  border-radius: 18px;
+  color: var(--mm-green-deep);
+  background: var(--mm-green-soft);
+}
+.healthy-column summary, .healthy-recipe footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+.healthy-column summary { cursor: pointer; font-weight: 700; list-style: none }
+.healthy-column summary::-webkit-details-marker { display: none }
+.healthy-column summary::after { content: '＋'; margin-left: auto }
+.healthy-column[open] > summary::after, .healthy-recipe[open] > summary::after { content: '−' }
+.healthy-column span, .healthy-recipe a { font-size: 13px; font-weight: 500; color: var(--mm-green-deep) }
+.healthy-recipe {
+  border-top: 1px solid var(--mm-surface);
+  padding: 10px 0;
+  color: var(--mm-ink);
+  font-size: 15px;
+  line-height: 1.65;
+}
+.healthy-recipe img { width: 72px; height: 56px; object-fit: cover; border-radius: 12px }
+.healthy-recipe[open] summary { flex-wrap: wrap }
+.healthy-recipe[open] img { width: 100%; height: auto }
+.healthy-recipe p { margin: 10px 0; color: var(--mm-ink-2) }
+.healthy-recipe ol { padding-left: 1.4em; margin: 10px 0 }
+.healthy-recipe footer { justify-content: space-between }
+
 .mm-page,
 .wm-page {
   --mm-bg: var(--bg-paper);

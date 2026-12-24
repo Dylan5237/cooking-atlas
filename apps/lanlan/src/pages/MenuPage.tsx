@@ -28,6 +28,7 @@ import { storageIdentityOf, type StorageIdentity } from '../lib/storage'
 import { useApp } from '../state/AppContext'
 import '../styles/menu-mobile.css'
 import { DishFallbackCard } from '../components/DishFallbackCard'
+import { HealthyColumn } from '../components/HealthyColumn'
 import { EmptyMenuIllustration, LanlanSeal } from '../components/BrandMarks'
 import {
   CheckIcon,
@@ -1682,6 +1683,10 @@ export function MenuPage({
       )}
 
       {renderSearchStatusBanner()}
+
+      {segment === 'all' && category === '全部' && !query.trim() && (
+        <HealthyColumn key={identityKey} onOpenDish={onOpenDish} />
+      )}
 
       {/* 邀请条：有菜时放在菜单顶部，空态时放在开张餐牌页下方 */}
       {!isPureEmpty && chef && state.members.length < 2 && state.invite && (

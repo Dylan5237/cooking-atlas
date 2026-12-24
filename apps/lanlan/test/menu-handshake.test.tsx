@@ -8,6 +8,8 @@ import { computeAllDishStats } from '../src/lib/domainView'
 import { MenuPage } from '../src/pages/MenuPage'
 import { WelcomePage } from '../src/pages/WelcomePage'
 import { useApp } from '../src/state/AppContext'
+import * as api from '../src/lib/api'
+import { applyCommand } from '../server/domain'
 
 vi.mock('../src/state/AppContext', () => ({ useApp: vi.fn() }))
 
@@ -170,6 +172,36 @@ afterEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+test('健康减脂专栏可带图上架六道双人菜，品尝官可查看但不能重复上架', async () => {
+  const state = makeState({ me: CHEF, dishes: [] })
+  const { executeCommand } = mockMenuApp(state)
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => new Blob([], { type: 'image/webp' }) })))
+  vi.spyOn(api, 'uploadPhoto').mockResolvedValue({ id: 'photo-a' })
+  const { host, render } = setupMount()
+  const open = vi.fn()
+  const page = () => <MenuPage onOpenDish={open} onOpenWishes={vi.fn()} />
+  await render(page())
+  const buttons = host.querySelectorAll<HTMLButtonElement>('.healthy-recipe button')
+  expect(buttons).toHaveLength(6)
+  for (const button of buttons) {
+    await act(async () => button.click())
+    const command = executeCommand.mock.calls.at(-1)![0]
+    expect(command.dish).toMatchObject({ servings: 2, category: '健康减脂', photo: 'photo-a' })
+    applyCommand(state, CHEF, command, id => id === 'photo-a')
+  }
+  expect(new Set(state.dishes.map(d => d.title)).size).toBe(6)
+  mockMenuApp({ ...state, dishes: [...state.dishes] })
+  await render(page())
+  expect(host.querySelector('.healthy-column')?.textContent).not.toContain('加入菜单')
+  await act(async () => findButton(host, '查看菜单菜品').click())
+  expect(open).toHaveBeenCalledWith(state.dishes[0].id)
+  mockMenuApp(makeState({ me: TASTER, dishes: [] }))
+  await render(page())
+  expect(host.querySelectorAll('.healthy-recipe')).toHaveLength(6)
+  expect(host.querySelector('.healthy-recipe button')).toBeNull()
 })
 
 test('主厨打开菜单看到对方提交的 requested 餐单并直达 /tonight?meal=...，绝不自动接单', async () => {
