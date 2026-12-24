@@ -1,0 +1,564 @@
+.sidebar-nav-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 悬浮托盘：320 宽可读菜名与餐期，无重复计数截断 */
+.floating-tray-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-media);
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-card-fallback);
+  border: 1px solid var(--line-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.floating-tray-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: white;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-tray-sub {
+  margin-top: 1px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #d5d7df;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 359px) {
+  .floating-tray-thumb {
+    display: none;
+  }
+}
+
+/* OrderSheet 顶部核对摘要与热区/字号增强 */
+.order-sheet-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-control);
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+  border-left: 2.5px solid var(--accent);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+.order-sheet-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.order-sheet-summary-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.order-sheet-summary-servings {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.order-sheet-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-weight: 500;
+}
+
+.order-sheet-meta-item {
+  white-space: nowrap;
+}
+
+.order-sheet-meta-dot {
+  color: var(--ink-tertiary);
+}
+
+.order-sheet-summary-hint {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.order-sheet-content .energy-compact {
+  margin-bottom: 10px;
+}
+
+.order-sheet-content .energy-compact-trigger {
+  min-height: 44px;
+  padding: 8px 10px;
+}
+
+.order-sheet-content .energy-compact-main,
+.order-sheet-content .energy-compact-side {
+  font-size: 13px;
+}
+
+.order-sheet-content .energy-details,
+.order-sheet-content .df-order-summary {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* =========================================================
+   菜品详情：竖照自适应完整展示、首屏点单与轻录收拢
+   ========================================================= */
+
+.dish-detail-page .photo-box.dish-hero-photo {
+  aspect-ratio: auto;
+  min-height: 0;
+  background: var(--bg-paper-deep);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dish-detail-page .photo-box.dish-hero-photo :is(img, canvas) {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+.dish-detail-page .dish-hero-photo[data-photo-status="loading"]:not(:has(canvas)),
+.dish-detail-page .dish-hero-photo[data-photo-status="error"] {
+  min-height: 160px;
+}
+
+@media (min-width: 960px) {
+  .dish-detail-page .photo-box.dish-hero-photo :is(img, canvas) {
+    max-height: min(60dvh, 600px);
+  }
+}
+
+.dish-meta-wrap {
+  margin-top: 6px;
+  overflow: hidden;
+}
+
+.dish-meta-list {
+  list-style: none;
+  margin: 0 0 0 -14px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 4px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.dish-meta-item {
+  position: relative;
+  padding-left: 14px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dish-meta-item::before {
+  content: "·";
+  position: absolute;
+  left: 5px;
+  top: 0;
+  color: var(--ink-tertiary);
+  pointer-events: none;
+}
+
+.app-shell:has(.dish-detail-dock) .floating-tray,
+.app-shell.has-detail-dock .floating-tray {
+  display: none;
+}
+
+.main-canvas.with-detail-dock {
+  padding-bottom: calc(144px + var(--safe-bottom));
+}
+
+.dish-detail-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(57px + var(--safe-bottom));
+  z-index: var(--z-tray);
+  padding: 8px calc(var(--space-page-x) + var(--safe-right)) 8px calc(var(--space-page-x) + var(--safe-left));
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid var(--line-hairline);
+  box-shadow: 0 -6px 20px -12px rgba(35, 29, 24, 0.16);
+}
+
+.dish-detail-dock-inner {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  max-width: 740px;
+  margin: 0 auto;
+}
+
+.dish-detail-dock .dish-detail-order-primary,
+.dish-detail-dock .dish-detail-order-checkout {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.dish-detail-dock .dish-detail-order-primary {
+  flex: 1 1 0;
+}
+
+.dish-detail-dock .dish-detail-order-checkout {
+  flex: 1.2 1 0;
+}
+
+.dish-detail-desktop-tray-note {
+  display: none;
+}
+
+.app-shell.keyboard-open .dish-detail-dock {
+  display: none;
+}
+
+@media (max-width: 359px) {
+  .dish-detail-dock .dish-detail-order-primary,
+  .dish-detail-dock .dish-detail-order-checkout {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+}
+
+@media (min-width: 960px) {
+  .main-canvas.with-detail-dock {
+    padding: 12px 0 48px;
+  }
+
+  .dish-detail-dock {
+    position: static;
+    margin-top: 16px;
+    padding: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-top: 0;
+    box-shadow: none;
+  }
+
+  .dish-detail-dock-inner {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    max-width: none;
+    margin: 0;
+  }
+
+  .dish-detail-dock .dish-detail-order-primary,
+  .dish-detail-dock .dish-detail-order-checkout {
+    flex: 0 1 auto;
+    min-width: 148px;
+    padding: 0 18px;
+    font-size: 15px;
+  }
+
+  .shell-body:not(.no-aside) .dish-detail-order-checkout {
+    display: none;
+  }
+
+  .shell-body:not(.no-aside) .dish-detail-desktop-tray-note {
+    display: inline-flex;
+    align-items: center;
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
+}
+
+.dish-ingredients-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dish-servings-caption {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-tertiary);
+}
+
+.dish-servings-note {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-media);
+  background: var(--bg-paper);
+  border: 1px solid var(--line-hairline);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+
+.dish-servings-note.is-preview {
+  background: var(--amber-tint);
+  border-color: rgba(125, 80, 18, 0.24);
+  border-left: 3px solid rgba(125, 80, 18, 0.68);
+  color: var(--amber-ink);
+}
+
+.dish-servings-note-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dish-servings-note-title {
+  font-weight: 600;
+  color: var(--amber-ink);
+}
+
+.dish-servings-reset {
+  flex-shrink: 0;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.dish-energy-summary-wrap {
+  margin-bottom: 12px;
+}
+
+.dish-servings-note,
+.dish-energy-summary-wrap {
+  overflow-anchor: none;
+}
+
+.dish-ingredients-head,
+.dish-servings-note,
+.dish-energy-summary-wrap {
+  scroll-margin-top: 76px;
+  scroll-margin-bottom: calc(136px + var(--safe-bottom));
+}
+
+@media (min-width: 960px) {
+  .dish-ingredients-head,
+  .dish-servings-note,
+  .dish-energy-summary-wrap {
+    scroll-margin-top: 16px;
+    scroll-margin-bottom: 24px;
+  }
+}
+
+/* 菜谱编辑器窄屏自适应：允许标题与摘要折行，防止 320/390 撑宽抽屉 */
+.dish-editor-body {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dish-editor-body .ux-ing-row {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dish-editor-body .energy-editor-box .field-label {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.dish-editor-more-toggle {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.4;
+}
+
+.dish-editor-more-title {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.dish-editor-more-meta {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-tertiary);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 480px) {
+  .dish-editor-more-toggle {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+}
+
+.dish-chef-note-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.dish-chef-note-hint {
+  font-size: 13px;
+  color: var(--ink-tertiary);
+}
+
+.dish-light-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-surface);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.dish-subtle-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-surface);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.dish-history-more {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.dish-detail-page .energy-toggle {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+
+.dish-detail-page .energy-label,
+.dish-detail-page .energy-metric-caption,
+.dish-detail-page .energy-ing-note {
+  font-size: 13px;
+}
+
+.dish-detail-page .energy-details,
+.dish-detail-page .energy-unknown-sub,
+.dish-detail-page .energy-missing-strip,
+.dish-detail-page .energy-manual-banner {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* Keep the recipe readable beside the serving controls. */
+.dish-detail-page .ll-notebook-sheet .rule-divider {margin-block:10px}
+.dish-detail-page .ll-notebook-sheet .dish-servings-caption {margin:0 0 6px}
+.dish-detail-page .dish-energy-summary-wrap {margin-block:6px}
+.dish-detail-page .dish-energy-summary-wrap .energy-card {
+  border-radius:8px;
+  padding:0 9px 6px;
+  border-width:0 0 0 3px;
+}
+.dish-detail-page .energy-partial-body {margin:0;gap:3px}
+.dish-detail-page .energy-partial-body .energy-missing-strip {padding:0;background:none;border:none}
+.dish-detail-page .energy-partial-subtotal {padding-top:3px}
+.dish-detail-page .recipe-ledger > li {background:linear-gradient(transparent calc(100% - 1px),#e4dac7 1px)}
+.dish-detail-page .recipe-ledger .energy-ing-note {margin:0;line-height:1.35}
+.dish-detail-page .ll-notebook-sheet.has-spine-rings {padding:12px 16px 18px 26px}
+.dish-detail-page .ll-notebook-spine-ring {width:21px}
+.dish-detail-page .ll-notebook-tab {height:40px;width:12px}
+
+/* Reserve an outer rail for the index tabs within the clipped page. */
+.dish-detail-page .ll-notebook-sheet {margin-inline:3px 12px}
+.dish-detail-page .ll-notebook-sheet .ll-notebook-tabs {right:-11px}
+.dish-detail-page .ll-notebook-sheet .ll-notebook-spine-rings {left:-4px}
+.dish-detail-page .recipe-ledger {grid-template-columns:repeat(auto-fit,minmax(min(100%,122px),1fr))}
+.dish-detail-page .recipe-ledger > li {align-items:baseline}
+@supports selector(:has(*)) {
+  /* Item-by-item calorie accounting opens with the calculation explanation. */
+  .dish-energy-summary-wrap:has(.energy-toggle[aria-expanded="false"]) ~ .recipe-ledger .energy-ing-note {display:none}
+  .dish-detail-page .energy-card.is-partial:has(.energy-toggle[aria-expanded="false"]) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
+    padding-block:6px;column-gap:4px
+  }
+  .dish-detail-page .energy-card.is-partial:has(.energy-toggle[aria-expanded="false"]) .energy-head {grid-area:1/2/3/3}
+  .dish-detail-page .energy-card.is-partial:has(.energy-toggle[aria-expanded="false"]) .energy-title-group {display:none}
+  .dish-detail-page .energy-card.is-partial:has(.energy-toggle[aria-expanded="false"]) .energy-partial-body {display:contents}
+  .dish-detail-page .energy-card.is-partial:has(.energy-toggle[aria-expanded="false"]) .energy-partial-headline {grid-area:1/1;font-size:14px}
+  .dish-detail-page .energy-card.is-partial:has(.energy-toggle[aria-expanded="false"]) .energy-missing-strip {grid-area:2/1/3/2}
+  .dish-detail-page .energy-card.is-partial:has(.energy-toggle[aria-expanded="false"]) .energy-partial-subtotal {grid-column:1/-1;margin-top:4px;padding-top:4px}
+}
+@media(max-width:480px){
+  .dish-detail-page .dish-ingredients-head {margin-bottom:0}
+  .dish-detail-page .ll-notebook-sheet.has-spine-rings {padding:10px 11px 16px 23px}
+}
+
+@media(max-width:359px) {
+  .recipe-back-label,.recipe-edit-label {
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+  }
+  .dish-detail-page .topbar-row button {min-width:44px;padding-inline:8px}
+  .dish-detail-page .topbar-row {gap:4px}
+  .dish-detail-page .energy-card.is-partial .energy-partial-headline {font-size:13px}
+}

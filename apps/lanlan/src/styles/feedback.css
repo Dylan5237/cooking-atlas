@@ -1,0 +1,29 @@
+.fb-tab {
+  position: fixed;
+  right: var(--safe-right, 0px);
+  top: 40%;
+  touch-action: none;
+  user-select: none;
+  z-index: 91;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 9px 7px;
+  min-width: 44px;
+  color: #fffaf0;
+  background: #214936;
+  border-radius: 15px 0 0 15px;
+  box-shadow: 0 2px 9px #173b2924;
+  font-size: 12px;
+}
+.fb-layer { position: relative; z-index: 92 }
+.fb-body, .fb-body article { display: grid; gap: 12px; overflow-wrap: anywhere }
+.fb-body article { border-top: 1px solid var(--border-subtle); padding-top: 14px; gap: 6px }
+.fb-body article button { justify-self: end }
+.fb-body p { white-space: pre-wrap; margin: 4px 0 }
+.fb-body small { color: var(--ink-secondary); line-height: 1.6 }
+.fb-body textarea { width: 100%; padding: 12px; border: 1px solid #d8caab; border-radius: 12px; background: #fffdf7; font-size: 16px }
+.fb-body [role=alert] { color: #ac3329 }
+.fb-tabs { display: flex; background: #eee7d6; padding: 3px; border-radius: 14px }
+.fb-tabs button { flex: 1; min-height: 42px; font-size: 13px; border-radius: 11px }
+.fb-tabs [aria-pressed=true] { color: #214936; background: #fffdf7; font-weight: 700 }

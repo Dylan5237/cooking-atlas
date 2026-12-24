@@ -1,0 +1,362 @@
+/* 兰兰餐厅 · 走查精修局部样式（全部前缀 .ux-，不污染全局样式） */
+
+/* ---------- 餐厅日记单菜范围、快照与渐进加载 ---------- */
+
+.ux-journal-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-tag);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-surface);
+  font-size: 13px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition: background-color 160ms var(--ease-bistro), color 160ms var(--ease-bistro), border-color 160ms var(--ease-bistro);
+}
+
+.ux-journal-filter-chip:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.ux-journal-filter-chip.active {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  border-color: rgba(179, 63, 42, 0.34);
+  font-weight: 600;
+}
+
+.ux-chip-count {
+  font-size: 12px;
+  color: var(--ink-tertiary);
+}
+
+.ux-journal-filter-chip.active .ux-chip-count {
+  color: var(--accent-ink);
+}
+
+.ux-journal-dish-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 11px;
+  border-radius: var(--radius-tag);
+  border: 1px solid rgba(179, 63, 42, 0.28);
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ux-journal-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid rgba(179, 63, 42, 0.24);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-surface);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+}
+
+.ux-journal-dish-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ux-journal-dish-thumb {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--radius-media);
+  overflow: hidden;
+}
+
+.ux-journal-empty-dish {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-tertiary);
+}
+
+.ux-journal-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-surface);
+  text-align: center;
+}
+
+.ux-journal-more-meta {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.ux-journal-more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* ---------- 餐后记事触控微调 ---------- */
+
+.ux-mem-tab {
+  min-height: 44px;
+}
+
+/* ---------- AI 配一桌规则提示、回退与条件对照 ---------- */
+
+.ux-mode-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-paper);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.ux-mode-guide strong {
+  color: var(--ink-primary);
+}
+
+.ux-rec-pantry-note {
+  padding: 9px 11px;
+  border-radius: var(--radius-media);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-paper);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.ux-rec-hint-line {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--olive-ink);
+}
+
+.ux-fallback-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid rgba(125, 80, 18, 0.34);
+  border-left: 3px solid rgba(125, 80, 18, 0.72);
+  background: var(--amber-tint);
+  color: var(--amber-ink);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ux-fallback-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.ux-rec-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-surface);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ux-rec-audit-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.ux-rec-audit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line-hairline);
+}
+
+.ux-rec-audit-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+}
+
+.ux-rec-audit-val {
+  color: var(--ink-primary);
+  word-break: break-word;
+}
+
+.ux-rec-token-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ux-disclosure-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ---------- 录菜编辑器：AI/本地草稿区分与食材可达行 ---------- */
+
+.ux-feedback-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ux-tag-nowrap {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ux-ing-row {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-media);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ux-ing-row.is-incomplete {
+  background: var(--amber-tint);
+  border-color: rgba(125, 80, 18, 0.34);
+}
+
+.ux-ing-row.is-error {
+  background: var(--danger-tint);
+  border-color: rgba(155, 44, 36, 0.42);
+}
+
+.ux-ing-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ux-ing-row-index {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.ux-ing-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ux-ing-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ux-ing-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.ux-ing-amount-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
+  gap: 8px;
+}
+
+.ux-ing-row .input-inline {
+  background: var(--bg-surface);
+}
+
+.ux-ing-hint-ok {
+  font-size: 12px;
+  color: var(--olive-ink);
+}
+
+.ux-ing-hint-warn {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--amber-ink);
+}
+
+.ux-ing-hint-err {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--danger-ink);
+}
+
+.ux-ai-mode-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ux-ai-mode-card {
+  padding: 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-hairline);
+  background: var(--bg-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ux-ai-mode-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ux-ai-mode-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.ux-ai-mode-card-desc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
